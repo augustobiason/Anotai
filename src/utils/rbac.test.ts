@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  ALL_ANOTAI_MODULES,
+  SANDBOX_DB_NAME,
+  SANDBOX_TEST_UID,
+  buildUserIndexedDbName,
+  canAccessModule,
+  getDefaultModuleForRole,
+  getDefaultPathForRole,
+  getRouterBasename,
+  isBootstrapAdminEmail,
+  isSandboxSessionActive,
+  moduleToPath,
+  normalizePathname,
+  pathToModule,
+  resolveAuthorizedModule,
+  resolveDefaultRoleForUser,
+  sanitizeModulesForRole,
+  stripAppBase,
+  toAppPath,
+} from './rbac';
+import { loadSandboxSeedData } from '../data/seed';
+
+test('bootstrap admin check requires verified primary email', () => {
+  assert.equal(isBootstrapAdminEmail(ADMIN_BOOTSTRAP_EMAIL, true), true);
+  assert.equal(isBootstrapAdminEmail('  AUGUSTOBIASON@GMAIL.COM ', true), true);
+  assert.equal(isBootstrapAdminEmail(ADMIN_BOOTSTRAP_EMAIL, false), false);
+  assert.equal(isBootstrapAdminEmail('partner@example.com', true), false);
+  assert.equal(isBootstrapAdminEmail('', true), false);
+  assert.equal(resolveDefaultRoleForUser(ADMIN_BOOTSTRAP_EMAIL, true), 'admin');
+  assert.equal(resolveDefaultRoleForUser('partner@example.com', true), 'finance_only');
+});
+
+test('sanitizeModulesForRole restricts finance_only strictly to financeiro', () => {
+  assert.deepEqual(sanitizeModulesForRole('finance_only', ['biblioteca', 'entrada']), ['financeiro']);
+  assert.deepEqual(sanitizeModulesForRole('finance_only'), ['financeiro']);
+  assert.deepEqual(sanitizeModulesForRole('admin'), [...ALL_ANOTAI_MODULES]);
+});
+
+test('route and module path mapping resolves consistently', () => {
+  assert.equal(normalizePathname('/biblioteca/'), '/biblioteca');
+  assert.equal(normalizePathname('/'), '/');
+  assert.equal(pathToModule('/financeiro'), 'financeiro');
+  assert.equal(pathToModule('/financeiro/'), 'financeiro');
+  assert.equal(pathToModule('/financeiro/lancamentos'), 'financeiro');
+  assert.equal(pathToModule('/financeiro/configuracoes'), 'financeiro');
+  assert.equal(pathToModule('/entrada'), 'entrada');
+  assert.equal(pathToModule('/desconhecido'), null);
+  assert.equal(moduleToPath('inicio'), '/');
+  assert.equal(moduleToPath('financeiro'), '/financeiro');
+  assert.equal(getDefaultModuleForRole('admin'), 'inicio');
+  assert.equal(getDefaultPathForRole('admin'), '/');
+  assert.equal(getDefaultModuleForRole('finance_only'), 'financeiro');
+  assert.equal(getDefaultPathForRole('finance_only'), '/financeiro');
+  assert.equal(getRouterBasename('/anotai/'), '/anotai');
+  assert.equal(getRouterBasename('/'), '');
+  assert.equal(stripAppBase('/anotai/financeiro/lancamentos', '/anotai/'), '/financeiro/lancamentos');
+  assert.equal(stripAppBase('/anotai/', '/anotai/'), '/');
+  assert.equal(toAppPath('/financeiro', '/anotai/'), '/anotai/financeiro');
+  assert.equal(toAppPath('/', '/anotai/'), '/anotai/');
+});
+
+test('canAccessModule and resolveAuthorizedModule enforce RBAC RoleGuard', () => {
+  const adminProfile = { role: 'admin' as const, modules: [...ALL_ANOTAI_MODULES] };
+  const partnerProfile = { role: 'finance_only' as const, modules: ['financeiro'] };
+  const tamperedPartner = { role: 'finance_only' as const, modules: ['financeiro', 'biblioteca'] };
+
+  assert.equal(canAccessModule(adminProfile, 'biblioteca'), true);
+  assert.equal(canAccessModule(adminProfile, 'financeiro'), true);
+
+  assert.equal(canAccessModule(partnerProfile, 'financeiro'), true);
+  assert.equal(canAccessModule(partnerProfile, 'inicio'), false);
+  assert.equal(canAccessModule(partnerProfile, 'biblioteca'), false);
+  assert.equal(canAccessModule(partnerProfile, 'entrada'), false);
+  assert.equal(canAccessModule(partnerProfile, 'configuracoes'), false);
+
+  // Even if client-side modules array was tampered with, finance_only only allows financeiro
+  assert.equal(canAccessModule(tamperedPartner, 'biblioteca'), false);
+
+  assert.equal(resolveAuthorizedModule(partnerProfile, 'biblioteca'), 'financeiro');
+  assert.equal(resolveAuthorizedModule(partnerProfile, 'financeiro'), 'financeiro');
+  assert.equal(resolveAuthorizedModule(adminProfile, 'biblioteca'), 'biblioteca');
+  assert.equal(resolveAuthorizedModule(null, 'entrada'), 'inicio');
+});
+
+test('buildUserIndexedDbName isolates storage per UID, maps sandbox separately, and rejects empty UIDs', () => {
+  assert.equal(buildUserIndexedDbName('uidAdmin123'), 'anotai_local_uidAdmin123');
+  assert.equal(buildUserIndexedDbName('uidPartner$45'), 'anotai_local_uidPartner_45');
+  assert.equal(buildUserIndexedDbName(SANDBOX_TEST_UID), SANDBOX_DB_NAME);
+  assert.equal(SANDBOX_DB_NAME, 'anotai_sandbox_db');
+  assert.throws(() => buildUserIndexedDbName(''), /UID obrigatório/);
+});
+
+test('isSandboxSessionActive defaults to false in non-browser environment and loadSandboxSeedData populates isolated bundle', () => {
+  assert.equal(isSandboxSessionActive(), false);
+  const bundle = loadSandboxSeedData();
+  assert.ok(bundle.areas.length > 0);
+  assert.ok(bundle.projects.length > 0);
+  assert.ok(bundle.records.length > 0);
+  assert.ok(bundle.financeEntries.length > 0);
+  assert.ok(bundle.sharedSpaces.length > 0);
+  assert.ok(bundle.sharedTransactions.length > 0);
+  assert.equal(bundle.financeEntries[0]?.ownerUid, SANDBOX_TEST_UID);
+});

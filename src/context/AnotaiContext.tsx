@@ -1,0 +1,3702 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type {
+  AiAutonomyLevel,
+  AlertPreferences,
+  AnotaiBackupPayload,
+  AreaIconKey,
+  AutoRule,
+  DashboardBlockConfig,
+  DashboardBlockId,
+  EpistemicType,
+  ExternalRef,
+  FinanceHookConfig,
+  Habit,
+  HabitCadence,
+  HabitLog,
+  IntegrationsTabId,
+  KnowledgeRecord,
+  LifeArea,
+  ModuleId,
+  MonthlyFinanceSnapshot,
+  Objective,
+  ObjectiveHorizon,
+  OpportunityMeta,
+  PeriodicReview,
+  PrivacyLevel,
+  Project,
+  ProjectMilestone,
+  ProjectMode,
+  ProjectStatus,
+  RadarItem,
+  RadarItemStatus,
+  RecordAttachment,
+  RecordType,
+  RecordVersion,
+  RecordVersionSnapshot,
+  SyncConflict,
+  SyncQueueItem,
+  TagItem,
+  ThemePreference,
+  VaultMetadata,
+} from '../types/anotai';
+import {
+  DEFAULT_ALERT_PREFERENCES,
+  DEFAULT_DASHBOARD_CONFIG,
+  DEFAULT_FINANCE_HOOK_CONFIG,
+  LOCKED_RECORD_PLACEHOLDER_TITLE,
+  RECORD_TYPE_LABELS,
+} from '../types/anotai';
+import { localRepo } from '../db/indexedDb';
+import {
+  applyVersionRestore,
+  createVersionSnapshot,
+  deriveTitleFromCapture,
+} from '../utils/domain';
+import { generateLocalRadarSignals } from '../utils/aiPrivacy';
+import {
+  changeVaultPassword,
+  decryptSensitivePayload,
+  encryptSensitivePayload,
+  hydrateRecordFromStorage,
+  regenerateRecoveryKey,
+  resetPasswordWithRecoveryKey,
+  sealRecordForStorage,
+  setupVault,
+  unlockVaultWithPassword,
+} from '../utils/crypto';
+import {
+  buildMergedRecord,
+  detectRecordConflicts,
+  planTimestampEntityMerge,
+  type CustomMergeInput,
+} from '../utils/conflicts';
+import { createId } from '../utils/format';
+import {
+  clearWorkspaceAccessToken,
+  getWorkspaceAccessToken,
+  googleWorkspaceSignIn,
+  googleWorkspaceSignOut,
+  initGoogleWorkspaceAuth,
+  type GoogleWorkspaceUserInfo,
+} from '../services/googleAuth';
+import { useAuth } from './AuthContext';
+import {
+  canAccessModule,
+  getDefaultModuleForRole,
+  moduleToPath,
+  normalizePathname,
+  pathToModule,
+  resolveAuthorizedModule,
+  stripAppBase,
+  toAppPath,
+} from '../utils/rbac';
+
+export type VaultModalMode =
+  | 'setup'
+  | 'unlock'
+  | 'change-password'
+  | 'rotate-recovery'
+  | null;
+
+export interface MergeBackupSummary {
+  sourceLabel: string;
+  addedRecords: number;
+  updatedRecords: number;
+  unchangedRecords: number;
+  conflictCount: number;
+  conflictRecordIds: string[];
+  blockedEntityIds: string[];
+  addedOther: number;
+}
+
+async function sealSnapshotForStorage<T extends RecordVersionSnapshot>(
+  snap: T,
+  dek: CryptoKey | null
+): Promise<T> {
+  if (snap.privacyLevel !== 'sensivel') {
+    return { ...snap, isEncrypted: false, encryptedPayload: null };
+  }
+  if (snap.isEncrypted && snap.encryptedPayload && snap.title === LOCKED_RECORD_PLACEHOLDER_TITLE && !snap.content) {
+    return snap;
+  }
+  if (!dek) {
+    return snap;
+  }
+  const envelope = await encryptSensitivePayload(
+    {
+      title: snap.title,
+      content: snap.content,
+      sourceUrl: snap.sourceUrl,
+      sourceLabel: snap.sourceLabel,
+      attachments: [],
+    },
+    dek
+  );
+  return {
+    ...snap,
+    title: LOCKED_RECORD_PLACEHOLDER_TITLE,
+    content: '',
+    sourceUrl: '',
+    sourceLabel: '',
+    isEncrypted: true,
+    encryptedPayload: envelope,
+  };
+}
+
+async function hydrateSnapshotFromStorage<T extends RecordVersionSnapshot>(
+  snap: T,
+  dek: CryptoKey | null
+): Promise<T> {
+  if (!snap.isEncrypted || !snap.encryptedPayload) return snap;
+  if (!dek) {
+    return {
+      ...snap,
+      title: LOCKED_RECORD_PLACEHOLDER_TITLE,
+      content: '',
+      sourceUrl: '',
+      sourceLabel: '',
+    };
+  }
+  try {
+    const plain = await decryptSensitivePayload(snap.encryptedPayload, dek);
+    return {
+      ...snap,
+      title: plain.title,
+      content: plain.content,
+      sourceUrl: plain.sourceUrl,
+      sourceLabel: plain.sourceLabel,
+    };
+  } catch {
+    return {
+      ...snap,
+      title: LOCKED_RECORD_PLACEHOLDER_TITLE,
+      content: '',
+      sourceUrl: '',
+      sourceLabel: '',
+    };
+  }
+}
+
+async function sealVersionForStorage(
+  ver: RecordVersion,
+  dek: CryptoKey | null
+): Promise<RecordVersion> {
+  return {
+    ...ver,
+    snapshot: await sealSnapshotForStorage(ver.snapshot, dek),
+  };
+}
+
+async function hydrateVersionFromStorage(
+  ver: RecordVersion,
+  dek: CryptoKey | null
+): Promise<RecordVersion> {
+  return {
+    ...ver,
+    snapshot: await hydrateSnapshotFromStorage(ver.snapshot, dek),
+  };
+}
+
+async function sealConflictForStorage(
+  conflict: SyncConflict,
+  dek: CryptoKey | null
+): Promise<SyncConflict> {
+  const [localSnapshot, incomingSnapshot] = await Promise.all([
+    sealSnapshotForStorage(conflict.localSnapshot, dek),
+    sealSnapshotForStorage(conflict.incomingSnapshot, dek),
+  ]);
+  return { ...conflict, localSnapshot, incomingSnapshot };
+}
+
+async function hydrateConflictFromStorage(
+  conflict: SyncConflict,
+  dek: CryptoKey | null
+): Promise<SyncConflict> {
+  const [localSnapshot, incomingSnapshot] = await Promise.all([
+    hydrateSnapshotFromStorage(conflict.localSnapshot, dek),
+    hydrateSnapshotFromStorage(conflict.incomingSnapshot, dek),
+  ]);
+  return { ...conflict, localSnapshot, incomingSnapshot };
+}
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  tone: 'neutral' | 'ok' | 'alert';
+}
+
+export interface CreateRecordInput {
+  recordType?: RecordType;
+  title?: string;
+  content: string;
+  areaIds?: string[];
+  projectId?: string | null;
+  frontName?: string | null;
+  status?: KnowledgeRecord['status'];
+  epistemicType?: EpistemicType;
+  privacyLevel?: PrivacyLevel;
+  tags?: TagItem[];
+  sourceUrl?: string;
+  sourceLabel?: string;
+  attachments?: RecordAttachment[];
+  linkedRecordIds?: string[];
+  opportunityMeta?: OpportunityMeta;
+  isFlexible?: boolean;
+  scheduledDate?: string | null;
+  scheduledTime?: string | null;
+  dueDate?: string | null;
+}
+
+export interface UpdateRecordPatch {
+  recordType?: RecordType;
+  title?: string;
+  content?: string;
+  areaIds?: string[];
+  projectId?: string | null;
+  frontName?: string | null;
+  status?: KnowledgeRecord['status'];
+  epistemicType?: EpistemicType;
+  privacyLevel?: PrivacyLevel;
+  tags?: TagItem[];
+  sourceUrl?: string;
+  sourceLabel?: string;
+  attachments?: RecordAttachment[];
+  linkedRecordIds?: string[];
+  opportunityMeta?: OpportunityMeta;
+  isFlexible?: boolean;
+  scheduledDate?: string | null;
+  scheduledTime?: string | null;
+  dueDate?: string | null;
+}
+
+export interface CreateAreaInput {
+  name: string;
+  description: string;
+  icon: AreaIconKey;
+}
+
+export interface CreateObjectiveInput {
+  title: string;
+  purpose: string;
+  areaIds: string[];
+  horizon: ObjectiveHorizon;
+  status: ProjectStatus;
+  targetDate: string | null;
+  progressMode: 'auto' | 'manual';
+  manualProgress: number;
+  indicatorLabel: string;
+}
+
+export interface CreateProjectInput {
+  name: string;
+  purpose: string;
+  areaIds: string[];
+  objectiveId?: string | null;
+  mode: ProjectMode;
+  status: ProjectStatus;
+  nextAction: string;
+  fronts: string[];
+  isFeatured?: boolean;
+  requiresEpistemicTag?: boolean;
+}
+
+export interface CreateMilestoneInput {
+  projectId: string;
+  title: string;
+  description?: string;
+  frontName?: string | null;
+  targetDate?: string | null;
+}
+
+export interface CreateHabitInput {
+  name: string;
+  description: string;
+  areaId: string | null;
+  cadence: HabitCadence;
+  targetPerWeek: number;
+  preferredPeriod: Habit['preferredPeriod'];
+}
+
+export interface QuickCaptureDefaults {
+  recordType?: RecordType;
+  areaIds?: string[];
+  projectId?: string | null;
+  frontName?: string | null;
+  epistemicType?: EpistemicType;
+  isFlexible?: boolean;
+  scheduledDate?: string | null;
+}
+
+interface AnotaiContextValue {
+  isLoading: boolean;
+  isOnline: boolean;
+  storageEngine: 'indexeddb' | 'memory';
+  activeModule: ModuleId;
+  setActiveModule: (module: ModuleId) => void;
+  objectivesInitialTab: 'objetivos' | 'oportunidades';
+  openOpportunitiesView: () => void;
+  integrationsTab: IntegrationsTabId;
+  setIntegrationsTab: (tab: IntegrationsTabId) => void;
+  openIntegrations: (tab?: IntegrationsTabId) => void;
+  selectedAreaId: string | null;
+  setSelectedAreaId: (id: string | null) => void;
+  selectedProjectId: string | null;
+  setSelectedProjectId: (id: string | null) => void;
+  openProjectWorkspace: (projectId: string) => void;
+  openAreaDetail: (areaId: string) => void;
+  openRecordId: string | null;
+  setOpenRecordId: (id: string | null) => void;
+  searchOpen: boolean;
+  setSearchOpen: (open: boolean) => void;
+  captureOpen: boolean;
+  captureDefaults: QuickCaptureDefaults | null;
+  openQuickCapture: (defaults?: QuickCaptureDefaults) => void;
+  closeQuickCapture: () => void;
+  theme: ThemePreference;
+  resolvedTheme: 'light' | 'dark';
+  setTheme: (pref: ThemePreference) => void;
+  toggleTheme: () => void;
+  areas: LifeArea[];
+  objectives: Objective[];
+  projects: Project[];
+  milestones: ProjectMilestone[];
+  records: KnowledgeRecord[];
+  versions: RecordVersion[];
+  habits: Habit[];
+  habitLogs: HabitLog[];
+  rules: AutoRule[];
+  externalRefs: ExternalRef[];
+  saveExternalRef: (
+    input: Omit<ExternalRef, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+  ) => Promise<ExternalRef>;
+  updateExternalRef: (id: string, patch: Partial<ExternalRef>) => Promise<void>;
+  deleteExternalRef: (id: string) => Promise<void>;
+  radarItems: RadarItem[];
+  pendingRadarCount: number;
+  aiAutonomyLevel: AiAutonomyLevel;
+  setAiAutonomyLevel: (level: AiAutonomyLevel) => Promise<void>;
+  assistantOpen: boolean;
+  assistantInitialPrompt: string;
+  assistantInitialProjectId: string | null;
+  openAiAssistant: (opts?: { prompt?: string; projectId?: string | null }) => void;
+  closeAiAssistant: () => void;
+  addRadarItems: (
+    items: Array<Omit<RadarItem, 'id' | 'createdAt' | 'updatedAt'>>
+  ) => Promise<RadarItem[]>;
+  updateRadarItemStatus: (
+    id: string,
+    status: RadarItemStatus,
+    convertedRecordId?: string | null
+  ) => Promise<void>;
+  convertRadarItemToRecord: (
+    radarId: string,
+    targetType: Exclude<RecordType, 'entrada' | 'compromisso'>
+  ) => Promise<KnowledgeRecord | null>;
+  deleteRadarItem: (id: string) => Promise<void>;
+  runLocalRadarScan: () => Promise<number>;
+  reviews: PeriodicReview[];
+  reviewsInitialTab: 'semanal' | 'mensal' | 'historico' | 'financas';
+  openReviewsTab: (tab: 'semanal' | 'mensal' | 'historico' | 'financas') => void;
+  saveReview: (
+    input: Omit<PeriodicReview, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+  ) => Promise<PeriodicReview>;
+  deleteReview: (id: string) => Promise<void>;
+  financeSnapshots: MonthlyFinanceSnapshot[];
+  financeHookConfig: FinanceHookConfig;
+  upsertFinanceSnapshot: (
+    input: Omit<MonthlyFinanceSnapshot, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+  ) => Promise<MonthlyFinanceSnapshot>;
+  importFinanceSnapshots: (
+    rows: Array<Omit<MonthlyFinanceSnapshot, 'id' | 'createdAt' | 'updatedAt' | 'linkedObjectiveId' | 'privacyLevel'>>
+  ) => Promise<number>;
+  deleteFinanceSnapshot: (id: string) => Promise<void>;
+  updateFinanceHookConfig: (patch: Partial<FinanceHookConfig>) => Promise<void>;
+  googleUser: GoogleWorkspaceUserInfo | null;
+  googleRememberedEmail: string | null;
+  isGoogleConnected: boolean;
+  googleAuthLoading: boolean;
+  connectGoogleWorkspace: () => Promise<boolean>;
+  disconnectGoogleWorkspace: () => Promise<void>;
+  handleGoogleAuthExpired: () => void;
+  dashboardConfig: DashboardBlockConfig[];
+  alertPreferences: AlertPreferences;
+  dismissedAlertIds: string[];
+  syncQueue: SyncQueueItem[];
+  syncQueueCount: number;
+  conflicts: SyncConflict[];
+  pendingConflictsCount: number;
+  activeConflictId: string | null;
+  setActiveConflictId: (id: string | null) => void;
+  deviceId: string;
+  deviceLabel: string;
+  updateDeviceLabel: (label: string) => Promise<void>;
+  vaultMetadata: VaultMetadata | null;
+  vaultConfigured: boolean;
+  isVaultUnlocked: boolean;
+  vaultAutoLockMinutes: number;
+  vaultModalMode: VaultModalMode;
+  openVaultModal: (mode: Exclude<VaultModalMode, null>) => void;
+  closeVaultModal: () => void;
+  initializeVault: (
+    masterPassword: string
+  ) => Promise<{ recoveryKeyFormatted: string; sealedCount: number }>;
+  unlockVault: (masterPassword: string) => Promise<void>;
+  lockVault: (message?: string) => Promise<void>;
+  recoverVaultPassword: (recoveryKey: string, newPassword: string) => Promise<void>;
+  changeMasterPassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  rotateRecoveryKey: (currentPassword: string) => Promise<string>;
+  updateVaultAutoLock: (minutes: number) => Promise<void>;
+  inboxCount: number;
+  toasts: ToastMessage[];
+  notify: (text: string, tone?: ToastMessage['tone']) => void;
+  dismissToast: (id: string) => void;
+  createRecord: (input: CreateRecordInput) => Promise<KnowledgeRecord>;
+  updateRecord: (id: string, patch: UpdateRecordPatch, reason?: string) => Promise<void>;
+  restoreRecordVersion: (recordId: string, versionId: string) => Promise<void>;
+  archiveRecord: (id: string, archived: boolean) => Promise<void>;
+  deleteRecord: (id: string) => Promise<void>;
+  toggleRecordLink: (sourceId: string, targetId: string) => Promise<void>;
+  createArea: (input: CreateAreaInput) => Promise<LifeArea>;
+  updateArea: (id: string, patch: Partial<CreateAreaInput> & { archived?: boolean }) => Promise<void>;
+  reorderArea: (id: string, direction: 'up' | 'down') => Promise<void>;
+  createObjective: (input: CreateObjectiveInput) => Promise<Objective>;
+  updateObjective: (id: string, patch: Partial<CreateObjectiveInput>) => Promise<void>;
+  deleteObjective: (id: string) => Promise<void>;
+  createProject: (input: CreateProjectInput) => Promise<Project>;
+  updateProject: (id: string, patch: Partial<CreateProjectInput>) => Promise<void>;
+  createMilestone: (input: CreateMilestoneInput) => Promise<ProjectMilestone>;
+  updateMilestone: (
+    id: string,
+    patch: Partial<Pick<ProjectMilestone, 'title' | 'description' | 'frontName' | 'targetDate' | 'completed'>>
+  ) => Promise<void>;
+  reorderMilestone: (id: string, direction: 'up' | 'down') => Promise<void>;
+  deleteMilestone: (id: string) => Promise<void>;
+  createHabit: (input: CreateHabitInput) => Promise<Habit>;
+  updateHabit: (
+    id: string,
+    patch: Partial<CreateHabitInput> & { paused?: boolean; archived?: boolean }
+  ) => Promise<void>;
+  deleteHabit: (id: string) => Promise<void>;
+  toggleHabitLog: (habitId: string, dateYmd: string, note?: string) => Promise<void>;
+  createRule: (rule: Omit<AutoRule, 'id' | 'createdAt'>) => Promise<AutoRule>;
+  toggleRule: (id: string) => Promise<void>;
+  deleteRule: (id: string) => Promise<void>;
+  toggleDashboardBlock: (id: DashboardBlockId) => Promise<void>;
+  reorderDashboardBlock: (id: DashboardBlockId, direction: 'up' | 'down') => Promise<void>;
+  resetDashboardConfig: () => Promise<void>;
+  updateAlertPreferences: (patch: Partial<AlertPreferences>) => Promise<void>;
+  dismissAlert: (alertId: string) => Promise<void>;
+  resetDismissedAlerts: () => Promise<void>;
+  buildBackupPayload: (options?: {
+    includeDecryptedSensitive?: boolean;
+  }) => Promise<AnotaiBackupPayload>;
+  importBackupPayload: (payload: AnotaiBackupPayload) => Promise<void>;
+  mergeBackupPayload: (
+    payload: AnotaiBackupPayload,
+    sourceLabelOverride?: string,
+    cloudContext?: { lastSyncedAt?: string | null; isCloudSync?: boolean }
+  ) => Promise<MergeBackupSummary>;
+  resolveConflict: (
+    conflictId: string,
+    choice: 'local' | 'remoto' | 'mesclado',
+    custom?: CustomMergeInput
+  ) => Promise<void>;
+  clearResolvedConflicts: () => Promise<void>;
+  clearSyncQueue: (keepEntityIds?: ReadonlySet<string>) => Promise<void>;
+  resetDemoData: () => Promise<void>;
+}
+
+const AnotaiContext = createContext<AnotaiContextValue | null>(null);
+
+const THEME_KEY = 'anotai_theme';
+
+function readStoredTheme(): ThemePreference {
+  try {
+    const val = localStorage.getItem(THEME_KEY);
+    if (val === 'light' || val === 'dark' || val === 'system') return val;
+  } catch {
+    // ignore
+  }
+  return 'system';
+}
+
+function getSystemTheme(): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+export function AnotaiProvider({ children }: { children: React.ReactNode }) {
+  const { authReady, profileReady, isTestMode, user, userProfile } = useAuth();
+  const [isLoading, setIsLoading] = useState(true);
+  const [storageEngine, setStorageEngine] = useState<'indexeddb' | 'memory'>('indexeddb');
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  const [activeModule, setActiveModuleState] = useState<ModuleId>('inicio');
+  const [objectivesInitialTab, setObjectivesInitialTab] = useState<'objetivos' | 'oportunidades'>(
+    'objetivos'
+  );
+  const [integrationsTab, setIntegrationsTab] = useState<IntegrationsTabId>('calendar');
+  const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [openRecordId, setOpenRecordId] = useState<string | null>(null);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureDefaults, setCaptureDefaults] = useState<QuickCaptureDefaults | null>(null);
+
+  const [theme, setThemeState] = useState<ThemePreference>(readStoredTheme);
+  const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(getSystemTheme);
+
+  const [areas, setAreas] = useState<LifeArea[]>([]);
+  const [objectives, setObjectives] = useState<Objective[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [milestones, setMilestones] = useState<ProjectMilestone[]>([]);
+  const [records, setRecords] = useState<KnowledgeRecord[]>([]);
+  const [versions, setVersions] = useState<RecordVersion[]>([]);
+  const [habits, setHabits] = useState<Habit[]>([]);
+  const [habitLogs, setHabitLogs] = useState<HabitLog[]>([]);
+  const [rules, setRules] = useState<AutoRule[]>([]);
+  const [externalRefs, setExternalRefs] = useState<ExternalRef[]>([]);
+  const [radarItems, setRadarItems] = useState<RadarItem[]>([]);
+  const [reviews, setReviews] = useState<PeriodicReview[]>([]);
+  const [reviewsInitialTab, setReviewsInitialTab] = useState<
+    'semanal' | 'mensal' | 'historico' | 'financas'
+  >('semanal');
+  const [financeSnapshots, setFinanceSnapshots] = useState<MonthlyFinanceSnapshot[]>([]);
+  const [financeHookConfig, setFinanceHookConfig] = useState<FinanceHookConfig>({
+    ...DEFAULT_FINANCE_HOOK_CONFIG,
+  });
+  const [aiAutonomyLevel, setAiAutonomyLevelState] = useState<AiAutonomyLevel>(2);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantInitialPrompt, setAssistantInitialPrompt] = useState('');
+  const [assistantInitialProjectId, setAssistantInitialProjectId] = useState<string | null>(null);
+  const [googleUser, setGoogleUser] = useState<GoogleWorkspaceUserInfo | null>(null);
+  const [googleRememberedEmail, setGoogleRememberedEmail] = useState<string | null>(null);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
+  const [syncQueue, setSyncQueue] = useState<SyncQueueItem[]>([]);
+  const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
+  const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
+  const [deviceId, setDeviceId] = useState<string>('dev-local');
+  const [deviceLabel, setDeviceLabel] = useState<string>('Este dispositivo');
+  const [vaultMetadata, setVaultMetadata] = useState<VaultMetadata | null>(null);
+  const [vaultAutoLockMinutes, setVaultAutoLockMinutes] = useState<number>(15);
+  const [isVaultUnlocked, setIsVaultUnlocked] = useState<boolean>(false);
+  const [vaultModalMode, setVaultModalMode] = useState<VaultModalMode>(null);
+  // DEK resides strictly in JS memory — never written to localStorage, sessionStorage or IndexedDB.
+  const vaultDekRef = useRef<CryptoKey | null>(null);
+
+  const [dashboardConfig, setDashboardConfig] = useState<DashboardBlockConfig[]>(
+    DEFAULT_DASHBOARD_CONFIG
+  );
+  const [alertPreferences, setAlertPreferences] = useState<AlertPreferences>(
+    DEFAULT_ALERT_PREFERENCES
+  );
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const resolvedTheme: 'light' | 'dark' = theme === 'system' ? systemTheme : theme;
+  const vaultConfigured = Boolean(vaultMetadata);
+
+  const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'neutral') => {
+    const id = createId('toast');
+    setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (resolvedTheme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [resolvedTheme]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setSystemTheme(mq.matches ? 'dark' : 'light');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleGlobalKeys = (e: KeyboardEvent) => {
+      if (!canAccessModule(userProfile, 'entrada')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setCaptureDefaults(null);
+        setCaptureOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeys);
+    return () => window.removeEventListener('keydown', handleGlobalKeys);
+  }, [userProfile]);
+
+  const resetInMemoryState = useCallback(() => {
+    vaultDekRef.current = null;
+    setIsVaultUnlocked(false);
+    setVaultModalMode(null);
+    setVaultMetadata(null);
+    setVaultAutoLockMinutes(15);
+    setAreas([]);
+    setObjectives([]);
+    setProjects([]);
+    setMilestones([]);
+    setRecords([]);
+    setVersions([]);
+    setHabits([]);
+    setHabitLogs([]);
+    setRules([]);
+    setExternalRefs([]);
+    setRadarItems([]);
+    setReviews([]);
+    setFinanceSnapshots([]);
+    setFinanceHookConfig({ ...DEFAULT_FINANCE_HOOK_CONFIG });
+    setAiAutonomyLevelState(2);
+    setSyncQueue([]);
+    setConflicts([]);
+    setActiveConflictId(null);
+    setDashboardConfig(DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b })));
+    setAlertPreferences({ ...DEFAULT_ALERT_PREFERENCES });
+    setDismissedAlertIds([]);
+    setOpenRecordId(null);
+    setSelectedAreaId(null);
+    setSelectedProjectId(null);
+    setSearchOpen(false);
+    setCaptureOpen(false);
+    setCaptureDefaults(null);
+    setAssistantOpen(false);
+  }, []);
+
+  // Load UID-isolated IndexedDB when user is authenticated; wipe state + close DB handle on signOut
+  useEffect(() => {
+    if (!authReady) return;
+
+    if (!user) {
+      localRepo.close();
+      resetInMemoryState();
+      setIsLoading(false);
+      return;
+    }
+
+    if (!profileReady) {
+      setIsLoading(true);
+      return;
+    }
+
+    let active = true;
+    setIsLoading(true);
+    resetInMemoryState();
+
+    const seedMode = isTestMode ? 'sandbox' : 'empty';
+
+    localRepo.loadOrSeed(user.uid, { seedMode }).then(async (data) => {
+      if (!active) return;
+      const [hydratedRecords, hydratedVersions, hydratedConflicts] = await Promise.all([
+        Promise.all(data.records.map((r) => hydrateRecordFromStorage(r, null))),
+        Promise.all(data.versions.map((v) => hydrateVersionFromStorage(v, null))),
+        Promise.all(data.conflicts.map((c) => hydrateConflictFromStorage(c, null))),
+      ]);
+      if (!active) return;
+      setAreas(data.areas);
+      setObjectives(data.objectives);
+      setProjects(data.projects);
+      setMilestones(data.milestones);
+      setRecords(hydratedRecords);
+      setVersions(hydratedVersions);
+      setHabits(data.habits);
+      setHabitLogs(data.habitLogs);
+      setRules(data.rules);
+      setExternalRefs(data.externalRefs);
+      setRadarItems(data.radarItems);
+      setReviews(data.reviews);
+      setFinanceSnapshots(data.financeSnapshots);
+      setFinanceHookConfig(data.financeHookConfig);
+      setAiAutonomyLevelState(data.aiAutonomyLevel);
+      setSyncQueue(data.syncQueue);
+      setConflicts(hydratedConflicts);
+      setDashboardConfig(data.dashboardConfig);
+      setAlertPreferences(data.alertPreferences);
+      setDismissedAlertIds(data.dismissedAlertIds);
+      setVaultMetadata(data.vaultMetadata);
+      setVaultAutoLockMinutes(data.vaultAutoLockMinutes);
+      setDeviceId(data.deviceId);
+      setDeviceLabel(data.deviceLabel);
+      setStorageEngine(data.storageEngine);
+      setIsLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [authReady, isTestMode, profileReady, user, resetInMemoryState]);
+
+  // Synchronize activeModule & browser URL pathname according to user RBAC profile
+  useEffect(() => {
+    if (!authReady || !user || !profileReady || !userProfile) return;
+
+    const syncFromLocation = () => {
+      const pathname = stripAppBase(window.location.pathname);
+      if (pathname === '/share-target') {
+        if (userProfile.role === 'finance_only') {
+          const financeRoot = toAppPath('/financeiro');
+          if (window.location.pathname !== financeRoot) {
+            window.history.replaceState({}, '', financeRoot);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }
+          setActiveModuleState('financeiro');
+        }
+        return;
+      }
+      const requested = pathToModule(pathname);
+      const authorized = resolveAuthorizedModule(userProfile, requested);
+      setActiveModuleState(authorized);
+      const normalized = normalizePathname(pathname);
+      const isAuthorizedFinanceSubpath =
+        authorized === 'financeiro' &&
+        (normalized === '/financeiro' || normalized.startsWith('/financeiro/'));
+      const expectedPath = toAppPath(moduleToPath(authorized));
+      if (!isAuthorizedFinanceSubpath && window.location.pathname !== expectedPath) {
+        window.history.replaceState({}, '', expectedPath);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
+    };
+
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, [authReady, user, profileReady, userProfile]);
+
+  // Optional Google Workspace Auth observer (OAuth access token stays strictly in JS memory)
+  useEffect(() => {
+    const unsubscribe = initGoogleWorkspaceAuth(
+      (user) => {
+        setGoogleUser(user);
+        setGoogleRememberedEmail(user.email || null);
+      },
+      (rememberedEmail) => {
+        setGoogleUser(null);
+        setGoogleRememberedEmail(rememberedEmail ?? null);
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  const isGoogleConnected = Boolean(googleUser && getWorkspaceAccessToken());
+
+  const connectGoogleWorkspace = useCallback(async (): Promise<boolean> => {
+    if (!isOnline) {
+      notify('Sem conexão com a internet para autenticar com o Google.', 'alert');
+      return false;
+    }
+    setGoogleAuthLoading(true);
+    try {
+      const { user } = await googleWorkspaceSignIn();
+      setGoogleUser(user);
+      setGoogleRememberedEmail(user.email || null);
+      notify(`Conta Google conectada (${user.email || user.displayName}).`, 'ok');
+      return true;
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        notify('Conexão com o Google cancelada.', 'neutral');
+      } else if (code === 'auth/popup-blocked') {
+        notify('O navegador bloqueou a janela do Google. Permita pop-ups e tente novamente.', 'alert');
+      } else {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível conectar à conta Google.';
+        notify(message, 'alert');
+      }
+      return false;
+    } finally {
+      setGoogleAuthLoading(false);
+    }
+  }, [isOnline, notify]);
+
+  const disconnectGoogleWorkspace = useCallback(async (): Promise<void> => {
+    await googleWorkspaceSignOut();
+    setGoogleUser(null);
+    setGoogleRememberedEmail(null);
+    notify('Conta Google desconectada. Seus vínculos locais permanecem salvos.', 'neutral');
+  }, [notify]);
+
+  const handleGoogleAuthExpired = useCallback(() => {
+    clearWorkspaceAccessToken();
+    setGoogleUser(null);
+    notify('Sessão Google expirada. Reconecte para continuar.', 'alert');
+  }, [notify]);
+
+  const openVaultModal = useCallback((mode: Exclude<VaultModalMode, null>) => {
+    setVaultModalMode(mode);
+  }, []);
+
+  const closeVaultModal = useCallback(() => {
+    setVaultModalMode(null);
+  }, []);
+
+  const hydrateAllWithDek = useCallback(
+    async (dek: CryptoKey) => {
+      const rawRecords =
+        storageEngine === 'indexeddb'
+          ? await localRepo.getRawRecords().catch(() => records)
+          : records;
+
+      // Also seal any sensitive record created while the vault was temporarily locked
+      const newlySealedForDisk: KnowledgeRecord[] = [];
+      const decryptedRecords = await Promise.all(
+        rawRecords.map(async (raw) => {
+          if (raw.privacyLevel === 'sensivel' && (!raw.isEncrypted || !raw.encryptedPayload)) {
+            const sealed = await sealRecordForStorage(raw, dek);
+            newlySealedForDisk.push(sealed);
+            return {
+              ...raw,
+              isEncrypted: true,
+              encryptedPayload: sealed.encryptedPayload,
+              isLocked: false,
+            };
+          }
+          return hydrateRecordFromStorage(raw, dek);
+        })
+      );
+
+      if (newlySealedForDisk.length > 0) {
+        await localRepo.saveRecordsBatch(newlySealedForDisk);
+      }
+
+      const [hydratedVersions, hydratedConflicts] = await Promise.all([
+        Promise.all(versions.map((v) => hydrateVersionFromStorage(v, dek))),
+        Promise.all(conflicts.map((c) => hydrateConflictFromStorage(c, dek))),
+      ]);
+
+      setRecords(decryptedRecords.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      setVersions(hydratedVersions);
+      setConflicts(hydratedConflicts);
+    },
+    [storageEngine, records, versions, conflicts]
+  );
+
+  const lockVault = useCallback(
+    async (message?: string): Promise<void> => {
+      vaultDekRef.current = null;
+      setIsVaultUnlocked(false);
+      const [maskedRecords, maskedVersions, maskedConflicts] = await Promise.all([
+        Promise.all(records.map((r) => hydrateRecordFromStorage(r, null))),
+        Promise.all(versions.map((v) => hydrateVersionFromStorage(v, null))),
+        Promise.all(conflicts.map((c) => hydrateConflictFromStorage(c, null))),
+      ]);
+      setRecords(maskedRecords);
+      setVersions(maskedVersions);
+      setConflicts(maskedConflicts);
+      if (message) {
+        notify(message, 'neutral');
+      }
+    },
+    [records, versions, conflicts, notify]
+  );
+
+  // Automatic inactivity lock when vault is unlocked
+  useEffect(() => {
+    if (!isVaultUnlocked || vaultAutoLockMinutes <= 0) return;
+    const timeoutMs = vaultAutoLockMinutes * 60_000;
+    let timer = window.setTimeout(() => {
+      void lockVault('Cofre trancado automaticamente por inatividade.');
+    }, timeoutMs);
+    let lastReset = Date.now();
+    const bump = () => {
+      const now = Date.now();
+      if (now - lastReset < 10_000) return;
+      lastReset = now;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void lockVault('Cofre trancado automaticamente por inatividade.');
+      }, timeoutMs);
+    };
+    window.addEventListener('pointerdown', bump, { passive: true });
+    window.addEventListener('keydown', bump, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', bump);
+      window.removeEventListener('keydown', bump);
+    };
+  }, [isVaultUnlocked, vaultAutoLockMinutes, lockVault]);
+
+  const initializeVault = useCallback(
+    async (
+      masterPassword: string
+    ): Promise<{ recoveryKeyFormatted: string; sealedCount: number }> => {
+      const nowIso = new Date().toISOString();
+      const { metadata, recoveryKeyFormatted, dek } = await setupVault(masterPassword, { nowIso });
+      vaultDekRef.current = dek;
+
+      const sensitiveRecords = records.filter((r) => r.privacyLevel === 'sensivel');
+      const sensitiveIds = new Set(sensitiveRecords.map((r) => r.id));
+
+      const sealedRecords = await Promise.all(
+        sensitiveRecords.map((rec) => sealRecordForStorage(rec, dek))
+      );
+      const sealedById = new Map(sealedRecords.map((s) => [s.id, s]));
+
+      const targetVersions = versions.filter(
+        (v) => v.snapshot.privacyLevel === 'sensivel' || sensitiveIds.has(v.recordId)
+      );
+      const sealedVersions = await Promise.all(
+        targetVersions.map((v) =>
+          sealVersionForStorage(
+            { ...v, snapshot: { ...v.snapshot, privacyLevel: 'sensivel' } },
+            dek
+          )
+        )
+      );
+      const sealedVerById = new Map(sealedVersions.map((v) => [v.id, v]));
+
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'vault',
+        entityId: 'vault_metadata',
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: nowIso,
+        deviceId,
+        summary: 'Cofre criptográfico ativado',
+      };
+
+      await Promise.all([
+        localRepo.saveVaultMetadata(metadata),
+        localRepo.saveRecordsBatch(sealedRecords),
+        localRepo.saveVersionsBatch(sealedVersions),
+      ]);
+
+      setVaultMetadata(metadata);
+      setIsVaultUnlocked(true);
+      setRecords((prev) =>
+        prev.map((r) => {
+          const sealed = sealedById.get(r.id);
+          if (!sealed) return r;
+          return {
+            ...r,
+            isEncrypted: true,
+            encryptedPayload: sealed.encryptedPayload,
+            isLocked: false,
+          };
+        })
+      );
+      setVersions((prev) =>
+        prev.map((v) => {
+          const sealed = sealedVerById.get(v.id);
+          if (!sealed) return v;
+          return {
+            ...v,
+            snapshot: {
+              ...v.snapshot,
+              isEncrypted: true,
+              encryptedPayload: sealed.snapshot.encryptedPayload,
+            },
+          };
+        })
+      );
+      setSyncQueue((prev) => [queueItem, ...prev]);
+
+      return { recoveryKeyFormatted, sealedCount: sealedRecords.length };
+    },
+    [records, versions, deviceId]
+  );
+
+  const unlockVault = useCallback(
+    async (masterPassword: string): Promise<void> => {
+      if (!vaultMetadata) throw new Error('O cofre ainda não foi configurado.');
+      const dek = await unlockVaultWithPassword(masterPassword, vaultMetadata);
+      vaultDekRef.current = dek;
+      setIsVaultUnlocked(true);
+      await hydrateAllWithDek(dek);
+      notify('Cofre desbloqueado nesta sessão.', 'ok');
+    },
+    [vaultMetadata, hydrateAllWithDek, notify]
+  );
+
+  const recoverVaultPassword = useCallback(
+    async (recoveryKey: string, newPassword: string): Promise<void> => {
+      if (!vaultMetadata) throw new Error('O cofre ainda não foi configurado.');
+      const { metadata, dek } = await resetPasswordWithRecoveryKey(
+        recoveryKey,
+        newPassword,
+        vaultMetadata
+      );
+      await localRepo.saveVaultMetadata(metadata);
+      vaultDekRef.current = dek;
+      setVaultMetadata(metadata);
+      setIsVaultUnlocked(true);
+      await hydrateAllWithDek(dek);
+      notify('Senha-mestra redefinida e cofre desbloqueado.', 'ok');
+    },
+    [vaultMetadata, hydrateAllWithDek, notify]
+  );
+
+  const changeMasterPassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<void> => {
+      if (!vaultMetadata) throw new Error('O cofre ainda não foi configurado.');
+      const { metadata, dek } = await changeVaultPassword(
+        currentPassword,
+        newPassword,
+        vaultMetadata
+      );
+      await localRepo.saveVaultMetadata(metadata);
+      vaultDekRef.current = dek;
+      setVaultMetadata(metadata);
+      setIsVaultUnlocked(true);
+      notify('Senha-mestra atualizada com sucesso.', 'ok');
+    },
+    [vaultMetadata, notify]
+  );
+
+  const rotateRecoveryKey = useCallback(
+    async (currentPassword: string): Promise<string> => {
+      if (!vaultMetadata) throw new Error('O cofre ainda não foi configurado.');
+      const { metadata, recoveryKeyFormatted, dek } = await regenerateRecoveryKey(
+        currentPassword,
+        vaultMetadata
+      );
+      await localRepo.saveVaultMetadata(metadata);
+      vaultDekRef.current = dek;
+      setVaultMetadata(metadata);
+      setIsVaultUnlocked(true);
+      notify('Nova chave de recuperação gerada. A chave anterior foi invalidada.', 'ok');
+      return recoveryKeyFormatted;
+    },
+    [vaultMetadata, notify]
+  );
+
+  const updateVaultAutoLock = useCallback(
+    async (minutes: number): Promise<void> => {
+      const clamped = minutes <= 0 ? 0 : Math.min(240, Math.round(minutes));
+      setVaultAutoLockMinutes(clamped);
+      await localRepo.saveVaultAutoLockMinutes(clamped);
+    },
+    []
+  );
+
+  const updateDeviceLabel = useCallback(
+    async (label: string): Promise<void> => {
+      const clean = label.trim() || 'Este dispositivo';
+      setDeviceLabel(clean);
+      await localRepo.saveDeviceLabel(clean);
+      notify('Nome do dispositivo atualizado.', 'ok');
+    },
+    [notify]
+  );
+
+  const setTheme = useCallback((pref: ThemePreference) => {
+    setThemeState(pref);
+    try {
+      localStorage.setItem(THEME_KEY, pref);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+  }, [resolvedTheme, setTheme]);
+
+  const navigateToModule = useCallback(
+    (module: ModuleId) => {
+      const target = userProfile
+        ? resolveAuthorizedModule(userProfile, module)
+        : module;
+      setActiveModuleState(target);
+      const nextPath = toAppPath(moduleToPath(target));
+      if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
+      if (target === 'objetivos') setObjectivesInitialTab('objetivos');
+      if (target !== 'areas') setSelectedAreaId(null);
+      if (target !== 'projetos') setSelectedProjectId(null);
+    },
+    [userProfile]
+  );
+
+  const setActiveModule = useCallback(
+    (module: ModuleId) => {
+      navigateToModule(module);
+    },
+    [navigateToModule]
+  );
+
+  const openOpportunitiesView = useCallback(() => {
+    if (userProfile && !canAccessModule(userProfile, 'objetivos')) {
+      navigateToModule(getDefaultModuleForRole(userProfile.role));
+      return;
+    }
+    setObjectivesInitialTab('oportunidades');
+    navigateToModule('objetivos');
+  }, [userProfile, navigateToModule]);
+
+  const openIntegrations = useCallback(
+    (tab: IntegrationsTabId = 'calendar') => {
+      if (userProfile && !canAccessModule(userProfile, 'integracoes')) {
+        navigateToModule(getDefaultModuleForRole(userProfile.role));
+        return;
+      }
+      setIntegrationsTab(tab);
+      navigateToModule('integracoes');
+    },
+    [userProfile, navigateToModule]
+  );
+
+  const openProjectWorkspace = useCallback(
+    (projectId: string) => {
+      if (userProfile && !canAccessModule(userProfile, 'projetos')) {
+        navigateToModule(getDefaultModuleForRole(userProfile.role));
+        return;
+      }
+      setSelectedProjectId(projectId);
+      navigateToModule('projetos');
+    },
+    [userProfile, navigateToModule]
+  );
+
+  const openAreaDetail = useCallback(
+    (areaId: string) => {
+      if (userProfile && !canAccessModule(userProfile, 'areas')) {
+        navigateToModule(getDefaultModuleForRole(userProfile.role));
+        return;
+      }
+      setSelectedAreaId(areaId);
+      navigateToModule('areas');
+    },
+    [userProfile, navigateToModule]
+  );
+
+  const openQuickCapture = useCallback(
+    (defaults?: QuickCaptureDefaults) => {
+      if (userProfile && !canAccessModule(userProfile, 'entrada')) return;
+      setCaptureDefaults(defaults ?? null);
+      setCaptureOpen(true);
+    },
+    [userProfile]
+  );
+
+  const closeQuickCapture = useCallback(() => {
+    setCaptureOpen(false);
+    setCaptureDefaults(null);
+  }, []);
+
+  const createRecord = useCallback(
+    async (input: CreateRecordInput): Promise<KnowledgeRecord> => {
+      const now = new Date().toISOString();
+      const title = deriveTitleFromCapture(
+        input.title ?? '',
+        input.content ?? '',
+        input.sourceUrl ?? ''
+      );
+      const recordType = input.recordType ?? 'entrada';
+      const privacyLevel = input.privacyLevel ?? 'pessoal';
+      const baseRecord: KnowledgeRecord = {
+        id: createId('rec'),
+        recordType,
+        title,
+        content: (input.content ?? '').trim(),
+        areaIds: input.areaIds ?? [],
+        projectId: input.projectId ?? null,
+        frontName: input.frontName ?? null,
+        status: input.status ?? (recordType === 'oportunidade' ? 'aguardando' : 'ativo'),
+        epistemicType: input.epistemicType ?? 'nao_definido',
+        privacyLevel,
+        tags: input.tags ?? [],
+        sourceUrl: (input.sourceUrl ?? '').trim(),
+        sourceLabel: (input.sourceLabel ?? '').trim(),
+        attachments: input.attachments ?? [],
+        linkedRecordIds: input.linkedRecordIds
+          ? Array.from(new Set(input.linkedRecordIds))
+          : [],
+        opportunityMeta: input.opportunityMeta,
+        isFlexible: input.isFlexible ?? recordType !== 'compromisso',
+        scheduledDate: input.scheduledDate ?? null,
+        scheduledTime: input.scheduledTime ?? null,
+        dueDate: input.dueDate ?? null,
+        deviceId,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      };
+
+      const dek = vaultDekRef.current;
+      const sealedForDisk = await sealRecordForStorage(baseRecord, dek);
+      const inMemoryRecord: KnowledgeRecord = sealedForDisk.isEncrypted
+        ? {
+            ...baseRecord,
+            isEncrypted: true,
+            encryptedPayload: sealedForDisk.encryptedPayload,
+            isLocked: false,
+          }
+        : { ...baseRecord, isEncrypted: false, encryptedPayload: null, isLocked: false };
+
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: baseRecord.id,
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: now,
+        deviceId,
+        summary:
+          privacyLevel === 'sensivel'
+            ? 'Novo registro sensível'
+            : `Criado: ${baseRecord.title.slice(0, 48)}`,
+      };
+      setRecords((prev) => [inMemoryRecord, ...prev]);
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveRecord(sealedForDisk, queueItem);
+      return inMemoryRecord;
+    },
+    [deviceId]
+  );
+
+  const updateRecord = useCallback(
+    async (id: string, patch: UpdateRecordPatch, reason = 'Edição manual'): Promise<void> => {
+      const current = records.find((r) => r.id === id);
+      if (!current) return;
+      if (current.isLocked) {
+        setVaultModalMode('unlock');
+        notify('Desbloqueie o cofre para editar este registro sensível.', 'alert');
+        return;
+      }
+      const now = new Date().toISOString();
+      const dek = vaultDekRef.current;
+
+      const rawSnapshot = createVersionSnapshot(current, reason, createId('ver'), now);
+      const sealedSnapshot = await sealVersionForStorage(rawSnapshot, dek);
+      const inMemorySnapshot: RecordVersion = sealedSnapshot.snapshot.isEncrypted
+        ? {
+            ...rawSnapshot,
+            snapshot: {
+              ...rawSnapshot.snapshot,
+              isEncrypted: true,
+              encryptedPayload: sealedSnapshot.snapshot.encryptedPayload,
+            },
+          }
+        : rawSnapshot;
+
+      const nextStatus = patch.status ?? current.status;
+      const updatedBase: KnowledgeRecord = {
+        ...current,
+        ...patch,
+        title: patch.title !== undefined ? patch.title.trim() || current.title : current.title,
+        content: patch.content !== undefined ? patch.content.trim() : current.content,
+        sourceUrl: patch.sourceUrl !== undefined ? patch.sourceUrl.trim() : current.sourceUrl,
+        sourceLabel: patch.sourceLabel !== undefined ? patch.sourceLabel.trim() : current.sourceLabel,
+        archivedAt:
+          nextStatus === 'arquivado'
+            ? current.archivedAt ?? now
+            : patch.status !== undefined
+              ? null
+              : current.archivedAt,
+        deviceId,
+        version: current.version + 1,
+        updatedAt: now,
+      };
+
+      const sealedForDisk = await sealRecordForStorage(updatedBase, dek);
+      const inMemoryUpdated: KnowledgeRecord = sealedForDisk.isEncrypted
+        ? {
+            ...updatedBase,
+            isEncrypted: true,
+            encryptedPayload: sealedForDisk.encryptedPayload,
+            isLocked: false,
+          }
+        : {
+            ...updatedBase,
+            isEncrypted: false,
+            encryptedPayload: null,
+            isLocked: false,
+          };
+
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: id,
+        operation: 'update',
+        baseVersion: current.version,
+        queuedAt: now,
+        deviceId,
+        summary:
+          updatedBase.privacyLevel === 'sensivel'
+            ? `Registro sensível · v${updatedBase.version}`
+            : `${reason}: ${updatedBase.title.slice(0, 42)}`,
+      };
+      setRecords((prev) =>
+        prev
+          .map((r) => (r.id === id ? inMemoryUpdated : r))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      );
+      setVersions((prev) => [inMemorySnapshot, ...prev]);
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveRecord(sealedForDisk, queueItem, sealedSnapshot);
+    },
+    [records, deviceId, notify]
+  );
+
+  const restoreRecordVersion = useCallback(
+    async (recordId: string, versionId: string): Promise<void> => {
+      const current = records.find((r) => r.id === recordId);
+      const target = versions.find((v) => v.id === versionId && v.recordId === recordId);
+      if (!current || !target) return;
+      if (current.isLocked || (target.snapshot.isEncrypted && !vaultDekRef.current)) {
+        setVaultModalMode('unlock');
+        notify('Desbloqueie o cofre para restaurar versões de registros sensíveis.', 'alert');
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const dek = vaultDekRef.current;
+      const rawBackup = createVersionSnapshot(
+        current,
+        `Antes de restaurar v${target.version}`,
+        createId('ver'),
+        now
+      );
+      const sealedBackup = await sealVersionForStorage(rawBackup, dek);
+      const inMemoryBackup: RecordVersion = sealedBackup.snapshot.isEncrypted
+        ? {
+            ...rawBackup,
+            snapshot: {
+              ...rawBackup.snapshot,
+              isEncrypted: true,
+              encryptedPayload: sealedBackup.snapshot.encryptedPayload,
+            },
+          }
+        : rawBackup;
+
+      const restoredBase: KnowledgeRecord = {
+        ...applyVersionRestore(current, target, now),
+        deviceId,
+      };
+      const sealedRestored = await sealRecordForStorage(restoredBase, dek);
+      const inMemoryRestored: KnowledgeRecord = sealedRestored.isEncrypted
+        ? {
+            ...restoredBase,
+            isEncrypted: true,
+            encryptedPayload: sealedRestored.encryptedPayload,
+            isLocked: false,
+          }
+        : {
+            ...restoredBase,
+            isEncrypted: false,
+            encryptedPayload: null,
+            isLocked: false,
+          };
+
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: recordId,
+        operation: 'update',
+        baseVersion: current.version,
+        queuedAt: now,
+        deviceId,
+        summary: `Versão v${target.version} restaurada`,
+      };
+      setRecords((prev) =>
+        prev
+          .map((r) => (r.id === recordId ? inMemoryRestored : r))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      );
+      setVersions((prev) => [inMemoryBackup, ...prev]);
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveRecord(sealedRestored, queueItem, sealedBackup);
+      notify(`Versão v${target.version} restaurada como v${restoredBase.version}.`, 'ok');
+    },
+    [records, versions, deviceId, notify]
+  );
+
+  const archiveRecord = useCallback(
+    async (id: string, archived: boolean): Promise<void> => {
+      await updateRecord(
+        id,
+        { status: archived ? 'arquivado' : 'ativo' },
+        archived ? 'Registro arquivado' : 'Registro restaurado do arquivo'
+      );
+      notify(archived ? 'Registro arquivado.' : 'Registro reativado.', 'neutral');
+    },
+    [updateRecord, notify]
+  );
+
+  const deleteRecord = useCallback(
+    async (id: string): Promise<void> => {
+      const current = records.find((r) => r.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: current.version,
+        queuedAt: now,
+        deviceId,
+        summary:
+          current.privacyLevel === 'sensivel'
+            ? 'Registro sensível excluído'
+            : `Excluído: ${current.title.slice(0, 42)}`,
+      };
+      setRecords((prev) =>
+        prev
+          .filter((r) => r.id !== id)
+          .map((r) =>
+            r.linkedRecordIds.includes(id)
+              ? { ...r, linkedRecordIds: r.linkedRecordIds.filter((lid) => lid !== id) }
+              : r
+          )
+      );
+      setConflicts((prev) => prev.filter((c) => c.recordId !== id));
+      const affectedRefs = externalRefs.filter((ref) => ref.recordId === id);
+      if (affectedRefs.length > 0) {
+        const unlinked = affectedRefs.map((ref) => ({
+          ...ref,
+          recordId: null,
+          updatedAt: now,
+        }));
+        setExternalRefs((prev) =>
+          prev.map((ref) => (ref.recordId === id ? { ...ref, recordId: null, updatedAt: now } : ref))
+        );
+        await localRepo.saveExternalRefsBatch(unlinked);
+      }
+      if (openRecordId === id) setOpenRecordId(null);
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.deleteRecord(id, queueItem);
+      notify('Registro excluído definitivamente.', 'neutral');
+    },
+    [records, externalRefs, openRecordId, deviceId, notify]
+  );
+
+  const toggleRecordLink = useCallback(
+    async (sourceId: string, targetId: string): Promise<void> => {
+      if (sourceId === targetId) return;
+      const source = records.find((r) => r.id === sourceId);
+      const target = records.find((r) => r.id === targetId);
+      if (!source || !target) return;
+
+      const isLinked = source.linkedRecordIds.includes(targetId);
+      const now = new Date().toISOString();
+      const dek = vaultDekRef.current;
+
+      const updatedSource: KnowledgeRecord = {
+        ...source,
+        linkedRecordIds: isLinked
+          ? source.linkedRecordIds.filter((x) => x !== targetId)
+          : [...source.linkedRecordIds, targetId],
+        updatedAt: now,
+      };
+      const updatedTarget: KnowledgeRecord = {
+        ...target,
+        linkedRecordIds: isLinked
+          ? target.linkedRecordIds.filter((x) => x !== sourceId)
+          : Array.from(new Set([...target.linkedRecordIds, sourceId])),
+        updatedAt: now,
+      };
+
+      const [sealedSource, sealedTarget] = await Promise.all([
+        sealRecordForStorage(updatedSource, dek),
+        sealRecordForStorage(updatedTarget, dek),
+      ]);
+
+      const q1: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: sourceId,
+        operation: 'update',
+        baseVersion: source.version,
+        queuedAt: now,
+        deviceId,
+        summary: isLinked ? 'Vínculo removido' : 'Vínculo adicionado',
+      };
+      const q2: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: targetId,
+        operation: 'update',
+        baseVersion: target.version,
+        queuedAt: now,
+        deviceId,
+        summary: isLinked ? 'Vínculo removido' : 'Vínculo adicionado',
+      };
+      setRecords((prev) =>
+        prev.map((r) => (r.id === sourceId ? updatedSource : r.id === targetId ? updatedTarget : r))
+      );
+      setSyncQueue((prev) => [q1, q2, ...prev]);
+      await Promise.all([
+        localRepo.saveRecord(sealedSource, q1),
+        localRepo.saveRecord(sealedTarget, q2),
+      ]);
+      notify(isLinked ? 'Vínculo removido.' : 'Registros vinculados.', 'ok');
+    },
+    [records, deviceId, notify]
+  );
+
+  const createArea = useCallback(
+    async (input: CreateAreaInput): Promise<LifeArea> => {
+      const now = new Date().toISOString();
+      const maxOrder = areas.reduce((acc, a) => Math.max(acc, a.order), 0);
+      const area: LifeArea = {
+        id: createId('area'),
+        name: input.name.trim(),
+        description: input.description.trim(),
+        icon: input.icon,
+        order: maxOrder + 1,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'area',
+        entityId: area.id,
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: now,
+      };
+      setAreas((prev) => [...prev, area].sort((a, b) => a.order - b.order));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveArea(area, queueItem);
+      notify(`Área "${area.name}" criada.`, 'ok');
+      return area;
+    },
+    [areas, notify]
+  );
+
+  const updateArea = useCallback(
+    async (
+      id: string,
+      patch: Partial<CreateAreaInput> & { archived?: boolean }
+    ): Promise<void> => {
+      const current = areas.find((a) => a.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const updated: LifeArea = {
+        ...current,
+        ...patch,
+        name: patch.name !== undefined ? patch.name.trim() || current.name : current.name,
+        description:
+          patch.description !== undefined ? patch.description.trim() : current.description,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'area',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+      };
+      setAreas((prev) => prev.map((a) => (a.id === id ? updated : a)));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveArea(updated, queueItem);
+      notify('Área atualizada.', 'ok');
+    },
+    [areas, notify]
+  );
+
+  const reorderArea = useCallback(
+    async (id: string, direction: 'up' | 'down'): Promise<void> => {
+      const sorted = [...areas].sort((a, b) => a.order - b.order);
+      const activeList = sorted.filter((a) => !a.archived);
+      const idx = activeList.findIndex((a) => a.id === id);
+      if (idx === -1) return;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= activeList.length) return;
+
+      const temp = activeList[idx];
+      activeList[idx] = activeList[swapIdx];
+      activeList[swapIdx] = temp;
+
+      const updatedActive = activeList.map((a, i) => ({ ...a, order: i + 1 }));
+      const archivedList = sorted.filter((a) => a.archived);
+      const merged = [...updatedActive, ...archivedList];
+      setAreas(merged);
+      await localRepo.saveAreasBatch(updatedActive);
+    },
+    [areas]
+  );
+
+  const createObjective = useCallback(
+    async (input: CreateObjectiveInput): Promise<Objective> => {
+      const now = new Date().toISOString();
+      const objective: Objective = {
+        id: createId('obj'),
+        title: input.title.trim(),
+        purpose: input.purpose.trim(),
+        areaIds: input.areaIds,
+        horizon: input.horizon,
+        status: input.status,
+        targetDate: input.targetDate || null,
+        progressMode: input.progressMode,
+        manualProgress: Math.max(0, Math.min(100, Math.round(input.manualProgress))),
+        indicatorLabel: input.indicatorLabel.trim(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'objective',
+        entityId: objective.id,
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: now,
+      };
+      setObjectives((prev) => [objective, ...prev]);
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveObjective(objective, queueItem);
+      notify(`Objetivo "${objective.title}" criado.`, 'ok');
+      return objective;
+    },
+    [notify]
+  );
+
+  const updateObjective = useCallback(
+    async (id: string, patch: Partial<CreateObjectiveInput>): Promise<void> => {
+      const current = objectives.find((o) => o.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const updated: Objective = {
+        ...current,
+        ...patch,
+        title: patch.title !== undefined ? patch.title.trim() || current.title : current.title,
+        purpose: patch.purpose !== undefined ? patch.purpose.trim() : current.purpose,
+        indicatorLabel:
+          patch.indicatorLabel !== undefined
+            ? patch.indicatorLabel.trim()
+            : current.indicatorLabel,
+        manualProgress:
+          patch.manualProgress !== undefined
+            ? Math.max(0, Math.min(100, Math.round(patch.manualProgress)))
+            : current.manualProgress,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'objective',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+      };
+      setObjectives((prev) =>
+        prev
+          .map((o) => (o.id === id ? updated : o))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      );
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveObjective(updated, queueItem);
+      notify('Objetivo atualizado.', 'ok');
+    },
+    [objectives, notify]
+  );
+
+  const deleteObjective = useCallback(
+    async (id: string): Promise<void> => {
+      const now = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'objective',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: now,
+      };
+      setObjectives((prev) => prev.filter((o) => o.id !== id));
+      setProjects((prev) =>
+        prev.map((p) => (p.objectiveId === id ? { ...p, objectiveId: null } : p))
+      );
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.deleteObjective(id, queueItem);
+      notify('Objetivo excluído.', 'neutral');
+    },
+    [notify]
+  );
+
+  const createProject = useCallback(
+    async (input: CreateProjectInput): Promise<Project> => {
+      const now = new Date().toISOString();
+      const project: Project = {
+        id: createId('proj'),
+        name: input.name.trim(),
+        purpose: input.purpose.trim(),
+        areaIds: input.areaIds,
+        objectiveId: input.objectiveId ?? null,
+        mode: input.mode,
+        status: input.status,
+        nextAction: input.nextAction.trim(),
+        fronts: input.fronts.map((f) => f.trim()).filter(Boolean),
+        isFeatured: Boolean(input.isFeatured),
+        requiresEpistemicTag: Boolean(input.requiresEpistemicTag),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'project',
+        entityId: project.id,
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: now,
+      };
+      setProjects((prev) => [project, ...prev]);
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveProject(project, queueItem);
+      notify(`Projeto "${project.name}" criado.`, 'ok');
+      return project;
+    },
+    [notify]
+  );
+
+  const updateProject = useCallback(
+    async (id: string, patch: Partial<CreateProjectInput>): Promise<void> => {
+      const current = projects.find((p) => p.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const updated: Project = {
+        ...current,
+        ...patch,
+        name: patch.name !== undefined ? patch.name.trim() || current.name : current.name,
+        purpose: patch.purpose !== undefined ? patch.purpose.trim() : current.purpose,
+        nextAction: patch.nextAction !== undefined ? patch.nextAction.trim() : current.nextAction,
+        fronts:
+          patch.fronts !== undefined
+            ? patch.fronts.map((f) => f.trim()).filter(Boolean)
+            : current.fronts,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'project',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+      };
+      setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveProject(updated, queueItem);
+      notify('Projeto atualizado.', 'ok');
+    },
+    [projects, notify]
+  );
+
+  const createMilestone = useCallback(
+    async (input: CreateMilestoneInput): Promise<ProjectMilestone> => {
+      const now = new Date().toISOString();
+      const projMilestones = milestones.filter((m) => m.projectId === input.projectId);
+      const maxOrder = projMilestones.reduce((acc, m) => Math.max(acc, m.order), 0);
+      const milestone: ProjectMilestone = {
+        id: createId('ms'),
+        projectId: input.projectId,
+        title: input.title.trim(),
+        description: (input.description ?? '').trim(),
+        frontName: input.frontName || null,
+        targetDate: input.targetDate || null,
+        completed: false,
+        completedAt: null,
+        order: maxOrder + 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'milestone',
+        entityId: milestone.id,
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: now,
+      };
+      setMilestones((prev) => [...prev, milestone].sort((a, b) => a.order - b.order));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveMilestone(milestone, queueItem);
+      notify(`Etapa "${milestone.title}" adicionada.`, 'ok');
+      return milestone;
+    },
+    [milestones, notify]
+  );
+
+  const updateMilestone = useCallback(
+    async (
+      id: string,
+      patch: Partial<
+        Pick<ProjectMilestone, 'title' | 'description' | 'frontName' | 'targetDate' | 'completed'>
+      >
+    ): Promise<void> => {
+      const current = milestones.find((m) => m.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const nextCompleted = patch.completed ?? current.completed;
+      const updated: ProjectMilestone = {
+        ...current,
+        ...patch,
+        title: patch.title !== undefined ? patch.title.trim() || current.title : current.title,
+        description:
+          patch.description !== undefined ? patch.description.trim() : current.description,
+        completed: nextCompleted,
+        completedAt:
+          patch.completed !== undefined
+            ? nextCompleted
+              ? now
+              : null
+            : current.completedAt,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'milestone',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+      };
+      setMilestones((prev) => prev.map((m) => (m.id === id ? updated : m)));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveMilestone(updated, queueItem);
+    },
+    [milestones]
+  );
+
+  const reorderMilestone = useCallback(
+    async (id: string, direction: 'up' | 'down'): Promise<void> => {
+      const target = milestones.find((m) => m.id === id);
+      if (!target) return;
+      const siblings = milestones
+        .filter((m) => m.projectId === target.projectId)
+        .sort((a, b) => a.order - b.order);
+      const idx = siblings.findIndex((m) => m.id === id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx === -1 || swapIdx < 0 || swapIdx >= siblings.length) return;
+
+      const temp = siblings[idx];
+      siblings[idx] = siblings[swapIdx];
+      siblings[swapIdx] = temp;
+      const updatedSiblings = siblings.map((m, i) => ({ ...m, order: i + 1 }));
+      const byId = new Map(updatedSiblings.map((m) => [m.id, m]));
+      setMilestones((prev) =>
+        prev.map((m) => byId.get(m.id) ?? m).sort((a, b) => a.order - b.order)
+      );
+      await localRepo.saveMilestonesBatch(updatedSiblings);
+    },
+    [milestones]
+  );
+
+  const deleteMilestone = useCallback(
+    async (id: string): Promise<void> => {
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'milestone',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: new Date().toISOString(),
+      };
+      setMilestones((prev) => prev.filter((m) => m.id !== id));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.deleteMilestone(id, queueItem);
+      notify('Etapa removida.', 'neutral');
+    },
+    [notify]
+  );
+
+  const createHabit = useCallback(
+    async (input: CreateHabitInput): Promise<Habit> => {
+      const now = new Date().toISOString();
+      const habit: Habit = {
+        id: createId('hab'),
+        name: input.name.trim(),
+        description: input.description.trim(),
+        areaId: input.areaId || null,
+        cadence: input.cadence,
+        targetPerWeek:
+          input.cadence === 'diario'
+            ? 7
+            : Math.max(1, Math.min(7, Math.round(input.targetPerWeek))),
+        preferredPeriod: input.preferredPeriod,
+        paused: false,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'habit',
+        entityId: habit.id,
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: now,
+      };
+      setHabits((prev) => [...prev, habit]);
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveHabit(habit, queueItem);
+      notify(`Hábito "${habit.name}" criado.`, 'ok');
+      return habit;
+    },
+    [notify]
+  );
+
+  const updateHabit = useCallback(
+    async (
+      id: string,
+      patch: Partial<CreateHabitInput> & { paused?: boolean; archived?: boolean }
+    ): Promise<void> => {
+      const current = habits.find((h) => h.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const cadence = patch.cadence ?? current.cadence;
+      const updated: Habit = {
+        ...current,
+        ...patch,
+        cadence,
+        targetPerWeek:
+          cadence === 'diario'
+            ? 7
+            : Math.max(1, Math.min(7, Math.round(patch.targetPerWeek ?? current.targetPerWeek))),
+        name: patch.name !== undefined ? patch.name.trim() || current.name : current.name,
+        description:
+          patch.description !== undefined ? patch.description.trim() : current.description,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'habit',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+      };
+      setHabits((prev) => prev.map((h) => (h.id === id ? updated : h)));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveHabit(updated, queueItem);
+    },
+    [habits]
+  );
+
+  const deleteHabit = useCallback(
+    async (id: string): Promise<void> => {
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'habit',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: new Date().toISOString(),
+      };
+      setHabits((prev) => prev.filter((h) => h.id !== id));
+      setHabitLogs((prev) => prev.filter((l) => l.habitId !== id));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.deleteHabit(id, queueItem);
+      notify('Hábito removido.', 'neutral');
+    },
+    [notify]
+  );
+
+  const toggleHabitLog = useCallback(
+    async (habitId: string, dateYmd: string, note?: string): Promise<void> => {
+      const logId = `${habitId}_${dateYmd}`;
+      const existing = habitLogs.find((l) => l.id === logId);
+      const now = new Date().toISOString();
+
+      if (existing) {
+        const queueItem: SyncQueueItem = {
+          id: createId('sq'),
+          entityType: 'habit_log',
+          entityId: logId,
+          operation: 'delete',
+          baseVersion: 1,
+          queuedAt: now,
+        };
+        setHabitLogs((prev) => prev.filter((l) => l.id !== logId));
+        setSyncQueue((prev) => [...prev, queueItem]);
+        await localRepo.deleteHabitLog(logId, queueItem);
+      } else {
+        const log: HabitLog = {
+          id: logId,
+          habitId,
+          date: dateYmd,
+          note: note?.trim() || undefined,
+          createdAt: now,
+        };
+        const queueItem: SyncQueueItem = {
+          id: createId('sq'),
+          entityType: 'habit_log',
+          entityId: logId,
+          operation: 'create',
+          baseVersion: 0,
+          queuedAt: now,
+        };
+        setHabitLogs((prev) => [...prev, log]);
+        setSyncQueue((prev) => [...prev, queueItem]);
+        await localRepo.saveHabitLog(log, queueItem);
+      }
+    },
+    [habitLogs]
+  );
+
+  const createRule = useCallback(
+    async (input: Omit<AutoRule, 'id' | 'createdAt'>): Promise<AutoRule> => {
+      const now = new Date().toISOString();
+      const rule: AutoRule = {
+        ...input,
+        id: createId('rule'),
+        name: input.name.trim(),
+        keywords: input.keywords.map((k) => k.trim()).filter(Boolean),
+        suggestTags: input.suggestTags.map((t) => t.trim()).filter(Boolean),
+        createdAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'rule',
+        entityId: rule.id,
+        operation: 'create',
+        baseVersion: 0,
+        queuedAt: now,
+      };
+      setRules((prev) => [...prev, rule]);
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveRule(rule, queueItem);
+      notify(`Regra "${rule.name}" salva.`, 'ok');
+      return rule;
+    },
+    [notify]
+  );
+
+  const toggleRule = useCallback(
+    async (id: string): Promise<void> => {
+      const current = rules.find((r) => r.id === id);
+      if (!current) return;
+      const updated: AutoRule = { ...current, enabled: !current.enabled };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'rule',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: new Date().toISOString(),
+      };
+      setRules((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      await localRepo.saveRule(updated, queueItem);
+    },
+    [rules]
+  );
+
+  const deleteRule = useCallback(
+    async (id: string): Promise<void> => {
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'rule',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: new Date().toISOString(),
+      };
+      setRules((prev) => prev.filter((r) => r.id !== id));
+      await localRepo.deleteRule(id, queueItem);
+      notify('Regra removida.', 'neutral');
+    },
+    [notify]
+  );
+
+  const saveExternalRef = useCallback(
+    async (
+      input: Omit<ExternalRef, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+    ): Promise<ExternalRef> => {
+      const now = new Date().toISOString();
+      const existing = externalRefs.find(
+        (r) =>
+          (input.id && r.id === input.id) ||
+          (r.provider === input.provider && r.externalId === input.externalId)
+      );
+      const next: ExternalRef = existing
+        ? {
+            ...existing,
+            ...input,
+            id: existing.id,
+            createdAt: existing.createdAt,
+            updatedAt: now,
+            lastSyncedAt: input.lastSyncedAt || now,
+          }
+        : {
+            ...input,
+            id: input.id ?? createId('ext'),
+            lastSyncedAt: input.lastSyncedAt || now,
+            createdAt: now,
+            updatedAt: now,
+          };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'external_ref',
+        entityId: next.id,
+        operation: existing ? 'update' : 'create',
+        baseVersion: existing ? 1 : 0,
+        queuedAt: now,
+        deviceId,
+        summary: `Referência externa: ${next.title.slice(0, 42)}`,
+      };
+      setExternalRefs((prev) => {
+        const filtered = prev.filter((r) => r.id !== next.id);
+        return [next, ...filtered].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      });
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveExternalRef(next, queueItem);
+      return next;
+    },
+    [externalRefs, deviceId]
+  );
+
+  const updateExternalRef = useCallback(
+    async (id: string, patch: Partial<ExternalRef>): Promise<void> => {
+      const existing = externalRefs.find((r) => r.id === id);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const updated: ExternalRef = {
+        ...existing,
+        ...patch,
+        id: existing.id,
+        createdAt: existing.createdAt,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'external_ref',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Referência atualizada: ${updated.title.slice(0, 40)}`,
+      };
+      setExternalRefs((prev) =>
+        prev
+          .map((r) => (r.id === id ? updated : r))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      );
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveExternalRef(updated, queueItem);
+    },
+    [externalRefs, deviceId]
+  );
+
+  const deleteExternalRef = useCallback(
+    async (id: string): Promise<void> => {
+      const existing = externalRefs.find((r) => r.id === id);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'external_ref',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Vínculo externo removido: ${existing.title.slice(0, 38)}`,
+      };
+      setExternalRefs((prev) => prev.filter((r) => r.id !== id));
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.deleteExternalRef(id, queueItem);
+    },
+    [externalRefs, deviceId]
+  );
+
+  const setAiAutonomyLevel = useCallback(async (level: AiAutonomyLevel): Promise<void> => {
+    setAiAutonomyLevelState(level);
+    await localRepo.saveAiAutonomyLevel(level);
+  }, []);
+
+  const openAiAssistant = useCallback(
+    (opts?: { prompt?: string; projectId?: string | null }) => {
+      setAssistantInitialPrompt(opts?.prompt ?? '');
+      setAssistantInitialProjectId(opts?.projectId ?? null);
+      setAssistantOpen(true);
+    },
+    []
+  );
+
+  const closeAiAssistant = useCallback(() => {
+    setAssistantOpen(false);
+  }, []);
+
+  const addRadarItems = useCallback(
+    async (
+      items: Array<Omit<RadarItem, 'id' | 'createdAt' | 'updatedAt'>>
+    ): Promise<RadarItem[]> => {
+      const now = new Date().toISOString();
+      const existingTitles = new Set(
+        radarItems
+          .filter((r) => r.status !== 'ignorada')
+          .map((r) => r.title.trim().toLowerCase())
+      );
+      const created: RadarItem[] = [];
+      for (const raw of items) {
+        const cleanTitle = raw.title.trim();
+        if (!cleanTitle) continue;
+        const key = cleanTitle.toLowerCase();
+        if (existingTitles.has(key)) continue;
+        existingTitles.add(key);
+        created.push({
+          ...raw,
+          title: cleanTitle,
+          summary: raw.summary.trim(),
+          justification: raw.justification.trim(),
+          id: createId('rad'),
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      if (created.length === 0) return [];
+      await localRepo.saveRadarItemsBatch(created);
+      setRadarItems((prev) =>
+        [...created, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      );
+      return created;
+    },
+    [radarItems]
+  );
+
+  const updateRadarItemStatus = useCallback(
+    async (
+      id: string,
+      status: RadarItemStatus,
+      convertedRecordId?: string | null
+    ): Promise<void> => {
+      const existing = radarItems.find((r) => r.id === id);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const updated: RadarItem = {
+        ...existing,
+        status,
+        convertedRecordId:
+          convertedRecordId !== undefined ? convertedRecordId : existing.convertedRecordId,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'radar_item',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Radar (${status}): ${existing.title.slice(0, 38)}`,
+      };
+      setRadarItems((prev) =>
+        prev
+          .map((r) => (r.id === id ? updated : r))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      );
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveRadarItem(updated, queueItem);
+    },
+    [radarItems, deviceId]
+  );
+
+  const convertRadarItemToRecord = useCallback(
+    async (
+      radarId: string,
+      targetType: Exclude<RecordType, 'entrada' | 'compromisso'>
+    ): Promise<KnowledgeRecord | null> => {
+      const item = radarItems.find((r) => r.id === radarId);
+      if (!item) return null;
+      const recordIdsSet = new Set(records.map((r) => r.id));
+      const validSourceIds = item.sourceRecordIds.filter((sid) => recordIdsSet.has(sid));
+      const areaIdsSet = new Set(areas.map((a) => a.id));
+      const validAreaIds = item.areaIds.filter((aid) => areaIdsSet.has(aid));
+      const validProjectId =
+        item.projectId && projects.some((p) => p.id === item.projectId) ? item.projectId : null;
+
+      const contentParts = [item.summary.trim()];
+      if (item.justification.trim()) {
+        contentParts.push(`Justificativa do Radar: ${item.justification.trim()}`);
+      }
+      const created = await createRecord({
+        recordType: targetType,
+        title: item.title,
+        content: contentParts.filter(Boolean).join('\n\n'),
+        areaIds: validAreaIds,
+        projectId: validProjectId,
+        epistemicType: item.epistemicType,
+        linkedRecordIds: validSourceIds,
+        sourceLabel: item.origin === 'ia' ? 'Radar · sugestão de IA aprovada' : 'Radar · sinal local',
+      });
+      await updateRadarItemStatus(radarId, 'convertida', created.id);
+      notify(`Item do Radar convertido em ${RECORD_TYPE_LABELS[targetType]}.`, 'ok');
+      return created;
+    },
+    [radarItems, records, areas, projects, createRecord, updateRadarItemStatus, notify]
+  );
+
+  const deleteRadarItem = useCallback(
+    async (id: string): Promise<void> => {
+      const existing = radarItems.find((r) => r.id === id);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'radar_item',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Radar removido: ${existing.title.slice(0, 38)}`,
+      };
+      setRadarItems((prev) => prev.filter((r) => r.id !== id));
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.deleteRadarItem(id, queueItem);
+      notify('Item removido do Radar.', 'neutral');
+    },
+    [radarItems, deviceId, notify]
+  );
+
+  const runLocalRadarScan = useCallback(async (): Promise<number> => {
+    const generated = generateLocalRadarSignals({
+      records,
+      projects,
+      objectives,
+      areas,
+      existingRadarItems: radarItems,
+    });
+    if (generated.length === 0) return 0;
+    await localRepo.saveRadarItemsBatch(generated);
+    setRadarItems((prev) =>
+      [...generated, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    );
+    return generated.length;
+  }, [records, projects, objectives, areas, radarItems]);
+
+  const openReviewsTab = useCallback(
+    (tab: 'semanal' | 'mensal' | 'historico' | 'financas') => {
+      setReviewsInitialTab(tab);
+      setActiveModuleState('revisoes');
+      setSelectedAreaId(null);
+      setSelectedProjectId(null);
+    },
+    []
+  );
+
+  const saveReview = useCallback(
+    async (
+      input: Omit<PeriodicReview, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+    ): Promise<PeriodicReview> => {
+      const now = new Date().toISOString();
+      const existing = reviews.find(
+        (r) =>
+          (input.id && r.id === input.id) ||
+          (r.periodType === input.periodType && r.periodKey === input.periodKey)
+      );
+      const saved: PeriodicReview = {
+        ...input,
+        id: existing?.id ?? input.id ?? createId('rev'),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'review',
+        entityId: saved.id,
+        operation: existing ? 'update' : 'create',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Revisão ${saved.periodType}: ${saved.periodLabel}`,
+      };
+      setReviews((prev) => {
+        const filtered = prev.filter((r) => r.id !== saved.id);
+        return [saved, ...filtered].sort((a, b) => b.startDate.localeCompare(a.startDate));
+      });
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveReview(saved, queueItem);
+      return saved;
+    },
+    [reviews, deviceId]
+  );
+
+  const deleteReview = useCallback(
+    async (id: string): Promise<void> => {
+      const existing = reviews.find((r) => r.id === id);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'review',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Revisão removida: ${existing.periodLabel}`,
+      };
+      setReviews((prev) => prev.filter((r) => r.id !== id));
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.deleteReview(id, queueItem);
+      notify('Revisão excluída.', 'neutral');
+    },
+    [reviews, deviceId, notify]
+  );
+
+  const upsertFinanceSnapshot = useCallback(
+    async (
+      input: Omit<MonthlyFinanceSnapshot, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+    ): Promise<MonthlyFinanceSnapshot> => {
+      const now = new Date().toISOString();
+      const existing = financeSnapshots.find(
+        (s) => (input.id && s.id === input.id) || s.monthKey === input.monthKey
+      );
+      const saved: MonthlyFinanceSnapshot = {
+        ...input,
+        id: existing?.id ?? input.id ?? createId('fin'),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'finance_snapshot',
+        entityId: saved.id,
+        operation: existing ? 'update' : 'create',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Resumo financeiro ${saved.monthKey}`,
+      };
+      setFinanceSnapshots((prev) => {
+        const filtered = prev.filter((s) => s.id !== saved.id);
+        return [saved, ...filtered].sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+      });
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.saveFinanceSnapshot(saved, queueItem);
+      return saved;
+    },
+    [financeSnapshots, deviceId]
+  );
+
+  const importFinanceSnapshots = useCallback(
+    async (
+      rows: Array<
+        Omit<
+          MonthlyFinanceSnapshot,
+          'id' | 'createdAt' | 'updatedAt' | 'linkedObjectiveId' | 'privacyLevel'
+        >
+      >
+    ): Promise<number> => {
+      if (rows.length === 0) return 0;
+      const now = new Date().toISOString();
+      const byMonth = new Map(financeSnapshots.map((s) => [s.monthKey, s]));
+      const toPersist: MonthlyFinanceSnapshot[] = [];
+      for (const row of rows) {
+        const existing = byMonth.get(row.monthKey);
+        const merged: MonthlyFinanceSnapshot = {
+          id: existing?.id ?? createId('fin'),
+          monthKey: row.monthKey,
+          status: row.status,
+          sourceApp: row.sourceApp || existing?.sourceApp || financeHookConfig.externalAppName,
+          savingsRatePct: row.savingsRatePct,
+          reserveProgressPct: row.reserveProgressPct,
+          incomeTotal: row.incomeTotal,
+          expenseTotal: row.expenseTotal,
+          linkedObjectiveId: existing?.linkedObjectiveId ?? null,
+          note: row.note || existing?.note || '',
+          privacyLevel: existing?.privacyLevel ?? financeHookConfig.defaultPrivacy,
+          importedVia: row.importedVia,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        byMonth.set(row.monthKey, merged);
+        toPersist.push(merged);
+      }
+      const nextAll = Array.from(byMonth.values()).sort((a, b) =>
+        b.monthKey.localeCompare(a.monthKey)
+      );
+      setFinanceSnapshots(nextAll);
+      await localRepo.saveFinanceSnapshotsBatch(toPersist);
+      return toPersist.length;
+    },
+    [financeSnapshots, financeHookConfig]
+  );
+
+  const deleteFinanceSnapshot = useCallback(
+    async (id: string): Promise<void> => {
+      const existing = financeSnapshots.find((s) => s.id === id);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'finance_snapshot',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+        summary: `Resumo financeiro removido (${existing.monthKey})`,
+      };
+      setFinanceSnapshots((prev) => prev.filter((s) => s.id !== id));
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      await localRepo.deleteFinanceSnapshot(id, queueItem);
+      notify('Resumo financeiro removido.', 'neutral');
+    },
+    [financeSnapshots, deviceId, notify]
+  );
+
+  const updateFinanceHookConfig = useCallback(
+    async (patch: Partial<FinanceHookConfig>): Promise<void> => {
+      const next: FinanceHookConfig = { ...financeHookConfig, ...patch };
+      setFinanceHookConfig(next);
+      await localRepo.saveFinanceHookConfig(next);
+    },
+    [financeHookConfig]
+  );
+
+  const toggleDashboardBlock = useCallback(
+    async (id: DashboardBlockId): Promise<void> => {
+      const next = dashboardConfig.map((b) =>
+        b.id === id ? { ...b, visible: !b.visible } : b
+      );
+      setDashboardConfig(next);
+      await localRepo.saveDashboardConfig(next);
+    },
+    [dashboardConfig]
+  );
+
+  const reorderDashboardBlock = useCallback(
+    async (id: DashboardBlockId, direction: 'up' | 'down'): Promise<void> => {
+      const next = [...dashboardConfig];
+      const idx = next.findIndex((b) => b.id === id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx === -1 || swapIdx < 0 || swapIdx >= next.length) return;
+      const temp = next[idx];
+      next[idx] = next[swapIdx];
+      next[swapIdx] = temp;
+      setDashboardConfig(next);
+      await localRepo.saveDashboardConfig(next);
+    },
+    [dashboardConfig]
+  );
+
+  const resetDashboardConfig = useCallback(async (): Promise<void> => {
+    const fresh = DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b }));
+    setDashboardConfig(fresh);
+    await localRepo.saveDashboardConfig(fresh);
+    notify('Ordem padrão do painel restaurada.', 'ok');
+  }, [notify]);
+
+  const updateAlertPreferences = useCallback(
+    async (patch: Partial<AlertPreferences>): Promise<void> => {
+      const next: AlertPreferences = { ...alertPreferences, ...patch };
+      setAlertPreferences(next);
+      await localRepo.saveAlertPreferences(next);
+    },
+    [alertPreferences]
+  );
+
+  const dismissAlert = useCallback(
+    async (alertId: string): Promise<void> => {
+      if (dismissedAlertIds.includes(alertId)) return;
+      const next = [...dismissedAlertIds, alertId];
+      setDismissedAlertIds(next);
+      await localRepo.saveDismissedAlertIds(next);
+    },
+    [dismissedAlertIds]
+  );
+
+  const resetDismissedAlerts = useCallback(async (): Promise<void> => {
+    setDismissedAlertIds([]);
+    await localRepo.saveDismissedAlertIds([]);
+    notify('Alertas dispensados reexibidos.', 'ok');
+  }, [notify]);
+
+  const buildBackupPayload = useCallback(
+    async (options?: {
+      includeDecryptedSensitive?: boolean;
+    }): Promise<AnotaiBackupPayload> => {
+      const exportDecrypted = Boolean(options?.includeDecryptedSensitive && isVaultUnlocked);
+      let exportRecords: KnowledgeRecord[];
+      let exportVersions: RecordVersion[];
+
+      if (exportDecrypted) {
+        exportRecords = records.map((r) => {
+          const { isLocked: _ignored, ...clean } = r;
+          return {
+            ...clean,
+            isEncrypted: false,
+            encryptedPayload: null,
+          };
+        });
+        exportVersions = versions.map((v) => ({
+          ...v,
+          snapshot: {
+            ...v.snapshot,
+            isEncrypted: false,
+            encryptedPayload: null,
+          },
+        }));
+      } else {
+        const rawRecords =
+          storageEngine === 'indexeddb'
+            ? await localRepo.getRawRecords().catch(() => records)
+            : records;
+        const dek = vaultDekRef.current;
+        exportRecords = await Promise.all(
+          rawRecords.map((r) =>
+            r.isEncrypted && r.encryptedPayload
+              ? hydrateRecordFromStorage(r, null).then(({ isLocked: _i, ...sealed }) => sealed)
+              : sealRecordForStorage(r, dek)
+          )
+        );
+        exportVersions = await Promise.all(
+          versions.map((v) =>
+            v.snapshot.isEncrypted && v.snapshot.encryptedPayload
+              ? hydrateVersionFromStorage(v, null)
+              : sealVersionForStorage(v, dek)
+          )
+        );
+      }
+
+      return {
+        schemaVersion: 6,
+        app: 'Anotai',
+        exportedAt: new Date().toISOString(),
+        deviceId,
+        deviceLabel,
+        includesDecryptedSensitive: exportDecrypted,
+        vaultMetadata: vaultMetadata ?? null,
+        areas,
+        objectives,
+        projects,
+        milestones,
+        records: exportRecords,
+        versions: exportVersions,
+        habits,
+        habitLogs,
+        rules,
+        externalRefs,
+        radarItems,
+        reviews,
+        financeSnapshots,
+        financeHookConfig,
+        dashboardConfig,
+        alertPreferences,
+      };
+    },
+    [
+      isVaultUnlocked,
+      storageEngine,
+      deviceId,
+      deviceLabel,
+      vaultMetadata,
+      areas,
+      objectives,
+      projects,
+      milestones,
+      records,
+      versions,
+      habits,
+      habitLogs,
+      rules,
+      externalRefs,
+      radarItems,
+      reviews,
+      financeSnapshots,
+      financeHookConfig,
+      dashboardConfig,
+      alertPreferences,
+    ]
+  );
+
+  const importBackupPayload = useCallback(
+    async (payload: AnotaiBackupPayload): Promise<void> => {
+      await localRepo.importBackup(payload);
+
+      const incomingVaultMeta =
+        payload.vaultMetadata !== undefined ? payload.vaultMetadata : vaultMetadata;
+      const sameVault =
+        incomingVaultMeta &&
+        vaultMetadata &&
+        incomingVaultMeta.passwordSalt === vaultMetadata.passwordSalt &&
+        incomingVaultMeta.passwordWrappedDek === vaultMetadata.passwordWrappedDek;
+
+      if (!sameVault) {
+        vaultDekRef.current = null;
+        setIsVaultUnlocked(false);
+      }
+      setVaultMetadata(incomingVaultMeta ?? null);
+
+      const activeDek = sameVault ? vaultDekRef.current : null;
+      const [hydratedRecords, hydratedVersions] = await Promise.all([
+        Promise.all(payload.records.map((r) => hydrateRecordFromStorage(r, activeDek))),
+        Promise.all(
+          (Array.isArray(payload.versions) ? payload.versions : []).map((v) =>
+            hydrateVersionFromStorage(v, activeDek)
+          )
+        ),
+      ]);
+
+      setAreas([...payload.areas].sort((a, b) => a.order - b.order));
+      if (Array.isArray(payload.objectives)) {
+        setObjectives(
+          [...payload.objectives].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+      }
+      setProjects(payload.projects);
+      if (Array.isArray(payload.milestones)) {
+        setMilestones([...payload.milestones].sort((a, b) => a.order - b.order));
+      }
+      setRecords(hydratedRecords.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      setVersions(hydratedVersions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      if (Array.isArray(payload.habits)) setHabits(payload.habits);
+      if (Array.isArray(payload.habitLogs)) setHabitLogs(payload.habitLogs);
+      setRules(payload.rules);
+      if (Array.isArray(payload.externalRefs)) {
+        setExternalRefs(
+          [...payload.externalRefs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+      }
+      if (Array.isArray(payload.radarItems)) {
+        setRadarItems(
+          [...payload.radarItems].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+      }
+      if (Array.isArray(payload.reviews)) {
+        setReviews(
+          [...payload.reviews].sort((a, b) => b.startDate.localeCompare(a.startDate))
+        );
+      }
+      if (Array.isArray(payload.financeSnapshots)) {
+        setFinanceSnapshots(
+          [...payload.financeSnapshots].sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+        );
+      }
+      if (payload.financeHookConfig) {
+        setFinanceHookConfig({ ...DEFAULT_FINANCE_HOOK_CONFIG, ...payload.financeHookConfig });
+      }
+      setConflicts([]);
+      setActiveConflictId(null);
+      if (Array.isArray(payload.dashboardConfig)) setDashboardConfig(payload.dashboardConfig);
+      if (payload.alertPreferences) {
+        setAlertPreferences({ ...DEFAULT_ALERT_PREFERENCES, ...payload.alertPreferences });
+      }
+      const hasLocked = hydratedRecords.some((r) => r.isLocked);
+      notify(
+        hasLocked
+          ? 'Backup restaurado. Desbloqueie o cofre para ler itens sensíveis.'
+          : 'Backup restaurado com sucesso.',
+        'ok'
+      );
+    },
+    [vaultMetadata, notify]
+  );
+
+  const mergeBackupPayload = useCallback(
+    async (
+      payload: AnotaiBackupPayload,
+      sourceLabelOverride?: string,
+      cloudContext?: { lastSyncedAt?: string | null; isCloudSync?: boolean }
+    ): Promise<MergeBackupSummary> => {
+      const nowIso = new Date().toISOString();
+      const sourceLabel =
+        sourceLabelOverride?.trim() || payload.deviceLabel?.trim() || 'Backup JSON externo';
+      const dek = vaultDekRef.current;
+      const isCloudSync = Boolean(cloudContext?.isCloudSync);
+
+      const hydratedIncoming = await Promise.all(
+        payload.records.map((r) => hydrateRecordFromStorage(r, dek))
+      );
+
+      const dirtyRecordIds = new Set<string>();
+      const dirtyBaseVersions = new Map<string, number>();
+      const dirtyIdsForType = (type: SyncQueueItem['entityType']): Set<string> => {
+        const s = new Set<string>();
+        for (const item of syncQueue) {
+          if (item.entityType === type) s.add(item.entityId);
+        }
+        return s;
+      };
+
+      if (isCloudSync) {
+        for (const item of syncQueue) {
+          if (item.entityType === 'record') {
+            dirtyRecordIds.add(item.entityId);
+            const existingBase = dirtyBaseVersions.get(item.entityId);
+            if (existingBase === undefined || item.baseVersion < existingBase) {
+              dirtyBaseVersions.set(item.entityId, item.baseVersion);
+            }
+          }
+        }
+      }
+
+      const report = detectRecordConflicts(
+        records,
+        hydratedIncoming,
+        sourceLabel,
+        nowIso,
+        isCloudSync
+          ? {
+              dirtyRecordIds,
+              dirtyBaseVersions,
+              lastSyncedAt: cloudContext?.lastSyncedAt ?? null,
+              currentDeviceId: deviceId,
+            }
+          : undefined
+      );
+
+      // Seal newly added and cleanly fast-forwarded records if vault is unlocked
+      const sealedToAdd = await Promise.all(
+        report.toAdd.map((rec) => sealRecordForStorage(rec, dek))
+      );
+      const inMemoryToAdd = await Promise.all(
+        sealedToAdd.map((rec) => hydrateRecordFromStorage(rec, dek))
+      );
+
+      const ffSealedRecords: KnowledgeRecord[] = [];
+      const ffInMemoryById = new Map<string, KnowledgeRecord>();
+      const ffSealedVersions: RecordVersion[] = [];
+      const ffInMemoryVersions: RecordVersion[] = [];
+
+      for (const { local, incoming } of report.toFastForward) {
+        const rawLocalSnap = createVersionSnapshot(
+          local,
+          `Cópia local antes da atualização (${sourceLabel})`,
+          createId('ver'),
+          nowIso
+        );
+        const sealedVer = await sealVersionForStorage(rawLocalSnap, dek);
+        const inMemVer = await hydrateVersionFromStorage(sealedVer, dek);
+        ffSealedVersions.push(sealedVer);
+        ffInMemoryVersions.push(inMemVer);
+
+        const sealedInc = await sealRecordForStorage(incoming, dek);
+        const inMemInc = await hydrateRecordFromStorage(sealedInc, dek);
+        ffSealedRecords.push(sealedInc);
+        ffInMemoryById.set(incoming.id, inMemInc);
+      }
+
+      const blockedEntityIds = new Set<string>();
+      let addedOther = 0;
+
+      // Secondary entities: timestamp-safe merge in cloud mode; non-destructive additive merge in backup mode
+      const areaMerge = planTimestampEntityMerge(
+        areas,
+        payload.areas,
+        (a, b) =>
+          a.name === b.name &&
+          a.description === b.description &&
+          a.icon === b.icon &&
+          a.order === b.order &&
+          a.archived === b.archived,
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('area'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
+      );
+      areaMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      if (areaMerge.toAdd.length > 0 || areaMerge.toUpdate.length > 0) {
+        addedOther += areaMerge.toAdd.length + areaMerge.toUpdate.length;
+        const updMap = new Map(areaMerge.toUpdate.map((a) => [a.id, a]));
+        setAreas((prev) =>
+          [...prev.map((a) => updMap.get(a.id) ?? a), ...areaMerge.toAdd].sort(
+            (a, b) => a.order - b.order
+          )
+        );
+        await localRepo.saveAreasBatch([...areaMerge.toAdd, ...areaMerge.toUpdate]);
+      }
+
+      const objMerge = planTimestampEntityMerge(
+        objectives,
+        payload.objectives ?? [],
+        (a, b) =>
+          a.title === b.title &&
+          a.purpose === b.purpose &&
+          a.status === b.status &&
+          a.horizon === b.horizon &&
+          a.manualProgress === b.manualProgress &&
+          a.targetDate === b.targetDate,
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('objective'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
+      );
+      objMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      for (const obj of [...objMerge.toAdd, ...objMerge.toUpdate]) {
+        addedOther += 1;
+        await localRepo.saveObjective(
+          obj,
+          isCloudSync
+            ? undefined
+            : {
+                id: createId('sq'),
+                entityType: 'objective',
+                entityId: obj.id,
+                operation: 'create',
+                baseVersion: 0,
+                queuedAt: nowIso,
+                deviceId,
+                summary: `Mesclado de ${sourceLabel}`,
+              }
+        );
+      }
+      if (objMerge.toAdd.length > 0 || objMerge.toUpdate.length > 0) {
+        const updMap = new Map(objMerge.toUpdate.map((o) => [o.id, o]));
+        setObjectives((prev) =>
+          [...prev.map((o) => updMap.get(o.id) ?? o), ...objMerge.toAdd].sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          )
+        );
+      }
+
+      const projMerge = planTimestampEntityMerge(
+        projects,
+        payload.projects,
+        (a, b) =>
+          a.name === b.name &&
+          a.purpose === b.purpose &&
+          a.status === b.status &&
+          a.nextAction === b.nextAction &&
+          a.objectiveId === b.objectiveId &&
+          a.fronts.join('|') === b.fronts.join('|'),
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('project'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
+      );
+      projMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      for (const proj of [...projMerge.toAdd, ...projMerge.toUpdate]) {
+        addedOther += 1;
+        await localRepo.saveProject(
+          proj,
+          isCloudSync
+            ? undefined
+            : {
+                id: createId('sq'),
+                entityType: 'project',
+                entityId: proj.id,
+                operation: 'create',
+                baseVersion: 0,
+                queuedAt: nowIso,
+                deviceId,
+                summary: `Mesclado de ${sourceLabel}`,
+              }
+        );
+      }
+      if (projMerge.toAdd.length > 0 || projMerge.toUpdate.length > 0) {
+        const updMap = new Map(projMerge.toUpdate.map((p) => [p.id, p]));
+        setProjects((prev) => [...prev.map((p) => updMap.get(p.id) ?? p), ...projMerge.toAdd]);
+      }
+
+      const msMerge = planTimestampEntityMerge(
+        milestones,
+        payload.milestones ?? [],
+        (a, b) =>
+          a.title === b.title &&
+          a.completed === b.completed &&
+          a.targetDate === b.targetDate &&
+          a.order === b.order,
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('milestone'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
+      );
+      msMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      if (msMerge.toAdd.length > 0 || msMerge.toUpdate.length > 0) {
+        addedOther += msMerge.toAdd.length + msMerge.toUpdate.length;
+        const updMap = new Map(msMerge.toUpdate.map((m) => [m.id, m]));
+        setMilestones((prev) =>
+          [...prev.map((m) => updMap.get(m.id) ?? m), ...msMerge.toAdd].sort(
+            (a, b) => a.order - b.order
+          )
+        );
+        await localRepo.saveMilestonesBatch([...msMerge.toAdd, ...msMerge.toUpdate]);
+      }
+
+      const habMerge = planTimestampEntityMerge(
+        habits,
+        payload.habits ?? [],
+        (a, b) =>
+          a.name === b.name &&
+          a.cadence === b.cadence &&
+          a.targetPerWeek === b.targetPerWeek &&
+          a.paused === b.paused &&
+          a.archived === b.archived,
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('habit'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
+      );
+      habMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      for (const hab of [...habMerge.toAdd, ...habMerge.toUpdate]) {
+        addedOther += 1;
+        await localRepo.saveHabit(
+          hab,
+          isCloudSync
+            ? undefined
+            : {
+                id: createId('sq'),
+                entityType: 'habit',
+                entityId: hab.id,
+                operation: 'create',
+                baseVersion: 0,
+                queuedAt: nowIso,
+                deviceId,
+                summary: `Mesclado de ${sourceLabel}`,
+              }
+        );
+      }
+      if (habMerge.toAdd.length > 0 || habMerge.toUpdate.length > 0) {
+        const updMap = new Map(habMerge.toUpdate.map((h) => [h.id, h]));
+        setHabits((prev) => [...prev.map((h) => updMap.get(h.id) ?? h), ...habMerge.toAdd]);
+      }
+
+      const logIdsSet = new Set(habitLogs.map((l) => l.id));
+      const newLogs = (payload.habitLogs ?? []).filter((l) => !logIdsSet.has(l.id));
+      for (const log of newLogs) {
+        addedOther += 1;
+        await localRepo.saveHabitLog(
+          log,
+          isCloudSync
+            ? undefined
+            : {
+                id: createId('sq'),
+                entityType: 'habit_log',
+                entityId: log.id,
+                operation: 'create',
+                baseVersion: 0,
+                queuedAt: nowIso,
+                deviceId,
+                summary: `Mesclado de ${sourceLabel}`,
+              }
+        );
+      }
+      if (newLogs.length > 0) {
+        setHabitLogs((prev) => [...prev, ...newLogs]);
+      }
+
+      const refIdsSet = new Set(externalRefs.map((r) => r.id));
+      const refKeysSet = new Set(externalRefs.map((r) => `${r.provider}:${r.externalId}`));
+      const newExternalRefs = (payload.externalRefs ?? []).filter(
+        (r) => !refIdsSet.has(r.id) && !refKeysSet.has(`${r.provider}:${r.externalId}`)
+      );
+      if (newExternalRefs.length > 0) {
+        addedOther += newExternalRefs.length;
+        await localRepo.saveExternalRefsBatch(newExternalRefs);
+        setExternalRefs((prev) =>
+          [...newExternalRefs, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+      }
+
+      const radIdsSet = new Set(radarItems.map((r) => r.id));
+      const radTitlesSet = new Set(radarItems.map((r) => r.title.trim().toLowerCase()));
+      const newRadarItems = (payload.radarItems ?? []).filter(
+        (r) => !radIdsSet.has(r.id) && !radTitlesSet.has(r.title.trim().toLowerCase())
+      );
+      if (newRadarItems.length > 0) {
+        addedOther += newRadarItems.length;
+        await localRepo.saveRadarItemsBatch(newRadarItems);
+        setRadarItems((prev) =>
+          [...newRadarItems, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+      }
+
+      const revKeysSet = new Set(reviews.map((r) => `${r.periodType}:${r.periodKey}`));
+      const newReviews = (payload.reviews ?? []).filter(
+        (r) => !revKeysSet.has(`${r.periodType}:${r.periodKey}`)
+      );
+      if (newReviews.length > 0) {
+        addedOther += newReviews.length;
+        await localRepo.saveReviewsBatch(newReviews);
+        setReviews((prev) =>
+          [...newReviews, ...prev].sort((a, b) => b.startDate.localeCompare(a.startDate))
+        );
+      }
+
+      const finMonthSet = new Set(financeSnapshots.map((s) => s.monthKey));
+      const newFinance = (payload.financeSnapshots ?? []).filter(
+        (s) => !finMonthSet.has(s.monthKey)
+      );
+      if (newFinance.length > 0) {
+        addedOther += newFinance.length;
+        await localRepo.saveFinanceSnapshotsBatch(newFinance);
+        setFinanceSnapshots((prev) =>
+          [...newFinance, ...prev].sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+        );
+      }
+
+      const verIdsSet = new Set(versions.map((v) => v.id));
+      const newVersions = (payload.versions ?? []).filter((v) => !verIdsSet.has(v.id));
+      if (newVersions.length > 0 || ffSealedVersions.length > 0) {
+        const sealedNewVers = await Promise.all(
+          newVersions.map((v) => sealVersionForStorage(v, dek))
+        );
+        const hydratedNewVers = await Promise.all(
+          sealedNewVers.map((v) => hydrateVersionFromStorage(v, dek))
+        );
+        const allToPersist = [...ffSealedVersions, ...sealedNewVers];
+        await localRepo.saveVersionsBatch(allToPersist);
+        setVersions((prev) =>
+          [...ffInMemoryVersions, ...hydratedNewVers, ...prev].sort((a, b) =>
+            b.createdAt.localeCompare(a.createdAt)
+          )
+        );
+      }
+
+      if (sealedToAdd.length > 0 || ffSealedRecords.length > 0) {
+        await localRepo.saveRecordsBatch([...sealedToAdd, ...ffSealedRecords]);
+        setRecords((prev) => {
+          const updated = prev.map((r) => ffInMemoryById.get(r.id) ?? r);
+          return [...inMemoryToAdd, ...updated].sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          );
+        });
+      }
+
+      const existingPendingConflictRecordIds = conflicts
+        .filter((c) => c.status === 'pendente')
+        .map((c) => c.recordId);
+      const conflictRecordIds = Array.from(
+        new Set([
+          ...existingPendingConflictRecordIds,
+          ...report.conflicts.map((c) => c.recordId),
+        ])
+      );
+
+      if (report.conflicts.length > 0) {
+        const newConflictRecordIds = new Set(report.conflicts.map((c) => c.recordId));
+        const keptExisting = conflicts.filter(
+          (c) => !(c.status === 'pendente' && newConflictRecordIds.has(c.recordId))
+        );
+        const nextConflicts = [...report.conflicts, ...keptExisting];
+        const sealedAllConflicts = await Promise.all(
+          nextConflicts.map((c) => sealConflictForStorage(c, dek))
+        );
+        await localRepo.clearResolvedConflicts(sealedAllConflicts);
+        setConflicts(nextConflicts);
+        if (!isCloudSync) {
+          setActiveConflictId(report.conflicts[0].id);
+        }
+        notify(
+          `${report.conflicts.length} ${
+            report.conflicts.length === 1 ? 'conflito detectado' : 'conflitos detectados'
+          } — ambas as versões foram preservadas para comparação.`,
+          'alert'
+        );
+      } else if (!isCloudSync) {
+        notify(
+          report.toAdd.length > 0 || addedOther > 0
+            ? `Mesclagem concluída sem conflitos (${report.toAdd.length} novos registros).`
+            : 'Nenhuma diferença encontrada no backup selecionado.',
+          'ok'
+        );
+      }
+
+      return {
+        sourceLabel,
+        addedRecords: report.toAdd.length,
+        updatedRecords: ffSealedRecords.length,
+        unchangedRecords: report.unchangedCount,
+        conflictCount: report.conflicts.length,
+        conflictRecordIds,
+        blockedEntityIds: Array.from(blockedEntityIds),
+        addedOther,
+      };
+    },
+    [
+      records,
+      areas,
+      objectives,
+      projects,
+      milestones,
+      habits,
+      habitLogs,
+      externalRefs,
+      radarItems,
+      reviews,
+      financeSnapshots,
+      versions,
+      conflicts,
+      syncQueue,
+      deviceId,
+      notify,
+    ]
+  );
+
+  const resolveConflict = useCallback(
+    async (
+      conflictId: string,
+      choice: 'local' | 'remoto' | 'mesclado',
+      custom?: CustomMergeInput
+    ): Promise<void> => {
+      const conflict = conflicts.find((c) => c.id === conflictId);
+      if (!conflict) return;
+      const local = records.find((r) => r.id === conflict.recordId);
+      if (!local) return;
+
+      if (choice === 'mesclado' && (local.isLocked || conflict.incomingSnapshot.isEncrypted && !vaultDekRef.current)) {
+        setVaultModalMode('unlock');
+        notify('Desbloqueie o cofre para mesclar manualmente um registro sensível.', 'alert');
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const dek = vaultDekRef.current;
+      const { resolvedRecord, historySnapshots, resolvedConflict } = buildMergedRecord(
+        local,
+        conflict,
+        choice,
+        custom,
+        nowIso
+      );
+
+      const sealedResolved = await sealRecordForStorage(
+        { ...resolvedRecord, deviceId },
+        dek
+      );
+      const inMemoryResolved = await hydrateRecordFromStorage(sealedResolved, dek);
+
+      const sealedSnapshots = await Promise.all(
+        historySnapshots.map((s) => sealVersionForStorage(s, dek))
+      );
+      const inMemorySnapshots = await Promise.all(
+        sealedSnapshots.map((s) => hydrateVersionFromStorage(s, dek))
+      );
+      const sealedConflict = await sealConflictForStorage(resolvedConflict, dek);
+
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: local.id,
+        operation: 'update',
+        baseVersion: local.version,
+        queuedAt: nowIso,
+        deviceId,
+        summary: `Conflito resolvido (${choice}) · v${resolvedRecord.version}`,
+      };
+
+      await Promise.all([
+        localRepo.saveRecord(sealedResolved, queueItem),
+        localRepo.saveVersionsBatch(sealedSnapshots),
+        localRepo.saveConflict(sealedConflict),
+      ]);
+
+      const updatedConflicts = conflicts.map((c) => (c.id === conflictId ? resolvedConflict : c));
+      setRecords((prev) =>
+        prev
+          .map((r) => (r.id === local.id ? inMemoryResolved : r))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      );
+      setVersions((prev) =>
+        [...inMemorySnapshots, ...prev].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      );
+      setConflicts(updatedConflicts);
+      setSyncQueue((prev) => [queueItem, ...prev]);
+
+      const nextPending = updatedConflicts.find((c) => c.status === 'pendente');
+      setActiveConflictId(nextPending ? nextPending.id : null);
+
+      const labelMap = {
+        local: 'Versão local mantida; cópia recebida salva no histórico.',
+        remoto: 'Versão recebida aplicada; cópia local salva no histórico.',
+        mesclado: 'Versão mesclada salva; ambas as cópias preservadas no histórico.',
+      };
+      notify(labelMap[choice], 'ok');
+    },
+    [conflicts, records, deviceId, notify]
+  );
+
+  const clearResolvedConflicts = useCallback(async (): Promise<void> => {
+    const remaining = conflicts.filter((c) => c.status === 'pendente');
+    const sealed = await Promise.all(
+      remaining.map((c) => sealConflictForStorage(c, vaultDekRef.current))
+    );
+    await localRepo.clearResolvedConflicts(sealed);
+    setConflicts(remaining);
+    notify('Histórico de conflitos resolvidos limpo.', 'neutral');
+  }, [conflicts, notify]);
+
+  const clearSyncQueue = useCallback(
+    async (keepEntityIds?: ReadonlySet<string>): Promise<void> => {
+      await localRepo.clearSyncQueue(keepEntityIds);
+      if (keepEntityIds && keepEntityIds.size > 0) {
+        setSyncQueue((prev) => prev.filter((item) => keepEntityIds.has(item.entityId)));
+      } else {
+        setSyncQueue([]);
+        notify('Fila local de alterações limpa.', 'neutral');
+      }
+    },
+    [notify]
+  );
+
+  const resetDemoData = useCallback(async (): Promise<void> => {
+    vaultDekRef.current = null;
+    setIsVaultUnlocked(false);
+    setVaultModalMode(null);
+    const fresh = isTestMode
+      ? await localRepo.resetToSandboxSeed()
+      : await localRepo.resetToEmpty();
+    setAreas(fresh.areas);
+    setObjectives(fresh.objectives);
+    setProjects(fresh.projects);
+    setMilestones(fresh.milestones);
+    setRecords(fresh.records);
+    setVersions(fresh.versions);
+    setHabits(fresh.habits);
+    setHabitLogs(fresh.habitLogs);
+    setRules(fresh.rules);
+    setExternalRefs(fresh.externalRefs);
+    setRadarItems(fresh.radarItems);
+    setReviews(fresh.reviews);
+    setFinanceSnapshots(fresh.financeSnapshots);
+    setFinanceHookConfig(fresh.financeHookConfig);
+    setAiAutonomyLevelState(fresh.aiAutonomyLevel);
+    setSyncQueue(fresh.syncQueue);
+    setConflicts(fresh.conflicts);
+    setActiveConflictId(null);
+    setDashboardConfig(fresh.dashboardConfig);
+    setAlertPreferences(fresh.alertPreferences);
+    setDismissedAlertIds(fresh.dismissedAlertIds);
+    setVaultMetadata(fresh.vaultMetadata);
+    setVaultAutoLockMinutes(fresh.vaultAutoLockMinutes);
+    setDeviceId(fresh.deviceId);
+    setDeviceLabel(fresh.deviceLabel);
+    setOpenRecordId(null);
+    setSelectedAreaId(null);
+    setSelectedProjectId(null);
+    notify(
+      isTestMode ? 'Dados fictícios do Modo de Teste restaurados.' : 'Base local zerada com sucesso.',
+      'ok'
+    );
+  }, [isTestMode, notify]);
+
+  const inboxCount = useMemo(
+    () =>
+      records.filter(
+        (r) => r.recordType === 'entrada' && r.status !== 'arquivado' && r.archivedAt === null
+      ).length,
+    [records]
+  );
+
+  const pendingConflictsCount = useMemo(
+    () => conflicts.filter((c) => c.status === 'pendente').length,
+    [conflicts]
+  );
+
+  const pendingRadarCount = useMemo(
+    () => radarItems.filter((r) => r.status === 'pendente').length,
+    [radarItems]
+  );
+
+  const value = useMemo<AnotaiContextValue>(
+    () => ({
+      isLoading,
+      isOnline,
+      storageEngine,
+      activeModule,
+      setActiveModule,
+      objectivesInitialTab,
+      openOpportunitiesView,
+      integrationsTab,
+      setIntegrationsTab,
+      openIntegrations,
+      selectedAreaId,
+      setSelectedAreaId,
+      selectedProjectId,
+      setSelectedProjectId,
+      openProjectWorkspace,
+      openAreaDetail,
+      openRecordId,
+      setOpenRecordId,
+      searchOpen,
+      setSearchOpen,
+      captureOpen,
+      captureDefaults,
+      openQuickCapture,
+      closeQuickCapture,
+      theme,
+      resolvedTheme,
+      setTheme,
+      toggleTheme,
+      areas,
+      objectives,
+      projects,
+      milestones,
+      records,
+      versions,
+      habits,
+      habitLogs,
+      rules,
+      externalRefs,
+      saveExternalRef,
+      updateExternalRef,
+      deleteExternalRef,
+      radarItems,
+      pendingRadarCount,
+      aiAutonomyLevel,
+      setAiAutonomyLevel,
+      assistantOpen,
+      assistantInitialPrompt,
+      assistantInitialProjectId,
+      openAiAssistant,
+      closeAiAssistant,
+      addRadarItems,
+      updateRadarItemStatus,
+      convertRadarItemToRecord,
+      deleteRadarItem,
+      runLocalRadarScan,
+      reviews,
+      reviewsInitialTab,
+      openReviewsTab,
+      saveReview,
+      deleteReview,
+      financeSnapshots,
+      financeHookConfig,
+      upsertFinanceSnapshot,
+      importFinanceSnapshots,
+      deleteFinanceSnapshot,
+      updateFinanceHookConfig,
+      googleUser,
+      googleRememberedEmail,
+      isGoogleConnected,
+      googleAuthLoading,
+      connectGoogleWorkspace,
+      disconnectGoogleWorkspace,
+      handleGoogleAuthExpired,
+      dashboardConfig,
+      alertPreferences,
+      dismissedAlertIds,
+      syncQueue,
+      syncQueueCount: syncQueue.length,
+      conflicts,
+      pendingConflictsCount,
+      activeConflictId,
+      setActiveConflictId,
+      deviceId,
+      deviceLabel,
+      updateDeviceLabel,
+      vaultMetadata,
+      vaultConfigured,
+      isVaultUnlocked,
+      vaultAutoLockMinutes,
+      vaultModalMode,
+      openVaultModal,
+      closeVaultModal,
+      initializeVault,
+      unlockVault,
+      lockVault,
+      recoverVaultPassword,
+      changeMasterPassword,
+      rotateRecoveryKey,
+      updateVaultAutoLock,
+      inboxCount,
+      toasts,
+      notify,
+      dismissToast,
+      createRecord,
+      updateRecord,
+      restoreRecordVersion,
+      archiveRecord,
+      deleteRecord,
+      toggleRecordLink,
+      createArea,
+      updateArea,
+      reorderArea,
+      createObjective,
+      updateObjective,
+      deleteObjective,
+      createProject,
+      updateProject,
+      createMilestone,
+      updateMilestone,
+      reorderMilestone,
+      deleteMilestone,
+      createHabit,
+      updateHabit,
+      deleteHabit,
+      toggleHabitLog,
+      createRule,
+      toggleRule,
+      deleteRule,
+      toggleDashboardBlock,
+      reorderDashboardBlock,
+      resetDashboardConfig,
+      updateAlertPreferences,
+      dismissAlert,
+      resetDismissedAlerts,
+      buildBackupPayload,
+      importBackupPayload,
+      mergeBackupPayload,
+      resolveConflict,
+      clearResolvedConflicts,
+      clearSyncQueue,
+      resetDemoData,
+    }),
+    [
+      isLoading,
+      isOnline,
+      storageEngine,
+      activeModule,
+      setActiveModule,
+      objectivesInitialTab,
+      openOpportunitiesView,
+      integrationsTab,
+      openIntegrations,
+      selectedAreaId,
+      selectedProjectId,
+      openProjectWorkspace,
+      openAreaDetail,
+      openRecordId,
+      searchOpen,
+      captureOpen,
+      captureDefaults,
+      openQuickCapture,
+      closeQuickCapture,
+      theme,
+      resolvedTheme,
+      setTheme,
+      toggleTheme,
+      areas,
+      objectives,
+      projects,
+      milestones,
+      records,
+      versions,
+      habits,
+      habitLogs,
+      rules,
+      externalRefs,
+      saveExternalRef,
+      updateExternalRef,
+      deleteExternalRef,
+      radarItems,
+      pendingRadarCount,
+      aiAutonomyLevel,
+      setAiAutonomyLevel,
+      assistantOpen,
+      assistantInitialPrompt,
+      assistantInitialProjectId,
+      openAiAssistant,
+      closeAiAssistant,
+      addRadarItems,
+      updateRadarItemStatus,
+      convertRadarItemToRecord,
+      deleteRadarItem,
+      runLocalRadarScan,
+      reviews,
+      reviewsInitialTab,
+      openReviewsTab,
+      saveReview,
+      deleteReview,
+      financeSnapshots,
+      financeHookConfig,
+      upsertFinanceSnapshot,
+      importFinanceSnapshots,
+      deleteFinanceSnapshot,
+      updateFinanceHookConfig,
+      googleUser,
+      googleRememberedEmail,
+      isGoogleConnected,
+      googleAuthLoading,
+      connectGoogleWorkspace,
+      disconnectGoogleWorkspace,
+      handleGoogleAuthExpired,
+      dashboardConfig,
+      alertPreferences,
+      dismissedAlertIds,
+      syncQueue,
+      conflicts,
+      pendingConflictsCount,
+      activeConflictId,
+      deviceId,
+      deviceLabel,
+      updateDeviceLabel,
+      vaultMetadata,
+      vaultConfigured,
+      isVaultUnlocked,
+      vaultAutoLockMinutes,
+      vaultModalMode,
+      openVaultModal,
+      closeVaultModal,
+      initializeVault,
+      unlockVault,
+      lockVault,
+      recoverVaultPassword,
+      changeMasterPassword,
+      rotateRecoveryKey,
+      updateVaultAutoLock,
+      inboxCount,
+      toasts,
+      notify,
+      dismissToast,
+      createRecord,
+      updateRecord,
+      restoreRecordVersion,
+      archiveRecord,
+      deleteRecord,
+      toggleRecordLink,
+      createArea,
+      updateArea,
+      reorderArea,
+      createObjective,
+      updateObjective,
+      deleteObjective,
+      createProject,
+      updateProject,
+      createMilestone,
+      updateMilestone,
+      reorderMilestone,
+      deleteMilestone,
+      createHabit,
+      updateHabit,
+      deleteHabit,
+      toggleHabitLog,
+      createRule,
+      toggleRule,
+      deleteRule,
+      toggleDashboardBlock,
+      reorderDashboardBlock,
+      resetDashboardConfig,
+      updateAlertPreferences,
+      dismissAlert,
+      resetDismissedAlerts,
+      buildBackupPayload,
+      importBackupPayload,
+      mergeBackupPayload,
+      resolveConflict,
+      clearResolvedConflicts,
+      clearSyncQueue,
+      resetDemoData,
+    ]
+  );
+
+  return <AnotaiContext.Provider value={value}>{children}</AnotaiContext.Provider>;
+}
+
+export function useAnotai(): AnotaiContextValue {
+  const ctx = useContext(AnotaiContext);
+  if (!ctx) throw new Error('useAnotai must be used inside AnotaiProvider');
+  return ctx;
+}

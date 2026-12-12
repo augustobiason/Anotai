@@ -1,0 +1,1446 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'augustobiason@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrapAdmin() || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isOptNumber(val, minVal, maxVal) {
+      return val == null || ((val is int || val is float) && val >= minVal && val <= maxVal);
+    }
+
+    function isStringList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || val[0] is string);
+    }
+
+    function isMapList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || val[0] is map);
+    }
+
+    function isValidEncryptedEnvelope(env) {
+      return env is map
+        && env.keys().hasAll(['v', 'alg', 'iv', 'ciphertext'])
+        && env.keys().hasOnly(['v', 'alg', 'iv', 'ciphertext'])
+        && env.v == 1
+        && env.alg == 'AES-256-GCM'
+        && env.iv is string && env.iv.size() >= 8 && env.iv.size() <= 64
+        && env.ciphertext is string && env.ciphertext.size() >= 16 && env.ciphertext.size() <= 300000;
+    }
+
+    function isValidVaultMetadata(meta) {
+      return meta == null || (
+        meta is map
+        && meta.keys().hasAll([
+          'version', 'kdf', 'iterations',
+          'passwordSalt', 'passwordWrappedDek', 'passwordWrapIv',
+          'recoverySalt', 'recoveryWrappedDek', 'recoveryWrapIv',
+          'createdAt', 'updatedAt', 'recoveryKeyRotatedAt'
+        ])
+        && meta.keys().hasOnly([
+          'version', 'kdf', 'iterations',
+          'passwordSalt', 'passwordWrappedDek', 'passwordWrapIv',
+          'recoverySalt', 'recoveryWrappedDek', 'recoveryWrapIv',
+          'createdAt', 'updatedAt', 'recoveryKeyRotatedAt'
+        ])
+        && meta.version == 1
+        && meta.kdf == 'PBKDF2-SHA256'
+        && meta.iterations is int && meta.iterations >= 100000 && meta.iterations <= 2000000
+        && meta.passwordSalt is string && meta.passwordSalt.size() >= 8 && meta.passwordSalt.size() <= 128
+        && meta.passwordWrappedDek is string && meta.passwordWrappedDek.size() >= 16 && meta.passwordWrappedDek.size() <= 512
+        && meta.passwordWrapIv is string && meta.passwordWrapIv.size() >= 8 && meta.passwordWrapIv.size() <= 64
+        && meta.recoverySalt is string && meta.recoverySalt.size() >= 8 && meta.recoverySalt.size() <= 128
+        && meta.recoveryWrappedDek is string && meta.recoveryWrappedDek.size() >= 16 && meta.recoveryWrappedDek.size() <= 512
+        && meta.recoveryWrapIv is string && meta.recoveryWrapIv.size() >= 8 && meta.recoveryWrapIv.size() <= 64
+        && meta.createdAt is string && meta.createdAt.size() <= 40
+        && meta.updatedAt is string && meta.updatedAt.size() <= 40
+        && meta.recoveryKeyRotatedAt is string && meta.recoveryKeyRotatedAt.size() <= 40
+      );
+    }
+
+    function isValidOpportunityMeta(meta) {
+      return meta == null || (
+        meta is map
+        && meta.keys().hasOnly(['benefits', 'conditions', 'risks', 'decision', 'nextStep', 'deadline'])
+        && (!('benefits' in meta) || (meta.benefits is string && meta.benefits.size() <= 2000))
+        && (!('conditions' in meta) || (meta.conditions is string && meta.conditions.size() <= 2000))
+        && (!('risks' in meta) || (meta.risks is string && meta.risks.size() <= 2000))
+        && (!('decision' in meta) || (meta.decision is string && meta.decision.size() <= 2000))
+        && (!('nextStep' in meta) || (meta.nextStep is string && meta.nextStep.size() <= 500))
+        && (!('deadline' in meta) || (meta.deadline is string && meta.deadline.size() <= 40))
+      );
+    }
+
+    // Master Gate: verify parent user profile exists and belongs to the authenticated owner
+    function parentUserOwned(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == request.auth.uid;
+    }
+
+    // Master Gate: verify caller is in shared_finances/{coupleId}.members
+    function isCoupleMember(coupleId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/shared_finances/$(coupleId))
+        && request.auth.uid in get(/databases/$(database)/documents/shared_finances/$(coupleId)).data.members;
+    }
+
+    // 3. Entity Validation Blueprints (called on BOTH create & update)
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'email', 'displayName', 'role', 'modules',
+          'lastDeviceId', 'lastDeviceLabel', 'schemaVersion',
+          'lastSyncedClientAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'email', 'displayName', 'role', 'modules',
+          'lastDeviceId', 'lastDeviceLabel', 'schemaVersion',
+          'lastSyncedClientAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.email is string && data.email.size() <= 254
+        && (data.email == '' || data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'))
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['admin', 'finance_only']
+        && data.modules is list && data.modules.size() >= 1 && data.modules.size() <= 20 && data.modules[0] is string
+        && (data.role != 'finance_only' || data.modules == ['financeiro'])
+        && data.lastDeviceId is string && data.lastDeviceId.size() <= 128 && data.lastDeviceId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.lastDeviceLabel is string && data.lastDeviceLabel.size() <= 120
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 20
+        && data.lastSyncedClientAt is string && data.lastSyncedClientAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'email', 'createdAt', 'updatedAt'])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.email is string && data.email.size() <= 254 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid', 'aiAutonomyLevel', 'hasVault', 'vaultMetadata',
+          'dashboardConfig', 'alertPreferences', 'financeHookConfig',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'aiAutonomyLevel', 'hasVault', 'vaultMetadata',
+          'dashboardConfig', 'alertPreferences', 'financeHookConfig',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.aiAutonomyLevel is int && data.aiAutonomyLevel >= 1 && data.aiAutonomyLevel <= 4
+        && data.hasVault is bool
+        && isValidVaultMetadata(data.vaultMetadata)
+        && isMapList(data.dashboardConfig, 20)
+        && data.alertPreferences is map
+        && data.alertPreferences.keys().hasOnly([
+          'enabled', 'inboxThreshold', 'upcomingDays', 'stalledProjectDays',
+          'opportunityReviewDays', 'maxVisible', 'showInboxAlert',
+          'showUpcomingAlert', 'showStalledAlert', 'showOpportunityAlert'
+        ])
+        && data.financeHookConfig is map
+        && data.financeHookConfig.keys().hasOnly([
+          'externalAppName', 'externalAppUrl', 'showMonetaryValues',
+          'defaultPrivacy', 'syncCadenceNote'
+        ])
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudRecord(data, userId, recordId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'recordType', 'title', 'content', 'areaIds',
+          'projectId', 'frontName', 'status', 'epistemicType', 'privacyLevel',
+          'isEncrypted', 'encryptedPayload', 'tags', 'sourceUrl', 'sourceLabel',
+          'attachments', 'linkedRecordIds', 'opportunityMeta', 'isFlexible',
+          'scheduledDate', 'scheduledTime', 'dueDate', 'deviceId', 'version',
+          'archivedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'recordType', 'title', 'content', 'areaIds',
+          'projectId', 'frontName', 'status', 'epistemicType', 'privacyLevel',
+          'isEncrypted', 'encryptedPayload', 'tags', 'sourceUrl', 'sourceLabel',
+          'attachments', 'linkedRecordIds', 'opportunityMeta', 'isFlexible',
+          'scheduledDate', 'scheduledTime', 'dueDate', 'deviceId', 'version',
+          'archivedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == recordId
+        && isValidId(data.id)
+        && data.recordType in ['entrada', 'acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade', 'compromisso']
+        && data.title is string && data.title.size() <= 500
+        && data.content is string && data.content.size() <= 60000
+        && isStringList(data.areaIds, 20)
+        && isOptString(data.projectId, 128)
+        && isOptString(data.frontName, 120)
+        && data.status in ['ativo', 'concluido', 'aguardando', 'arquivado']
+        && data.epistemicType in ['nao_definido', 'fato', 'interpretacao', 'opiniao', 'hipotese', 'proposta']
+        && data.privacyLevel in ['pessoal', 'restrito', 'sensivel']
+        && data.isEncrypted is bool
+        && (data.encryptedPayload == null || isValidEncryptedEnvelope(data.encryptedPayload))
+        // Hard privacy invariant: sensitive records MUST be encrypted before touching the cloud
+        && (data.privacyLevel != 'sensivel' || (data.isEncrypted == true && isValidEncryptedEnvelope(data.encryptedPayload) && data.content.size() == 0))
+        && isMapList(data.tags, 40)
+        && data.sourceUrl is string && data.sourceUrl.size() <= 2048
+        && data.sourceLabel is string && data.sourceLabel.size() <= 200
+        && isMapList(data.attachments, 20)
+        && isStringList(data.linkedRecordIds, 60)
+        && isValidOpportunityMeta(data.opportunityMeta)
+        && data.isFlexible is bool
+        && isOptString(data.scheduledDate, 20)
+        && isOptString(data.scheduledTime, 10)
+        && isOptString(data.dueDate, 20)
+        && data.deviceId is string && data.deviceId.size() <= 128
+        && data.version is int && data.version >= 1 && data.version <= 100000
+        && isOptString(data.archivedAt, 40)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudArea(data, userId, areaId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'name', 'description', 'icon', 'order',
+          'archived', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'name', 'description', 'icon', 'order',
+          'archived', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == areaId
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.description is string && data.description.size() <= 1000
+        && data.icon in [
+          'user', 'briefcase', 'newspaper', 'heart', 'book', 'wallet',
+          'compass', 'layers', 'landmark', 'folder', 'target', 'pen',
+          'home', 'users', 'utensils', 'coffee', 'leaf', 'sun',
+          'dumbbell', 'stethoscope', 'dog', 'graduation', 'brain', 'code',
+          'cpu', 'chart', 'piggy', 'scale', 'building', 'lightbulb',
+          'music', 'camera', 'film', 'mic', 'palette', 'globe',
+          'plane', 'car', 'map', 'calendar', 'shield', 'wrench'
+        ]
+        && data.order is int && data.order >= 0 && data.order <= 1000
+        && data.archived is bool
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudObjective(data, userId, objectiveId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'title', 'purpose', 'areaIds', 'horizon', 'status',
+          'targetDate', 'progressMode', 'manualProgress', 'indicatorLabel',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'title', 'purpose', 'areaIds', 'horizon', 'status',
+          'targetDate', 'progressMode', 'manualProgress', 'indicatorLabel',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == objectiveId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.purpose is string && data.purpose.size() <= 2000
+        && isStringList(data.areaIds, 20)
+        && data.horizon in ['curto', 'medio', 'longo', 'continuo']
+        && data.status in ['em_desenvolvimento', 'aguardando', 'pausado', 'concluido', 'arquivado']
+        && isOptString(data.targetDate, 20)
+        && data.progressMode in ['auto', 'manual']
+        && (data.manualProgress is int || data.manualProgress is float) && data.manualProgress >= 0 && data.manualProgress <= 100
+        && data.indicatorLabel is string && data.indicatorLabel.size() <= 200
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'slug', 'name', 'purpose', 'areaIds', 'objectiveId',
+          'mode', 'status', 'nextAction', 'fronts', 'isFeatured',
+          'requiresEpistemicTag', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'slug', 'name', 'purpose', 'areaIds', 'objectiveId',
+          'mode', 'status', 'nextAction', 'fronts', 'isFeatured',
+          'requiresEpistemicTag', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == projectId
+        && isValidId(data.id)
+        && data.slug is string && data.slug.size() <= 120
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.purpose is string && data.purpose.size() <= 2000
+        && isStringList(data.areaIds, 20)
+        && isOptString(data.objectiveId, 128)
+        && data.mode in ['simples', 'complexo', 'continuo']
+        && data.status in ['em_desenvolvimento', 'aguardando', 'pausado', 'concluido', 'arquivado']
+        && data.nextAction is string && data.nextAction.size() <= 500
+        && isStringList(data.fronts, 25)
+        && data.isFeatured is bool
+        && data.requiresEpistemicTag is bool
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudMilestone(data, userId, milestoneId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'projectId', 'title', 'description', 'frontName',
+          'targetDate', 'completed', 'completedAt', 'order',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'projectId', 'title', 'description', 'frontName',
+          'targetDate', 'completed', 'completedAt', 'order',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == milestoneId
+        && isValidId(data.id)
+        && isValidId(data.projectId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.description is string && data.description.size() <= 2000
+        && isOptString(data.frontName, 120)
+        && isOptString(data.targetDate, 20)
+        && data.completed is bool
+        && isOptString(data.completedAt, 40)
+        && data.order is int && data.order >= 0 && data.order <= 1000
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudHabit(data, userId, habitId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'name', 'description', 'areaId', 'cadence',
+          'targetPerWeek', 'preferredPeriod', 'paused', 'archived',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'name', 'description', 'areaId', 'cadence',
+          'targetPerWeek', 'preferredPeriod', 'paused', 'archived',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == habitId
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.description is string && data.description.size() <= 1000
+        && isOptString(data.areaId, 128)
+        && data.cadence in ['diario', 'semanal']
+        && data.targetPerWeek is int && data.targetPerWeek >= 1 && data.targetPerWeek <= 7
+        && data.preferredPeriod in ['manha', 'tarde', 'noite', 'qualquer']
+        && data.paused is bool
+        && data.archived is bool
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudHabitLog(data, userId, logId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'habitId', 'date', 'note',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'habitId', 'date', 'note',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == logId
+        && isValidId(data.id)
+        && isValidId(data.habitId)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.note is string && data.note.size() <= 500
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudAutoRule(data, userId, ruleId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'name', 'keywords', 'enabled',
+          'suggestAreaId', 'suggestProjectId', 'suggestFrontName',
+          'suggestRecordType', 'suggestEpistemicType', 'suggestTags',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'name', 'keywords', 'enabled',
+          'suggestAreaId', 'suggestProjectId', 'suggestFrontName',
+          'suggestRecordType', 'suggestEpistemicType', 'suggestTags',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == ruleId
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isStringList(data.keywords, 30)
+        && data.enabled is bool
+        && isOptString(data.suggestAreaId, 128)
+        && isOptString(data.suggestProjectId, 128)
+        && isOptString(data.suggestFrontName, 120)
+        && isOptString(data.suggestRecordType, 30)
+        && isOptString(data.suggestEpistemicType, 30)
+        && isStringList(data.suggestTags, 20)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudReview(data, userId, reviewId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'periodType', 'periodKey', 'periodLabel',
+          'startDate', 'endDate', 'status', 'metrics', 'checklist',
+          'highlights', 'blockers', 'learnings', 'decisions',
+          'nextPriorities', 'rhythmNote', 'linkedFinanceMonth',
+          'completedAt', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'periodType', 'periodKey', 'periodLabel',
+          'startDate', 'endDate', 'status', 'metrics', 'checklist',
+          'highlights', 'blockers', 'learnings', 'decisions',
+          'nextPriorities', 'rhythmNote', 'linkedFinanceMonth',
+          'completedAt', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == reviewId
+        && isValidId(data.id)
+        && data.periodType in ['semanal', 'mensal']
+        && data.periodKey is string && data.periodKey.size() <= 16 && data.periodKey.matches('^\\d{4}-(W\\d{2}|\\d{2})$')
+        && data.periodLabel is string && data.periodLabel.size() <= 120
+        && data.startDate is string && data.startDate.size() == 10
+        && data.endDate is string && data.endDate.size() == 10
+        && data.status in ['rascunho', 'concluida']
+        && data.metrics is map && data.metrics.keys().size() <= 24
+        && isMapList(data.checklist, 30)
+        && data.highlights is string && data.highlights.size() <= 10000
+        && data.blockers is string && data.blockers.size() <= 10000
+        && data.learnings is string && data.learnings.size() <= 10000
+        && data.decisions is string && data.decisions.size() <= 10000
+        && isStringList(data.nextPriorities, 20)
+        && data.rhythmNote in ['', 'leve', 'equilibrado', 'intenso', 'disperso']
+        && isOptString(data.linkedFinanceMonth, 10)
+        && isOptString(data.completedAt, 40)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudFinanceSnapshot(data, userId, snapId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'monthKey', 'status', 'sourceApp',
+          'savingsRatePct', 'reserveProgressPct', 'incomeTotal', 'expenseTotal',
+          'linkedObjectiveId', 'note', 'privacyLevel', 'importedVia',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'monthKey', 'status', 'sourceApp',
+          'savingsRatePct', 'reserveProgressPct', 'incomeTotal', 'expenseTotal',
+          'linkedObjectiveId', 'note', 'privacyLevel', 'importedVia',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == snapId
+        && isValidId(data.id)
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-(0[1-9]|1[0-2])$')
+        && data.status in ['folga', 'equilibrado', 'atencao']
+        && data.sourceApp is string && data.sourceApp.size() <= 80
+        && isOptNumber(data.savingsRatePct, 0, 100)
+        && isOptNumber(data.reserveProgressPct, 0, 100)
+        && isOptNumber(data.incomeTotal, -1000000000, 1000000000)
+        && isOptNumber(data.expenseTotal, -1000000000, 1000000000)
+        && isOptString(data.linkedObjectiveId, 128)
+        && data.note is string && data.note.size() <= 500
+        && data.privacyLevel in ['restrito', 'pessoal']
+        && data.importedVia in ['manual', 'json', 'csv']
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudRadarItem(data, userId, itemId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'title', 'summary', 'justification',
+          'category', 'priority', 'epistemicType', 'status', 'origin',
+          'sourceRecordIds', 'areaIds', 'projectId', 'suggestedRecordType',
+          'convertedRecordId', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'title', 'summary', 'justification',
+          'category', 'priority', 'epistemicType', 'status', 'origin',
+          'sourceRecordIds', 'areaIds', 'projectId', 'suggestedRecordType',
+          'convertedRecordId', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == itemId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() <= 240
+        && data.summary is string && data.summary.size() <= 2000
+        && data.justification is string && data.justification.size() <= 2000
+        && data.category in ['conexao', 'lacuna', 'pauta', 'oportunidade', 'manutencao', 'proximo_passo']
+        && data.priority in ['alta', 'media', 'baixa']
+        && data.epistemicType in ['fato', 'interpretacao', 'hipotese', 'proposta']
+        && data.status in ['pendente', 'aceita', 'ignorada', 'arquivada', 'convertida']
+        && data.origin in ['local', 'ia']
+        && isStringList(data.sourceRecordIds, 20)
+        && isStringList(data.areaIds, 20)
+        && isOptString(data.projectId, 128)
+        && data.suggestedRecordType in ['acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade']
+        && isOptString(data.convertedRecordId, 128)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudExternalRef(data, userId, refId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'provider', 'externalId', 'title', 'subtitle',
+          'url', 'mimeType', 'sizeBytes', 'eventStart', 'eventEnd', 'allDay',
+          'etag', 'sender', 'receivedAt', 'extractedDates', 'recordId',
+          'projectId', 'lastSyncedAt', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'provider', 'externalId', 'title', 'subtitle',
+          'url', 'mimeType', 'sizeBytes', 'eventStart', 'eventEnd', 'allDay',
+          'etag', 'sender', 'receivedAt', 'extractedDates', 'recordId',
+          'projectId', 'lastSyncedAt', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == refId
+        && isValidId(data.id)
+        && data.provider in ['google_calendar', 'google_drive', 'gmail']
+        && data.externalId is string && data.externalId.size() <= 256
+        && data.title is string && data.title.size() <= 300
+        && data.subtitle is string && data.subtitle.size() <= 500
+        && data.url is string && data.url.size() <= 2048
+        && data.mimeType is string && data.mimeType.size() <= 128
+        && isOptNumber(data.sizeBytes, 0, 100000000000)
+        && data.eventStart is string && data.eventStart.size() <= 40
+        && data.eventEnd is string && data.eventEnd.size() <= 40
+        && data.allDay is bool
+        && data.etag is string && data.etag.size() <= 200
+        && data.sender is string && data.sender.size() <= 200
+        && data.receivedAt is string && data.receivedAt.size() <= 40
+        && isStringList(data.extractedDates, 20)
+        && isOptString(data.recordId, 128)
+        && isOptString(data.projectId, 128)
+        && data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudRecordVersion(data, userId, versionId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'recordId', 'version', 'reason',
+          'isConflictSnapshot', 'conflictSource', 'snapshot',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'recordId', 'version', 'reason',
+          'isConflictSnapshot', 'conflictSource', 'snapshot',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == versionId
+        && isValidId(data.id)
+        && isValidId(data.recordId)
+        && data.version is int && data.version >= 1 && data.version <= 100000
+        && data.reason is string && data.reason.size() <= 240
+        && data.isConflictSnapshot is bool
+        && data.conflictSource is string && data.conflictSource.size() <= 120
+        && data.snapshot is map
+        && data.snapshot.keys().hasOnly([
+          'recordType', 'title', 'content', 'areaIds', 'projectId', 'frontName',
+          'status', 'epistemicType', 'privacyLevel', 'tags', 'sourceUrl',
+          'sourceLabel', 'isEncrypted', 'encryptedPayload'
+        ])
+        && data.snapshot.privacyLevel in ['pessoal', 'restrito', 'sensivel']
+        && (data.snapshot.privacyLevel != 'sensivel'
+            || (data.snapshot.isEncrypted == true && isValidEncryptedEnvelope(data.snapshot.encryptedPayload)))
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudFinanceEntry(data, userId, entryId) {
+      return data.keys().hasAll([
+          'ownerUid', 'id', 'title', 'amount', 'type', 'category',
+          'date', 'account', 'note', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'id', 'title', 'amount', 'type', 'category',
+          'date', 'account', 'note', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.id == entryId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 1000000000
+        && data.type in ['receita', 'despesa']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.account is string && data.account.size() <= 80
+        && data.note is string && data.note.size() <= 500
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedFinanceSpace(data, coupleId) {
+      return data.keys().hasAll([
+          'id', 'name', 'ownerUid', 'members',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'ownerUid', 'members',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == coupleId
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidId(data.ownerUid)
+        && data.members is list && data.members.size() >= 1 && data.members.size() <= 10 && data.members[0] is string
+        && data.ownerUid in data.members
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedTransaction(data, coupleId, transactionId) {
+      return data.keys().hasAll([
+          'id', 'coupleId', 'createdByUid', 'createdByName', 'title',
+          'amount', 'type', 'category', 'date', 'splitMode', 'note',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'coupleId', 'createdByUid', 'createdByName', 'title',
+          'amount', 'type', 'category', 'date', 'splitMode', 'note',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == transactionId
+        && isValidId(data.id)
+        && data.coupleId == coupleId
+        && isValidId(data.coupleId)
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 1000000000
+        && data.type in ['receita', 'despesa']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.splitMode in ['50_50', 'proporcional', 'individual']
+        && data.note is string && data.note.size() <= 500
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailIndex(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceLedgerTx(data, userId) {
+      return data.keys().hasAll([
+          'clientId', 'ownerId', 'date', 'bank', 'desc', 'cat',
+          'val', 'mod', 'kind', 'ign', 'orig',
+          'shareRefId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'clientId', 'ownerId', 'date', 'bank', 'desc', 'cat',
+          'val', 'mod', 'kind', 'ign', 'orig',
+          'shareRefId', 'sharedWith', 'createdAt', 'updatedAt'
+        ])
+        && (data.clientId is int || data.clientId is float)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.bank is string && data.bank.size() <= 80
+        && data.desc is string && data.desc.size() >= 1 && data.desc.size() <= 300
+        && data.cat is string && data.cat.size() <= 80
+        && (data.val is int || data.val is float) && data.val >= -1000000000 && data.val <= 1000000000
+        && data.mod in ['', 'Crédito', 'Débito', 'Dinheiro', 'Pix', 'Benefício']
+        && data.kind in ['', 'fixa', 'variavel']
+        && data.ign is bool
+        && data.orig is string && data.orig.size() <= 300
+        && data.shareRefId is string && data.shareRefId.size() <= 128
+        && (
+          !('sharedWith' in data)
+          || data.sharedWith == null
+          || (
+            data.sharedWith is map
+            && data.sharedWith.keys().hasOnly([
+              'shareId', 'partnerUid', 'partnerEmail', 'partnerName',
+              'totalVal', 'myVal', 'partnerVal', 'status'
+            ])
+          )
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceConfig(data, userId, configKey) {
+      return data.keys().hasAll(['key', 'ownerId', 'payload', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'ownerId', 'payload', 'updatedAt'])
+        && data.key == configKey
+        && data.key in [
+          'categorias', 'regras', 'formatos', 'metas',
+          'assinaturas', 'auditoria', 'interface', 'economia', 'partner'
+        ]
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.payload is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFinanceIncomingShare(data, userId, shareId) {
+      return data.keys().hasAll([
+          'shareId', 'senderUid', 'senderEmail', 'senderName',
+          'targetUid', 'sourceTxDocId', 'date', 'bank', 'desc', 'cat', 'mod',
+          'totalVal', 'senderVal', 'partnerVal', 'status', 'importedTxId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'shareId', 'senderUid', 'senderEmail', 'senderName',
+          'targetUid', 'sourceTxDocId', 'date', 'bank', 'desc', 'cat', 'mod',
+          'totalVal', 'senderVal', 'partnerVal', 'status', 'importedTxId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.shareId == shareId
+        && isValidId(data.senderUid)
+        && data.senderEmail is string && data.senderEmail.size() <= 254
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.targetUid == userId
+        && isValidId(data.targetUid)
+        && data.sourceTxDocId is string && data.sourceTxDocId.size() >= 1 && data.sourceTxDocId.size() <= 128
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.bank is string && data.bank.size() <= 80
+        && data.desc is string && data.desc.size() >= 1 && data.desc.size() <= 300
+        && data.cat is string && data.cat.size() <= 80
+        && data.mod in ['', 'Crédito', 'Débito', 'Dinheiro', 'Pix', 'Benefício']
+        && (data.totalVal is int || data.totalVal is float) && data.totalVal >= -1000000000 && data.totalVal <= 1000000000
+        && (data.senderVal is int || data.senderVal is float) && data.senderVal >= -1000000000 && data.senderVal <= 1000000000
+        && (data.partnerVal is int || data.partnerVal is float) && data.partnerVal >= -1000000000 && data.partnerVal <= 1000000000
+        && data.status in ['pending', 'accepted', 'adjusted', 'rejected']
+        && (data.importedTxId is int || data.importedTxId is float)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Match Blocks
+
+    // Connection health probe
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list: if false;
+    }
+
+    // SHA-256 Email Lookup Index (get by exact hash only; never listable)
+    match /email_index/{emailHash} {
+      allow get: if isSignedIn() && isValidId(emailHash);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(emailHash)
+        && isValidEmailIndex(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(emailHash)
+        && isValidEmailIndex(incoming())
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(emailHash) && existing().uid == request.auth.uid;
+    }
+
+    // Root user profile (Master Gate & RBAC profile)
+    match /users/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'finance_only' && incoming().modules == ['financeiro'])
+          || isBootstrapAdmin()
+        );
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerifiedOwner(userId)
+            && incoming().email == existing().email
+            && incoming().role == existing().role
+            && incoming().modules == existing().modules
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'lastDeviceId', 'lastDeviceLabel',
+              'schemaVersion', 'lastSyncedClientAt', 'updatedAt'
+            ])
+          )
+          || (
+            isVerifiedOwner(userId)
+            && (!('role' in existing()) || !('modules' in existing()) || !('email' in existing()))
+            && (incoming().role == 'finance_only' || isBootstrapAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'role', 'modules', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'modules', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Isolated PII subcollection (docId == 'info')
+      match /private/{docId} {
+        allow get: if isOwner(userId) && docId == 'info';
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId)
+          && docId == 'info'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && docId == 'info'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && docId == 'info' && parentUserOwned(userId);
+      }
+
+      // Workspace config & encrypted vault metadata (docId == 'main')
+      match /config/{docId} {
+        allow get: if isOwner(userId) && docId == 'main';
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId)
+          && docId == 'main'
+          && isValidWorkspaceConfig(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && docId == 'main'
+          && isValidWorkspaceConfig(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'aiAutonomyLevel', 'hasVault', 'vaultMetadata',
+            'dashboardConfig', 'alertPreferences', 'financeHookConfig',
+            'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && docId == 'main' && parentUserOwned(userId);
+      }
+
+      // Knowledge Records
+      match /records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(recordId)
+          && isValidCloudRecord(incoming(), userId, recordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(recordId)
+          && isValidCloudRecord(incoming(), userId, recordId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'recordType', 'title', 'content', 'areaIds', 'projectId', 'frontName',
+            'status', 'epistemicType', 'privacyLevel', 'isEncrypted', 'encryptedPayload',
+            'tags', 'sourceUrl', 'sourceLabel', 'attachments', 'linkedRecordIds',
+            'opportunityMeta', 'isFlexible', 'scheduledDate', 'scheduledTime',
+            'dueDate', 'deviceId', 'version', 'archivedAt', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(recordId) && parentUserOwned(userId);
+      }
+
+      // Life Areas
+      match /areas/{areaId} {
+        allow get: if isOwner(userId) && isValidId(areaId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(areaId)
+          && isValidCloudArea(incoming(), userId, areaId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(areaId)
+          && isValidCloudArea(incoming(), userId, areaId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'icon', 'order', 'archived', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(areaId) && parentUserOwned(userId);
+      }
+
+      // Objectives
+      match /objectives/{objectiveId} {
+        allow get: if isOwner(userId) && isValidId(objectiveId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(objectiveId)
+          && isValidCloudObjective(incoming(), userId, objectiveId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(objectiveId)
+          && isValidCloudObjective(incoming(), userId, objectiveId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'purpose', 'areaIds', 'horizon', 'status', 'targetDate',
+            'progressMode', 'manualProgress', 'indicatorLabel', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(objectiveId) && parentUserOwned(userId);
+      }
+
+      // Projects
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(projectId)
+          && isValidCloudProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(projectId)
+          && isValidCloudProject(incoming(), userId, projectId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'slug', 'name', 'purpose', 'areaIds', 'objectiveId', 'mode', 'status',
+            'nextAction', 'fronts', 'isFeatured', 'requiresEpistemicTag',
+            'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(projectId) && parentUserOwned(userId);
+      }
+
+      // Milestones
+      match /milestones/{milestoneId} {
+        allow get: if isOwner(userId) && isValidId(milestoneId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(milestoneId)
+          && isValidCloudMilestone(incoming(), userId, milestoneId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(milestoneId)
+          && isValidCloudMilestone(incoming(), userId, milestoneId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'frontName', 'targetDate',
+            'completed', 'completedAt', 'order', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(milestoneId) && parentUserOwned(userId);
+      }
+
+      // Habits
+      match /habits/{habitId} {
+        allow get: if isOwner(userId) && isValidId(habitId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(habitId)
+          && isValidCloudHabit(incoming(), userId, habitId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(habitId)
+          && isValidCloudHabit(incoming(), userId, habitId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'areaId', 'cadence', 'targetPerWeek',
+            'preferredPeriod', 'paused', 'archived', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(habitId) && parentUserOwned(userId);
+      }
+
+      // Habit Logs
+      match /habitLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(logId)
+          && isValidCloudHabitLog(incoming(), userId, logId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(logId)
+          && isValidCloudHabitLog(incoming(), userId, logId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().habitId == existing().habitId
+          && incoming().date == existing().date
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt'])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(logId) && parentUserOwned(userId);
+      }
+
+      // Automatic Triage Rules
+      match /rules/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(ruleId)
+          && isValidCloudAutoRule(incoming(), userId, ruleId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(ruleId)
+          && isValidCloudAutoRule(incoming(), userId, ruleId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'keywords', 'enabled', 'suggestAreaId', 'suggestProjectId',
+            'suggestFrontName', 'suggestRecordType', 'suggestEpistemicType',
+            'suggestTags', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(ruleId) && parentUserOwned(userId);
+      }
+
+      // Periodic Reviews (Weekly & Monthly)
+      match /reviews/{reviewId} {
+        allow get: if isOwner(userId) && isValidId(reviewId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(reviewId)
+          && isValidCloudReview(incoming(), userId, reviewId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(reviewId)
+          && isValidCloudReview(incoming(), userId, reviewId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().periodType == existing().periodType
+          && incoming().periodKey == existing().periodKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'periodLabel', 'startDate', 'endDate', 'status', 'metrics',
+            'checklist', 'highlights', 'blockers', 'learnings', 'decisions',
+            'nextPriorities', 'rhythmNote', 'linkedFinanceMonth',
+            'completedAt', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(reviewId) && parentUserOwned(userId);
+      }
+
+      // Monthly Finance Snapshots (restricted indicators only)
+      match /financeSnapshots/{snapId} {
+        allow get: if isOwner(userId) && isValidId(snapId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(snapId)
+          && isValidCloudFinanceSnapshot(incoming(), userId, snapId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(snapId)
+          && isValidCloudFinanceSnapshot(incoming(), userId, snapId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().monthKey == existing().monthKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'sourceApp', 'savingsRatePct', 'reserveProgressPct',
+            'incomeTotal', 'expenseTotal', 'linkedObjectiveId', 'note',
+            'privacyLevel', 'importedVia', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(snapId) && parentUserOwned(userId);
+      }
+
+      // Radar Suggestions
+      match /radarItems/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidCloudRadarItem(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidCloudRadarItem(incoming(), userId, itemId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'summary', 'justification', 'category', 'priority',
+            'epistemicType', 'status', 'origin', 'sourceRecordIds', 'areaIds',
+            'projectId', 'suggestedRecordType', 'convertedRecordId',
+            'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && parentUserOwned(userId);
+      }
+
+      // External Google Workspace Metadata References
+      match /externalRefs/{refId} {
+        allow get: if isOwner(userId) && isValidId(refId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(refId)
+          && isValidCloudExternalRef(incoming(), userId, refId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(refId)
+          && isValidCloudExternalRef(incoming(), userId, refId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().provider == existing().provider
+          && incoming().externalId == existing().externalId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'subtitle', 'url', 'mimeType', 'sizeBytes', 'eventStart',
+            'eventEnd', 'allDay', 'etag', 'sender', 'receivedAt', 'extractedDates',
+            'recordId', 'projectId', 'lastSyncedAt', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(refId) && parentUserOwned(userId);
+      }
+
+      // Immutable Record Version Snapshots
+      match /versions/{versionId} {
+        allow get: if isOwner(userId) && isValidId(versionId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(versionId)
+          && isValidCloudRecordVersion(incoming(), userId, versionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(versionId) && parentUserOwned(userId);
+      }
+
+      // Individual Finance Entries (strictly isolated per userId)
+      match /financeiro/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(entryId)
+          && isValidCloudFinanceEntry(incoming(), userId, entryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(entryId)
+          && isValidCloudFinanceEntry(incoming(), userId, entryId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amount', 'type', 'category', 'date', 'account', 'note',
+            'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(entryId) && parentUserOwned(userId);
+      }
+
+      // Financeiro Module: Ledger Transactions
+      match /financeiro/ledger/transactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(txId)
+          && isValidFinanceLedgerTx(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(txId)
+          && isValidFinanceLedgerTx(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().clientId == existing().clientId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'bank', 'desc', 'cat', 'val', 'mod', 'kind', 'ign', 'orig',
+            'shareRefId', 'sharedWith', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(txId) && parentUserOwned(userId);
+      }
+
+      // Financeiro Module: Settings Configs
+      match /financeiro/settings/configs/{configKey} {
+        allow get: if isOwner(userId) && isValidId(configKey);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(configKey)
+          && isValidFinanceConfig(incoming(), userId, configKey)
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(configKey)
+          && isValidFinanceConfig(incoming(), userId, configKey)
+          && incoming().key == existing().key
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(configKey) && parentUserOwned(userId);
+      }
+
+      // Financeiro Module: Punctual Couple Incoming Shares
+      match /financeiro/shares/incoming/{shareId} {
+        allow get: if isValidId(shareId)
+          && (isOwner(userId) || (isSignedIn() && resource != null && resource.data.senderUid == request.auth.uid));
+        allow list: if isOwner(userId) && resource.data.targetUid == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(shareId)
+          && isValidFinanceIncomingShare(incoming(), userId, shareId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerified()
+          && isValidId(shareId)
+          && isValidFinanceIncomingShare(incoming(), userId, shareId)
+          && incoming().shareId == existing().shareId
+          && incoming().senderUid == existing().senderUid
+          && incoming().targetUid == existing().targetUid
+          && incoming().sourceTxDocId == existing().sourceTxDocId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isVerifiedOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'partnerVal', 'senderVal', 'importedTxId', 'updatedAt'
+              ])
+            )
+            || (
+              existing().senderUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'date', 'bank', 'desc', 'cat', 'mod', 'totalVal',
+                'senderVal', 'partnerVal', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerified()
+          && isValidId(shareId)
+          && (isVerifiedOwner(userId) || existing().senderUid == request.auth.uid);
+      }
+    }
+
+    // Shared Couple Finances (authorized members only)
+    match /shared_finances/{coupleId} {
+      allow get: if isSignedIn() && isValidId(coupleId) && request.auth.uid in existing().members;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.members;
+      allow create: if isVerified()
+        && isValidId(coupleId)
+        && isValidSharedFinanceSpace(incoming(), coupleId)
+        && incoming().ownerUid == request.auth.uid
+        && request.auth.uid in incoming().members
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(coupleId)
+        && isValidSharedFinanceSpace(incoming(), coupleId)
+        && request.auth.uid in existing().members
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().ownerUid in incoming().members
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'members', 'clientUpdatedAt', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(coupleId) && existing().ownerUid == request.auth.uid;
+
+      // Shared Transactions (Master Gate checks parent couple space membership)
+      match /transactions/{transactionId} {
+        allow get: if isValidId(coupleId) && isValidId(transactionId) && isCoupleMember(coupleId);
+        allow list: if isValidId(coupleId) && isCoupleMember(coupleId);
+        allow create: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(transactionId)
+          && isCoupleMember(coupleId)
+          && isValidSharedTransaction(incoming(), coupleId, transactionId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(transactionId)
+          && isCoupleMember(coupleId)
+          && isValidSharedTransaction(incoming(), coupleId, transactionId)
+          && incoming().id == existing().id
+          && incoming().coupleId == existing().coupleId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amount', 'type', 'category', 'date', 'splitMode', 'note',
+            'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(coupleId) && isValidId(transactionId) && isCoupleMember(coupleId);
+      }
+    }
+  }
+}

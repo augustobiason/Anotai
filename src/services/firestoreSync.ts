@@ -1,0 +1,660 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type DocumentData,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import type {
+  AiAutonomyLevel,
+  AlertPreferences,
+  AnotaiBackupPayload,
+  DashboardBlockConfig,
+  FinanceHookConfig,
+  VaultMetadata,
+} from '../types/anotai';
+import {
+  canUploadRecordToCloud,
+  canUploadVersionToCloud,
+  deserializeAreaFromCloud,
+  deserializeExternalRefFromCloud,
+  deserializeFinanceSnapshotFromCloud,
+  deserializeHabitFromCloud,
+  deserializeHabitLogFromCloud,
+  deserializeMilestoneFromCloud,
+  deserializeObjectiveFromCloud,
+  deserializeProjectFromCloud,
+  deserializeRadarItemFromCloud,
+  deserializeRecordFromCloud,
+  deserializeReviewFromCloud,
+  deserializeRuleFromCloud,
+  deserializeVersionFromCloud,
+  serializeAreaForCloud,
+  serializeExternalRefForCloud,
+  serializeFinanceSnapshotForCloud,
+  serializeHabitForCloud,
+  serializeHabitLogForCloud,
+  serializeMilestoneForCloud,
+  serializeObjectiveForCloud,
+  serializeProjectForCloud,
+  serializeRadarItemForCloud,
+  serializeRecordForCloud,
+  serializeReviewForCloud,
+  serializeRuleForCloud,
+  serializeVersionForCloud,
+  serializeWorkspaceConfigForCloud,
+  toFirestoreSafeId,
+} from '../utils/cloudSync';
+import { compareIsoTimestamps } from '../utils/conflicts';
+import { isSandboxSessionActive, SANDBOX_TEST_UID } from '../utils/rbac';
+
+const QUERY_LIMIT = 500;
+const BATCH_CHUNK_SIZE = 320;
+
+export interface RemoteUpdatedIndex {
+  records: Map<string, string>;
+  areas: Map<string, string>;
+  objectives: Map<string, string>;
+  projects: Map<string, string>;
+  milestones: Map<string, string>;
+  habits: Map<string, string>;
+  habitLogs: Map<string, string>;
+  rules: Map<string, string>;
+  reviews: Map<string, string>;
+  financeSnapshots: Map<string, string>;
+  radarItems: Map<string, string>;
+  externalRefs: Map<string, string>;
+  versions: Set<string>;
+}
+
+export interface PullCloudResult {
+  exists: boolean;
+  lastSyncedClientAt: string | null;
+  lastDeviceLabel: string | null;
+  aiAutonomyLevel: AiAutonomyLevel | null;
+  payload: AnotaiBackupPayload | null;
+  remoteIndex: RemoteUpdatedIndex;
+}
+
+export interface PushCloudSummary {
+  uploadedDocs: number;
+  updatedDocs: number;
+  skippedUnchangedDocs: number;
+  skippedConflictedDocs: number;
+  skippedUnencryptedSensitive: number;
+  strippedAttachmentBlobs: number;
+  syncedAt: string;
+}
+
+function emptyRemoteIndex(): RemoteUpdatedIndex {
+  return {
+    records: new Map(),
+    areas: new Map(),
+    objectives: new Map(),
+    projects: new Map(),
+    milestones: new Map(),
+    habits: new Map(),
+    habitLogs: new Map(),
+    rules: new Map(),
+    reviews: new Map(),
+    financeSnapshots: new Map(),
+    radarItems: new Map(),
+    externalRefs: new Map(),
+    versions: new Set(),
+  };
+}
+
+async function fetchUserSubcollection(
+  uid: string,
+  subName: string
+): Promise<Array<{ id: string; data: DocumentData }>> {
+  const path = `users/${uid}/${subName}`;
+  try {
+    const q = query(
+      collection(db, path),
+      where('ownerUid', '==', uid),
+      limit(QUERY_LIMIT)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> {
+  if (isSandboxSessionActive() || uid === SANDBOX_TEST_UID) {
+    return {
+      exists: false,
+      lastSyncedClientAt: null,
+      lastDeviceLabel: null,
+      aiAutonomyLevel: null,
+      payload: null,
+      remoteIndex: emptyRemoteIndex(),
+    };
+  }
+  const rootPath = `users/${uid}`;
+  let rootSnap;
+  try {
+    rootSnap = await getDoc(doc(db, 'users', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, rootPath);
+  }
+
+  if (!rootSnap.exists()) {
+    return {
+      exists: false,
+      lastSyncedClientAt: null,
+      lastDeviceLabel: null,
+      aiAutonomyLevel: null,
+      payload: null,
+      remoteIndex: emptyRemoteIndex(),
+    };
+  }
+
+  const rootData = rootSnap.data();
+
+  const configPath = `users/${uid}/config/main`;
+  let configData: DocumentData | null = null;
+  try {
+    const cfgSnap = await getDoc(doc(db, 'users', uid, 'config', 'main'));
+    if (cfgSnap.exists()) {
+      configData = cfgSnap.data();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, configPath);
+  }
+
+  const [
+    recordsRaw,
+    areasRaw,
+    objectivesRaw,
+    projectsRaw,
+    milestonesRaw,
+    habitsRaw,
+    habitLogsRaw,
+    rulesRaw,
+    reviewsRaw,
+    financeRaw,
+    radarRaw,
+    extRefsRaw,
+    versionsRaw,
+  ] = await Promise.all([
+    fetchUserSubcollection(uid, 'records'),
+    fetchUserSubcollection(uid, 'areas'),
+    fetchUserSubcollection(uid, 'objectives'),
+    fetchUserSubcollection(uid, 'projects'),
+    fetchUserSubcollection(uid, 'milestones'),
+    fetchUserSubcollection(uid, 'habits'),
+    fetchUserSubcollection(uid, 'habitLogs'),
+    fetchUserSubcollection(uid, 'rules'),
+    fetchUserSubcollection(uid, 'reviews'),
+    fetchUserSubcollection(uid, 'financeSnapshots'),
+    fetchUserSubcollection(uid, 'radarItems'),
+    fetchUserSubcollection(uid, 'externalRefs'),
+    fetchUserSubcollection(uid, 'versions'),
+  ]);
+
+  const idx = emptyRemoteIndex();
+  const stamp = (d: DocumentData) => String(d.clientUpdatedAt ?? d.clientCreatedAt ?? '');
+
+  recordsRaw.forEach((d) => idx.records.set(d.id, stamp(d.data)));
+  areasRaw.forEach((d) => idx.areas.set(d.id, stamp(d.data)));
+  objectivesRaw.forEach((d) => idx.objectives.set(d.id, stamp(d.data)));
+  projectsRaw.forEach((d) => idx.projects.set(d.id, stamp(d.data)));
+  milestonesRaw.forEach((d) => idx.milestones.set(d.id, stamp(d.data)));
+  habitsRaw.forEach((d) => idx.habits.set(d.id, stamp(d.data)));
+  habitLogsRaw.forEach((d) => idx.habitLogs.set(d.id, stamp(d.data)));
+  rulesRaw.forEach((d) => idx.rules.set(d.id, stamp(d.data)));
+  reviewsRaw.forEach((d) => idx.reviews.set(d.id, stamp(d.data)));
+  financeRaw.forEach((d) => idx.financeSnapshots.set(d.id, stamp(d.data)));
+  radarRaw.forEach((d) => idx.radarItems.set(d.id, stamp(d.data)));
+  extRefsRaw.forEach((d) => idx.externalRefs.set(d.id, stamp(d.data)));
+  versionsRaw.forEach((d) => idx.versions.add(d.id));
+
+  const payload: AnotaiBackupPayload = {
+    schemaVersion: 6,
+    app: 'Anotai',
+    exportedAt: String(rootData.lastSyncedClientAt ?? new Date().toISOString()),
+    deviceId: typeof rootData.lastDeviceId === 'string' ? rootData.lastDeviceId : undefined,
+    deviceLabel:
+      typeof rootData.lastDeviceLabel === 'string' && rootData.lastDeviceLabel
+        ? `Nuvem (${rootData.lastDeviceLabel})`
+        : 'Nuvem Anotaí',
+    includesDecryptedSensitive: false,
+    vaultMetadata: (configData?.vaultMetadata as VaultMetadata | null) ?? null,
+    areas: areasRaw.map((d) => deserializeAreaFromCloud(d.data)),
+    objectives: objectivesRaw.map((d) => deserializeObjectiveFromCloud(d.data)),
+    projects: projectsRaw.map((d) => deserializeProjectFromCloud(d.data)),
+    milestones: milestonesRaw.map((d) => deserializeMilestoneFromCloud(d.data)),
+    records: recordsRaw.map((d) => deserializeRecordFromCloud(d.data)),
+    versions: versionsRaw.map((d) => deserializeVersionFromCloud(d.data)),
+    habits: habitsRaw.map((d) => deserializeHabitFromCloud(d.data)),
+    habitLogs: habitLogsRaw.map((d) => deserializeHabitLogFromCloud(d.data)),
+    rules: rulesRaw.map((d) => deserializeRuleFromCloud(d.data)),
+    reviews: reviewsRaw.map((d) => deserializeReviewFromCloud(d.data)),
+    financeSnapshots: financeRaw.map((d) => deserializeFinanceSnapshotFromCloud(d.data)),
+    radarItems: radarRaw.map((d) => deserializeRadarItemFromCloud(d.data)),
+    externalRefs: extRefsRaw.map((d) => deserializeExternalRefFromCloud(d.data)),
+    dashboardConfig: Array.isArray(configData?.dashboardConfig)
+      ? (configData.dashboardConfig as DashboardBlockConfig[])
+      : undefined,
+    alertPreferences:
+      configData?.alertPreferences && typeof configData.alertPreferences === 'object'
+        ? (configData.alertPreferences as AlertPreferences)
+        : undefined,
+    financeHookConfig:
+      configData?.financeHookConfig && typeof configData.financeHookConfig === 'object'
+        ? (configData.financeHookConfig as FinanceHookConfig)
+        : undefined,
+  };
+
+  const level = configData?.aiAutonomyLevel;
+  const aiAutonomyLevel: AiAutonomyLevel | null =
+    level === 1 || level === 2 || level === 3 || level === 4 ? level : null;
+
+  return {
+    exists: true,
+    lastSyncedClientAt:
+      typeof rootData.lastSyncedClientAt === 'string' ? rootData.lastSyncedClientAt : null,
+    lastDeviceLabel:
+      typeof rootData.lastDeviceLabel === 'string' ? rootData.lastDeviceLabel : null,
+    aiAutonomyLevel,
+    payload,
+    remoteIndex: idx,
+  };
+}
+
+interface PendingOp {
+  mode: 'create' | 'update';
+  path: string;
+  subName: string;
+  docId: string;
+  data: Record<string, unknown>;
+}
+
+function omitImmutableKeys(
+  data: Record<string, unknown>,
+  immutableKeys: string[]
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (!immutableKeys.includes(k)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export async function pushCloudWorkspace(params: {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: 'admin' | 'finance_only';
+  modules: string[];
+  deviceId: string;
+  deviceLabel: string;
+  aiAutonomyLevel: AiAutonomyLevel;
+  payload: AnotaiBackupPayload;
+  remoteIndex: RemoteUpdatedIndex;
+  rootExists: boolean;
+  blockedRecordIds?: ReadonlySet<string>;
+  blockedEntityIds?: ReadonlySet<string>;
+}): Promise<PushCloudSummary> {
+  const {
+    uid,
+    displayName,
+    email,
+    role,
+    modules,
+    deviceId,
+    deviceLabel,
+    aiAutonomyLevel,
+    payload,
+    remoteIndex,
+    rootExists,
+    blockedRecordIds,
+    blockedEntityIds,
+  } = params;
+
+  const syncedAt = new Date().toISOString();
+  if (isSandboxSessionActive() || uid === SANDBOX_TEST_UID) {
+    return {
+      uploadedDocs: 0,
+      updatedDocs: 0,
+      skippedUnchangedDocs: 0,
+      skippedConflictedDocs: 0,
+      skippedUnencryptedSensitive: 0,
+      strippedAttachmentBlobs: 0,
+      syncedAt,
+    };
+  }
+  const safeDeviceId = toFirestoreSafeId(deviceId, 'dev');
+  const safeDisplayName = (displayName || 'Usuário Anotaí').slice(0, 120);
+  const safeDeviceLabel = (deviceLabel || 'Este dispositivo').slice(0, 120);
+  const safeEmail = (email || '').trim().slice(0, 254);
+
+  // 1. Sequentially ensure Master Gate parent doc /users/{uid} exists FIRST
+  const rootRef = doc(db, 'users', uid);
+  try {
+    if (!rootExists) {
+      await setDoc(rootRef, {
+        ownerUid: uid,
+        email: safeEmail,
+        displayName: safeDisplayName,
+        role,
+        modules,
+        lastDeviceId: safeDeviceId,
+        lastDeviceLabel: safeDeviceLabel,
+        schemaVersion: 7,
+        lastSyncedClientAt: syncedAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(rootRef, {
+        displayName: safeDisplayName,
+        lastDeviceId: safeDeviceId,
+        lastDeviceLabel: safeDeviceLabel,
+        schemaVersion: 7,
+        lastSyncedClientAt: syncedAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      rootExists ? OperationType.UPDATE : OperationType.CREATE,
+      `users/${uid}`
+    );
+  }
+
+  // 2. Ensure isolated PII doc /users/{uid}/private/info
+  if (email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    const piiPath = `users/${uid}/private/info`;
+    const piiRef = doc(db, 'users', uid, 'private', 'info');
+    try {
+      const piiSnap = await getDoc(piiRef);
+      if (!piiSnap.exists()) {
+        await setDoc(piiRef, {
+          ownerUid: uid,
+          email: email.slice(0, 254),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (piiSnap.data().email !== email.slice(0, 254)) {
+        await updateDoc(piiRef, {
+          email: email.slice(0, 254),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, piiPath);
+    }
+  }
+
+  // 3. Upsert workspace config & wrapped vault key metadata /users/{uid}/config/main
+  const configPath = `users/${uid}/config/main`;
+  const configRef = doc(db, 'users', uid, 'config', 'main');
+  const configBody = serializeWorkspaceConfigForCloud({
+    ownerUid: uid,
+    aiAutonomyLevel,
+    vaultMetadata: payload.vaultMetadata ?? null,
+    dashboardConfig: payload.dashboardConfig ?? [],
+    alertPreferences: payload.alertPreferences as AlertPreferences,
+    financeHookConfig: payload.financeHookConfig as FinanceHookConfig,
+    clientUpdatedAt: syncedAt,
+  });
+  try {
+    const cfgSnap = await getDoc(configRef);
+    if (!cfgSnap.exists()) {
+      await setDoc(configRef, {
+        ...configBody,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(configRef, {
+        ...omitImmutableKeys(configBody, ['ownerUid']),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, configPath);
+  }
+
+  // 4. Collect diffed entity mutations
+  const ops: PendingOp[] = [];
+  let uploadedDocs = 0;
+  let updatedDocs = 0;
+  let skippedUnchangedDocs = 0;
+  let skippedConflictedDocs = 0;
+  let skippedUnencryptedSensitive = 0;
+  let strippedAttachmentBlobs = 0;
+
+  const queueUpsert = (
+    subName: string,
+    docId: string,
+    docData: Record<string, unknown>,
+    stampMap: Map<string, string>,
+    immutableKeys: string[],
+    rawId?: string
+  ) => {
+    const isBlocked =
+      (subName === 'records' && (blockedRecordIds?.has(docId) || (rawId ? blockedRecordIds?.has(rawId) : false))) ||
+      blockedEntityIds?.has(docId) ||
+      (rawId ? blockedEntityIds?.has(rawId) : false);
+
+    if (isBlocked) {
+      skippedConflictedDocs += 1;
+      return;
+    }
+
+    const localStamp = String(docData.clientUpdatedAt ?? docData.clientCreatedAt ?? '');
+    const remoteStamp = stampMap.get(docId);
+    if (remoteStamp === undefined) {
+      ops.push({
+        mode: 'create',
+        path: `users/${uid}/${subName}/${docId}`,
+        subName,
+        docId,
+        data: {
+          ...docData,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      });
+      uploadedDocs += 1;
+    } else if (compareIsoTimestamps(localStamp, remoteStamp) > 0) {
+      ops.push({
+        mode: 'update',
+        path: `users/${uid}/${subName}/${docId}`,
+        subName,
+        docId,
+        data: {
+          ...omitImmutableKeys(docData, immutableKeys),
+          updatedAt: serverTimestamp(),
+        },
+      });
+      updatedDocs += 1;
+    } else {
+      skippedUnchangedDocs += 1;
+    }
+  };
+
+  for (const area of payload.areas ?? []) {
+    const { docId, docData } = serializeAreaForCloud(uid, area);
+    queueUpsert('areas', docId, docData, remoteIndex.areas, ['ownerUid', 'id', 'clientCreatedAt'], area.id);
+  }
+
+  for (const obj of payload.objectives ?? []) {
+    const { docId, docData } = serializeObjectiveForCloud(uid, obj);
+    queueUpsert('objectives', docId, docData, remoteIndex.objectives, [
+      'ownerUid',
+      'id',
+      'clientCreatedAt',
+    ], obj.id);
+  }
+
+  for (const proj of payload.projects ?? []) {
+    const { docId, docData } = serializeProjectForCloud(uid, proj);
+    queueUpsert('projects', docId, docData, remoteIndex.projects, [
+      'ownerUid',
+      'id',
+      'clientCreatedAt',
+    ], proj.id);
+  }
+
+  for (const ms of payload.milestones ?? []) {
+    const { docId, docData } = serializeMilestoneForCloud(uid, ms);
+    queueUpsert('milestones', docId, docData, remoteIndex.milestones, [
+      'ownerUid',
+      'id',
+      'projectId',
+      'clientCreatedAt',
+    ], ms.id);
+  }
+
+  for (const rec of payload.records ?? []) {
+    if (!canUploadRecordToCloud(rec)) {
+      skippedUnencryptedSensitive += 1;
+      continue;
+    }
+    const { docId, docData, strippedCount } = serializeRecordForCloud(uid, rec);
+    strippedAttachmentBlobs += strippedCount;
+    queueUpsert('records', docId, docData, remoteIndex.records, [
+      'ownerUid',
+      'id',
+      'clientCreatedAt',
+    ], rec.id);
+  }
+
+  for (const h of payload.habits ?? []) {
+    const { docId, docData } = serializeHabitForCloud(uid, h);
+    queueUpsert('habits', docId, docData, remoteIndex.habits, [
+      'ownerUid',
+      'id',
+      'clientCreatedAt',
+    ], h.id);
+  }
+
+  for (const log of payload.habitLogs ?? []) {
+    const { docId, docData } = serializeHabitLogForCloud(uid, log);
+    queueUpsert('habitLogs', docId, docData, remoteIndex.habitLogs, [
+      'ownerUid',
+      'id',
+      'habitId',
+      'date',
+      'clientCreatedAt',
+    ], log.id);
+  }
+
+  for (const rule of payload.rules ?? []) {
+    const { docId, docData } = serializeRuleForCloud(uid, rule);
+    queueUpsert('rules', docId, docData, remoteIndex.rules, ['ownerUid', 'id', 'clientCreatedAt'], rule.id);
+  }
+
+  for (const rev of payload.reviews ?? []) {
+    const { docId, docData } = serializeReviewForCloud(uid, rev);
+    queueUpsert('reviews', docId, docData, remoteIndex.reviews, [
+      'ownerUid',
+      'id',
+      'periodType',
+      'periodKey',
+      'clientCreatedAt',
+    ], rev.id);
+  }
+
+  for (const snap of payload.financeSnapshots ?? []) {
+    const { docId, docData } = serializeFinanceSnapshotForCloud(uid, snap);
+    queueUpsert('financeSnapshots', docId, docData, remoteIndex.financeSnapshots, [
+      'ownerUid',
+      'id',
+      'monthKey',
+      'clientCreatedAt',
+    ], snap.id);
+  }
+
+  for (const item of payload.radarItems ?? []) {
+    const { docId, docData } = serializeRadarItemForCloud(uid, item);
+    queueUpsert('radarItems', docId, docData, remoteIndex.radarItems, [
+      'ownerUid',
+      'id',
+      'clientCreatedAt',
+    ], item.id);
+  }
+
+  for (const ref of payload.externalRefs ?? []) {
+    const { docId, docData } = serializeExternalRefForCloud(uid, ref);
+    queueUpsert('externalRefs', docId, docData, remoteIndex.externalRefs, [
+      'ownerUid',
+      'id',
+      'provider',
+      'externalId',
+      'clientCreatedAt',
+    ], ref.id);
+  }
+
+  // Immutable versions: create-only, never update
+  for (const ver of (payload.versions ?? []).slice(-180)) {
+    if (!canUploadVersionToCloud(ver)) continue;
+    const { docId, docData } = serializeVersionForCloud(uid, ver);
+    if (remoteIndex.versions.has(docId)) {
+      skippedUnchangedDocs += 1;
+      continue;
+    }
+    ops.push({
+      mode: 'create',
+      path: `users/${uid}/versions/${docId}`,
+      subName: 'versions',
+      docId,
+      data: {
+        ...docData,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    });
+    uploadedDocs += 1;
+  }
+
+  // Commit in chunks within Firestore's 500-op writeBatch ceiling
+  for (let i = 0; i < ops.length; i += BATCH_CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + BATCH_CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      const ref = doc(db, 'users', uid, op.subName, op.docId);
+      if (op.mode === 'create') {
+        batch.set(ref, op.data);
+      } else {
+        batch.update(ref, op.data);
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        chunk[0]?.path ?? `users/${uid}`
+      );
+    }
+  }
+
+  return {
+    uploadedDocs,
+    updatedDocs,
+    skippedUnchangedDocs,
+    skippedConflictedDocs,
+    skippedUnencryptedSensitive,
+    strippedAttachmentBlobs,
+    syncedAt,
+  };
+}

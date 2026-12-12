@@ -1,0 +1,903 @@
+import type {
+  AlertPreferences,
+  AutoRule,
+  EpistemicType,
+  Habit,
+  HabitLog,
+  KnowledgeRecord,
+  LibraryFilters,
+  LifeArea,
+  Objective,
+  Project,
+  ProjectMilestone,
+  RecordType,
+  RecordVersion,
+} from '../types/anotai';
+import {
+  EPISTEMIC_LABELS,
+  PRIVACY_LABELS,
+  RECORD_TYPE_LABELS,
+} from '../types/anotai';
+import { formatShortDate, parseFlexibleDate, shiftYmd } from './format';
+
+export function normalizeText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function isSafeUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Extracts the first valid http:// or https:// URL typed or pasted inside free text,
+ * trimming common trailing sentence punctuation (.,;:!?) and unbalanced parentheses.
+ */
+export function extractFirstSafeUrl(text: string): string {
+  if (!text) return '';
+  const regex = /https?:\/\/[^\s<>"'`]+/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    let candidate = match[0];
+    while (candidate.length > 0 && /[.,;:!?\]}>"']$/.test(candidate)) {
+      candidate = candidate.slice(0, -1);
+    }
+    while (candidate.endsWith(')')) {
+      const opens = (candidate.match(/\(/g) ?? []).length;
+      const closes = (candidate.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        candidate = candidate.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+    if (isSafeUrl(candidate)) {
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.hostname && parsed.hostname.includes('.')) {
+          return parsed.toString();
+        }
+      } catch {
+        // continue searching
+      }
+    }
+  }
+  return '';
+}
+
+export function extractUrlHostname(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.hostname.replace(/^www\./, '');
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+export interface RuleSuggestion {
+  ruleId: string;
+  ruleName: string;
+  matchedKeywords: string[];
+  areaId: string | null;
+  projectId: string | null;
+  frontName: string | null;
+  recordType: RecordType | null;
+  epistemicType: EpistemicType | null;
+  tags: string[];
+}
+
+export function matchAutoRules(
+  text: string,
+  rules: AutoRule[]
+): RuleSuggestion[] {
+  const haystack = normalizeText(text);
+  if (!haystack) return [];
+
+  const matches: RuleSuggestion[] = [];
+  for (const rule of rules) {
+    if (!rule.enabled) continue;
+    const matchedKeywords = rule.keywords
+      .map((kw) => kw.trim())
+      .filter((kw) => kw.length > 0 && haystack.includes(normalizeText(kw)));
+
+    if (matchedKeywords.length > 0) {
+      matches.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        matchedKeywords,
+        areaId: rule.suggestAreaId,
+        projectId: rule.suggestProjectId,
+        frontName: rule.suggestFrontName,
+        recordType: rule.suggestRecordType,
+        epistemicType: rule.suggestEpistemicType,
+        tags: rule.suggestTags,
+      });
+    }
+  }
+  return matches.sort(
+    (a, b) => b.matchedKeywords.length - a.matchedKeywords.length
+  );
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  errors: {
+    title?: string;
+    sourceUrl?: string;
+    name?: string;
+  };
+}
+
+export function validateCaptureInput(input: {
+  title: string;
+  content: string;
+  sourceUrl: string;
+  attachmentCount?: number;
+}): ValidationResult {
+  const errors: ValidationResult['errors'] = {};
+  const hasAttachment = (input.attachmentCount ?? 0) > 0;
+  if (!input.title.trim() && !input.content.trim() && !input.sourceUrl.trim() && !hasAttachment) {
+    errors.title = 'Escreva uma anotação, anexe um arquivo ou cole um link antes de salvar.';
+  }
+  if (input.sourceUrl.trim() && !isSafeUrl(input.sourceUrl)) {
+    errors.sourceUrl = 'Informe um endereço válido iniciado por http:// ou https://.';
+  }
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function deriveTitleFromCapture(
+  title: string,
+  content: string,
+  sourceUrl: string
+): string {
+  const cleanTitle = title.trim();
+  if (cleanTitle) return cleanTitle;
+  const firstLine = content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  if (firstLine) {
+    return firstLine.length > 88 ? `${firstLine.slice(0, 85).trim()}...` : firstLine;
+  }
+  const cleanUrl = sourceUrl.trim();
+  if (cleanUrl) {
+    try {
+      const parsed = new URL(cleanUrl);
+      return `Link salvo — ${parsed.hostname.replace(/^www\./, '')}`;
+    } catch {
+      return cleanUrl.slice(0, 88);
+    }
+  }
+  return '';
+}
+
+export function validateAreaInput(name: string): ValidationResult {
+  const errors: ValidationResult['errors'] = {};
+  if (!name.trim()) {
+    errors.name = 'Informe um nome para a área.';
+  } else if (name.trim().length < 2) {
+    errors.name = 'O nome da área deve ter pelo menos 2 caracteres.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validateProjectInput(name: string): ValidationResult {
+  const errors: ValidationResult['errors'] = {};
+  if (!name.trim()) {
+    errors.name = 'Informe um nome para o projeto.';
+  } else if (name.trim().length < 2) {
+    errors.name = 'O nome do projeto deve ter pelo menos 2 caracteres.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validateObjectiveInput(title: string): ValidationResult {
+  const errors: ValidationResult['errors'] = {};
+  if (!title.trim()) {
+    errors.title = 'Informe um título para o objetivo.';
+  } else if (title.trim().length < 3) {
+    errors.title = 'O título do objetivo deve ter pelo menos 3 caracteres.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validateMilestoneInput(title: string): ValidationResult {
+  const errors: ValidationResult['errors'] = {};
+  if (!title.trim()) {
+    errors.title = 'Informe o nome da etapa ou marco.';
+  } else if (title.trim().length < 2) {
+    errors.title = 'O nome da etapa deve ter pelo menos 2 caracteres.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function validateHabitInput(name: string): ValidationResult {
+  const errors: ValidationResult['errors'] = {};
+  if (!name.trim()) {
+    errors.name = 'Informe um nome para o hábito.';
+  } else if (name.trim().length < 2) {
+    errors.name = 'O nome do hábito deve ter pelo menos 2 caracteres.';
+  }
+  return { valid: Object.keys(errors).length === 0, errors };
+}
+
+export function filterRecords(
+  records: KnowledgeRecord[],
+  filters: LibraryFilters
+): KnowledgeRecord[] {
+  const q = normalizeText(filters.query);
+
+  return records
+    .filter((rec) => {
+      if (filters.excludeInbox && rec.recordType === 'entrada') return false;
+      const isArchived = rec.status === 'arquivado' || rec.archivedAt !== null;
+      if (!filters.includeArchived && isArchived) return false;
+      if (filters.areaId && filters.areaId !== 'todas') {
+        if (!rec.areaIds.includes(filters.areaId)) return false;
+      }
+      if (filters.projectId && filters.projectId !== 'todos') {
+        if (rec.projectId !== filters.projectId) return false;
+      }
+      if (filters.frontName && filters.frontName !== 'todas') {
+        if (rec.frontName !== filters.frontName) return false;
+      }
+      if (filters.recordType !== 'todos' && rec.recordType !== filters.recordType) {
+        return false;
+      }
+      if (
+        filters.epistemicType !== 'todos' &&
+        rec.epistemicType !== filters.epistemicType
+      ) {
+        return false;
+      }
+      if (
+        filters.privacyLevel !== 'todos' &&
+        rec.privacyLevel !== filters.privacyLevel
+      ) {
+        return false;
+      }
+      if (filters.tag && filters.tag !== 'todas') {
+        const target = normalizeText(filters.tag);
+        if (!rec.tags.some((t) => normalizeText(t.label) === target)) {
+          return false;
+        }
+      }
+      if (q) {
+        // Locked encrypted records never expose content to text queries
+        if (rec.isLocked) {
+          const lockedCorpus = normalizeText(
+            [rec.frontName ?? '', ...rec.tags.map((t) => t.label), 'sensivel cofre protegido'].join(' ')
+          );
+          const tokens = q.split(/\s+/).filter(Boolean);
+          if (!tokens.every((token) => lockedCorpus.includes(token))) return false;
+        } else {
+          const tokens = q.split(/\s+/).filter(Boolean);
+          const corpus = normalizeText(
+            [
+              rec.title,
+              rec.content,
+              rec.sourceLabel,
+              rec.sourceUrl,
+              rec.frontName ?? '',
+              ...rec.tags.map((t) => t.label),
+            ].join(' ')
+          );
+          if (!tokens.every((token) => corpus.includes(token))) return false;
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function createVersionSnapshot(
+  record: KnowledgeRecord,
+  reason: string,
+  versionId: string,
+  timestamp: string
+): RecordVersion {
+  return {
+    id: versionId,
+    recordId: record.id,
+    version: record.version,
+    reason,
+    snapshot: {
+      recordType: record.recordType,
+      title: record.title,
+      content: record.content,
+      areaIds: [...record.areaIds],
+      projectId: record.projectId,
+      frontName: record.frontName,
+      status: record.status,
+      epistemicType: record.epistemicType,
+      privacyLevel: record.privacyLevel,
+      tags: record.tags.map((t) => ({ ...t })),
+      sourceUrl: record.sourceUrl,
+      sourceLabel: record.sourceLabel,
+    },
+    createdAt: timestamp,
+  };
+}
+
+export function applyVersionRestore(
+  current: KnowledgeRecord,
+  targetVersion: RecordVersion,
+  timestamp: string
+): KnowledgeRecord {
+  const snap = targetVersion.snapshot;
+  return {
+    ...current,
+    recordType: snap.recordType,
+    title: snap.title,
+    content: snap.content,
+    areaIds: [...snap.areaIds],
+    projectId: snap.projectId,
+    frontName: snap.frontName,
+    status: snap.status,
+    epistemicType: snap.epistemicType,
+    privacyLevel: snap.privacyLevel,
+    tags: snap.tags.map((t) => ({ ...t })),
+    sourceUrl: snap.sourceUrl,
+    sourceLabel: snap.sourceLabel,
+    archivedAt: snap.status === 'arquivado' ? current.archivedAt ?? timestamp : null,
+    version: current.version + 1,
+    updatedAt: timestamp,
+  };
+}
+
+export interface EpistemicCount {
+  type: Exclude<EpistemicType, 'nao_definido'>;
+  label: string;
+  count: number;
+}
+
+const ORDERED_EPISTEMIC: Array<Exclude<EpistemicType, 'nao_definido'>> = [
+  'fato',
+  'interpretacao',
+  'opiniao',
+  'hipotese',
+  'proposta',
+];
+
+export function computeEpistemicBreakdown(
+  records: KnowledgeRecord[]
+): EpistemicCount[] {
+  const map = new Map<EpistemicType, number>();
+  for (const r of records) {
+    if (r.status === 'arquivado' || r.archivedAt !== null) continue;
+    map.set(r.epistemicType, (map.get(r.epistemicType) ?? 0) + 1);
+  }
+  return ORDERED_EPISTEMIC.map((type) => ({
+    type,
+    label: EPISTEMIC_LABELS[type],
+    count: map.get(type) ?? 0,
+  }));
+}
+
+export function computeProjectMilestoneProgress(
+  projectId: string,
+  milestones: ProjectMilestone[]
+): { completed: number; total: number; percent: number } {
+  const items = milestones.filter((m) => m.projectId === projectId);
+  const total = items.length;
+  if (total === 0) return { completed: 0, total: 0, percent: 0 };
+  const completed = items.filter((m) => m.completed).length;
+  return {
+    completed,
+    total,
+    percent: Math.round((completed / total) * 100),
+  };
+}
+
+export function computeObjectiveProgress(
+  objective: Objective,
+  projects: Project[],
+  milestones: ProjectMilestone[]
+): { percent: number; source: 'auto' | 'manual'; completedMilestones: number; totalMilestones: number; linkedProjects: number } {
+  const linked = projects.filter(
+    (p) => p.objectiveId === objective.id && p.status !== 'arquivado'
+  );
+  const linkedIds = new Set(linked.map((p) => p.id));
+  const relMilestones = milestones.filter((m) => linkedIds.has(m.projectId));
+  const completedMilestones = relMilestones.filter((m) => m.completed).length;
+
+  if (objective.progressMode === 'auto' && relMilestones.length > 0) {
+    return {
+      percent: Math.round((completedMilestones / relMilestones.length) * 100),
+      source: 'auto',
+      completedMilestones,
+      totalMilestones: relMilestones.length,
+      linkedProjects: linked.length,
+    };
+  }
+
+  return {
+    percent: Math.max(0, Math.min(100, Math.round(objective.manualProgress))),
+    source: 'manual',
+    completedMilestones,
+    totalMilestones: relMilestones.length,
+    linkedProjects: linked.length,
+  };
+}
+
+export interface RoutinePartition {
+  fixedToday: KnowledgeRecord[];
+  flexibleToday: KnowledgeRecord[];
+  /** Flexible items scheduled for prior days — NEVER flagged overdue automatically */
+  carryoverFlexible: KnowledgeRecord[];
+  unscheduledFlexible: KnowledgeRecord[];
+  upcoming: KnowledgeRecord[];
+  completedToday: KnowledgeRecord[];
+}
+
+export function partitionRoutineItems(
+  records: KnowledgeRecord[],
+  todayYmd: string
+): RoutinePartition {
+  const fixedToday: KnowledgeRecord[] = [];
+  const flexibleToday: KnowledgeRecord[] = [];
+  const carryoverFlexible: KnowledgeRecord[] = [];
+  const unscheduledFlexible: KnowledgeRecord[] = [];
+  const upcoming: KnowledgeRecord[] = [];
+  const completedToday: KnowledgeRecord[] = [];
+
+  for (const rec of records) {
+    if (rec.status === 'arquivado' || rec.archivedAt !== null) continue;
+    if (rec.recordType !== 'acao' && rec.recordType !== 'compromisso') continue;
+
+    if (rec.status === 'concluido') {
+      if (rec.scheduledDate === todayYmd || rec.updatedAt.slice(0, 10) === todayYmd) {
+        completedToday.push(rec);
+      }
+      continue;
+    }
+
+    const sched = rec.scheduledDate;
+    const isFixed = rec.recordType === 'compromisso' && !rec.isFlexible;
+
+    if (sched === todayYmd) {
+      if (isFixed) {
+        fixedToday.push(rec);
+      } else {
+        flexibleToday.push(rec);
+      }
+    } else if (sched && sched < todayYmd) {
+      // PRD principle: flexible activities never become overdue; past commitments also handled calmly
+      carryoverFlexible.push(rec);
+    } else if (sched && sched > todayYmd) {
+      upcoming.push(rec);
+    } else {
+      unscheduledFlexible.push(rec);
+    }
+  }
+
+  fixedToday.sort((a, b) => (a.scheduledTime ?? '23:59').localeCompare(b.scheduledTime ?? '23:59'));
+  carryoverFlexible.sort((a, b) => (b.scheduledDate ?? '').localeCompare(a.scheduledDate ?? ''));
+  upcoming.sort((a, b) => (a.scheduledDate ?? '').localeCompare(b.scheduledDate ?? ''));
+
+  return {
+    fixedToday,
+    flexibleToday,
+    carryoverFlexible,
+    unscheduledFlexible,
+    upcoming,
+    completedToday,
+  };
+}
+
+export interface HabitStats {
+  doneToday: boolean;
+  last7Count: number;
+  last7Target: number;
+  last7Percent: number;
+  last30Count: number;
+  last30Target: number;
+  last30Percent: number;
+  recentDays: Array<{ ymd: string; completed: boolean }>;
+  toneLabel: string;
+}
+
+/**
+ * Non-punitive habit metrics focusing on gentle frequency & consistency over 7 and 30 days.
+ */
+export function computeHabitStats(
+  habit: Habit,
+  logs: HabitLog[],
+  todayYmd: string
+): HabitStats {
+  const logDates = new Set(
+    logs.filter((l) => l.habitId === habit.id).map((l) => l.date)
+  );
+
+  const recentDays: Array<{ ymd: string; completed: boolean }> = [];
+  for (let offset = -6; offset <= 0; offset += 1) {
+    const ymd = shiftYmd(todayYmd, offset);
+    recentDays.push({ ymd, completed: logDates.has(ymd) });
+  }
+
+  const last7Count = recentDays.filter((d) => d.completed).length;
+  const last7Target = habit.cadence === 'diario' ? 7 : Math.max(1, Math.min(7, habit.targetPerWeek));
+  const last7Percent = Math.min(100, Math.round((last7Count / last7Target) * 100));
+
+  let last30Count = 0;
+  for (let offset = -29; offset <= 0; offset += 1) {
+    if (logDates.has(shiftYmd(todayYmd, offset))) last30Count += 1;
+  }
+  const last30Target =
+    habit.cadence === 'diario'
+      ? 30
+      : Math.max(1, Math.round((Math.max(1, Math.min(7, habit.targetPerWeek)) * 30) / 7));
+  const last30Percent = Math.min(100, Math.round((last30Count / last30Target) * 100));
+
+  let toneLabel = 'Sem registros recentes — retome no seu ritmo';
+  if (habit.paused) {
+    toneLabel = 'Pausado intencionalmente';
+  } else if (last7Percent >= 85) {
+    toneLabel = 'Ritmo consistente nesta semana';
+  } else if (last7Count > 0) {
+    toneLabel = 'Em movimento esta semana';
+  } else if (last30Count > 0) {
+    toneLabel = 'Presente no mês — pronto para retomar';
+  }
+
+  return {
+    doneToday: logDates.has(todayYmd),
+    last7Count,
+    last7Target,
+    last7Percent,
+    last30Count,
+    last30Target,
+    last30Percent,
+    recentDays,
+    toneLabel,
+  };
+}
+
+export interface ModerateAlert {
+  id: string;
+  kind: 'inbox' | 'upcoming' | 'stalled' | 'opportunity';
+  title: string;
+  detail: string;
+  actionLabel: string;
+  targetModule: 'entrada' | 'rotina' | 'projetos' | 'objetivos';
+  targetId?: string;
+}
+
+export function computeModerateAlerts(params: {
+  prefs: AlertPreferences;
+  records: KnowledgeRecord[];
+  projects: Project[];
+  milestones: ProjectMilestone[];
+  todayYmd: string;
+  dismissedIds: string[];
+  now?: Date;
+}): ModerateAlert[] {
+  const { prefs, records, projects, milestones, todayYmd, dismissedIds } = params;
+  const now = params.now ?? parseFlexibleDate(todayYmd) ?? new Date();
+  if (!prefs.enabled || prefs.maxVisible <= 0) return [];
+
+  const alerts: ModerateAlert[] = [];
+  const dismissed = new Set(dismissedIds);
+
+  // 1. Inbox triagem reminder (moderate threshold)
+  if (prefs.showInboxAlert) {
+    const pendingInbox = records.filter(
+      (r) => r.recordType === 'entrada' && r.status !== 'arquivado' && r.archivedAt === null
+    ).length;
+    const id = `alert-inbox-${pendingInbox >= prefs.inboxThreshold ? 'over' : 'ok'}`;
+    if (pendingInbox >= prefs.inboxThreshold && !dismissed.has(id)) {
+      alerts.push({
+        id,
+        kind: 'inbox',
+        title: `${pendingInbox} itens aguardando triagem na Entrada`,
+        detail: `Acima do limite suave configurado (${prefs.inboxThreshold}). Reserve alguns minutos quando for conveniente.`,
+        actionLabel: 'Revisar Entrada',
+        targetModule: 'entrada',
+      });
+    }
+  }
+
+  // 2. Upcoming fixed commitments or milestones within upcomingDays
+  if (prefs.showUpcomingAlert) {
+    const horizonYmd = shiftYmd(todayYmd, Math.max(1, prefs.upcomingDays));
+    const soonCommitments = records
+      .filter(
+        (r) =>
+          r.recordType === 'compromisso' &&
+          r.status === 'ativo' &&
+          r.archivedAt === null &&
+          r.scheduledDate != null &&
+          r.scheduledDate >= todayYmd &&
+          r.scheduledDate <= horizonYmd
+      )
+      .sort((a, b) => (a.scheduledDate ?? '').localeCompare(b.scheduledDate ?? ''));
+
+    if (soonCommitments.length > 0) {
+      const next = soonCommitments[0];
+      const id = `alert-commit-${next.id}`;
+      if (!dismissed.has(id)) {
+        const when =
+          next.scheduledDate === todayYmd
+            ? `hoje${next.scheduledTime ? ` às ${next.scheduledTime}` : ''}`
+            : `${formatShortDate(next.scheduledDate!, now)}${next.scheduledTime ? ` às ${next.scheduledTime}` : ''}`;
+        alerts.push({
+          id,
+          kind: 'upcoming',
+          title: `Compromisso próximo: ${next.title}`,
+          detail:
+            soonCommitments.length > 1
+              ? `Previsto para ${when}. Há mais ${soonCommitments.length - 1} nos próximos ${prefs.upcomingDays} dias.`
+              : `Previsto para ${when}.`,
+          actionLabel: 'Abrir rotina',
+          targetModule: 'rotina',
+          targetId: next.id,
+        });
+      }
+    }
+
+    const soonMilestones = milestones
+      .filter(
+        (m) =>
+          !m.completed &&
+          m.targetDate != null &&
+          m.targetDate >= todayYmd &&
+          m.targetDate <= horizonYmd
+      )
+      .sort((a, b) => (a.targetDate ?? '').localeCompare(b.targetDate ?? ''));
+
+    if (soonMilestones.length > 0) {
+      const nextM = soonMilestones[0];
+      const proj = projects.find((p) => p.id === nextM.projectId);
+      const id = `alert-milestone-${nextM.id}`;
+      if (!dismissed.has(id)) {
+        alerts.push({
+          id,
+          kind: 'upcoming',
+          title: `Marco previsto: ${nextM.title}`,
+          detail: `${proj ? `${proj.name} · ` : ''}Meta em ${formatShortDate(nextM.targetDate!, now)}.`,
+          actionLabel: 'Ver projeto',
+          targetModule: 'projetos',
+          targetId: nextM.projectId,
+        });
+      }
+    }
+  }
+
+  // 3. Opportunities awaiting review
+  if (prefs.showOpportunityAlert) {
+    const cutoffMs = now.getTime() - prefs.opportunityReviewDays * 24 * 60 * 60 * 1000;
+    const waitingOpps = records.filter(
+      (r) =>
+        r.recordType === 'oportunidade' &&
+        r.status === 'aguardando' &&
+        r.archivedAt === null &&
+        (parseFlexibleDate(r.updatedAt)?.getTime() ?? now.getTime()) <= cutoffMs
+    );
+    if (waitingOpps.length > 0) {
+      const opp = waitingOpps[0];
+      const id = `alert-opp-${opp.id}`;
+      if (!dismissed.has(id)) {
+        alerts.push({
+          id,
+          kind: 'opportunity',
+          title: `Oportunidade aguardando decisão`,
+          detail: `"${opp.title}" — última revisão em ${formatShortDate(opp.updatedAt, now)}.`,
+          actionLabel: 'Analisar',
+          targetModule: 'objetivos',
+          targetId: opp.id,
+        });
+      }
+    }
+  }
+
+  // 4. Stalled active projects
+  if (prefs.showStalledAlert) {
+    const cutoffMs = now.getTime() - prefs.stalledProjectDays * 24 * 60 * 60 * 1000;
+    const stalled = projects.filter((p) => {
+      if (p.status !== 'em_desenvolvimento') return false;
+      const latestRecordMs = records
+        .filter((r) => r.projectId === p.id && r.archivedAt === null)
+        .reduce((max, r) => Math.max(max, parseFlexibleDate(r.updatedAt)?.getTime() ?? 0), 0);
+      const lastTouch = Math.max(parseFlexibleDate(p.updatedAt)?.getTime() ?? 0, latestRecordMs);
+      return lastTouch > 0 && lastTouch <= cutoffMs;
+    });
+    if (stalled.length > 0) {
+      const proj = stalled[0];
+      const id = `alert-stalled-${proj.id}`;
+      if (!dismissed.has(id)) {
+        alerts.push({
+          id,
+          kind: 'stalled',
+          title: `Projeto sem movimentação recente: ${proj.name}`,
+          detail: `Última atualização há mais de ${prefs.stalledProjectDays} dias (${formatShortDate(proj.updatedAt, now)}).`,
+          actionLabel: 'Abrir projeto',
+          targetModule: 'projetos',
+          targetId: proj.id,
+        });
+      }
+    }
+  }
+
+  return alerts.slice(0, prefs.maxVisible);
+}
+
+export function extractUniqueTags(records: KnowledgeRecord[]): string[] {
+  const seen = new Map<string, string>();
+  for (const rec of records) {
+    for (const tag of rec.tags) {
+      const key = normalizeText(tag.label);
+      if (key && !seen.has(key)) {
+        seen.set(key, tag.label.trim());
+      }
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+export function exportRecordsToMarkdown(
+  records: KnowledgeRecord[],
+  areas: LifeArea[],
+  projects: Project[],
+  exportedAt: string
+): string {
+  const areaById = new Map(areas.map((a) => [a.id, a.name]));
+  const projectById = new Map(projects.map((p) => [p.id, p.name]));
+
+  const lines: string[] = [
+    '# Anotaí — Exportação da Biblioteca',
+    '',
+    `Exportado em: ${exportedAt}`,
+    `Total de registros: ${records.length}`,
+    '',
+    '---',
+    '',
+  ];
+
+  for (const rec of records) {
+    const areaNames = rec.areaIds
+      .map((id) => areaById.get(id))
+      .filter(Boolean)
+      .join(', ');
+    const projectName = rec.projectId ? projectById.get(rec.projectId) : null;
+    lines.push(`## ${rec.title}`);
+    lines.push('');
+    const metaParts = [
+      `Tipo: ${RECORD_TYPE_LABELS[rec.recordType]}`,
+      `Privacidade: ${PRIVACY_LABELS[rec.privacyLevel]}`,
+      `Versão: v${rec.version}`,
+      `Atualizado: ${formatShortDate(rec.updatedAt)}`,
+    ];
+    if (rec.epistemicType !== 'nao_definido') {
+      metaParts.push(`Natureza: ${EPISTEMIC_LABELS[rec.epistemicType]}`);
+    }
+    if (areaNames) metaParts.push(`Áreas: ${areaNames}`);
+    if (projectName) {
+      metaParts.push(
+        rec.frontName
+          ? `Projeto: ${projectName} (${rec.frontName})`
+          : `Projeto: ${projectName}`
+      );
+    }
+    if (rec.tags.length > 0) {
+      metaParts.push(`Etiquetas: ${rec.tags.map((t) => t.label).join(', ')}`);
+    }
+    lines.push(`_${metaParts.join(' · ')}_`);
+    lines.push('');
+    if (rec.isLocked) {
+      lines.push('_Conteúdo protegido no cofre criptográfico (AES-256-GCM). Desbloqueie o cofre antes de exportar em texto legível._');
+      lines.push('');
+    } else {
+      if (rec.content.trim()) {
+        lines.push(rec.content.trim());
+        lines.push('');
+      }
+      if (rec.sourceUrl.trim()) {
+        lines.push(
+          `Fonte: ${rec.sourceLabel ? `${rec.sourceLabel} — ` : ''}${rec.sourceUrl}`
+        );
+        lines.push('');
+      }
+    }
+    lines.push('---');
+    lines.push('');
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Escapes a value per RFC 4180 and neutralizes spreadsheet formula injection
+ * (cells starting with =, +, -, @, tab, or carriage return).
+ */
+export function escapeCsvCell(raw: string): string {
+  let safe = String(raw ?? '');
+  if (/^[=+\-@\t\r]/.test(safe)) {
+    safe = `'${safe}`;
+  }
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+export function exportRecordsToCsv(
+  records: KnowledgeRecord[],
+  areas: LifeArea[],
+  projects: Project[],
+  now: Date = new Date()
+): string {
+  const areaById = new Map(areas.map((a) => [a.id, a.name]));
+  const projectById = new Map(projects.map((p) => [p.id, p.name]));
+
+  const headers = [
+    'ID',
+    'Título',
+    'Tipo',
+    'Status',
+    'Natureza epistêmica',
+    'Privacidade',
+    'Criptografado',
+    'Áreas',
+    'Projeto',
+    'Frente',
+    'Etiquetas',
+    'Data rotina',
+    'Hora',
+    'Fonte',
+    'URL da fonte',
+    'Versão',
+    'Atualizado em',
+    'Conteúdo',
+  ];
+
+  const rows: string[] = [headers.map(escapeCsvCell).join(',')];
+
+  for (const rec of records) {
+    const locked = Boolean(rec.isLocked);
+    const areaNames = rec.areaIds
+      .map((id) => areaById.get(id))
+      .filter(Boolean)
+      .join('; ');
+    const projectName = rec.projectId ? projectById.get(rec.projectId) ?? '' : '';
+    const tagNames = rec.tags.map((t) => t.label).join('; ');
+
+    const cols = [
+      rec.id,
+      locked ? '[Protegido no cofre]' : rec.title,
+      RECORD_TYPE_LABELS[rec.recordType],
+      rec.status,
+      EPISTEMIC_LABELS[rec.epistemicType],
+      PRIVACY_LABELS[rec.privacyLevel],
+      rec.isEncrypted ? 'Sim' : 'Não',
+      areaNames,
+      projectName,
+      rec.frontName ?? '',
+      tagNames,
+      rec.scheduledDate ? formatShortDate(rec.scheduledDate, now) : '',
+      rec.scheduledTime ?? '',
+      locked ? '' : rec.sourceLabel,
+      locked ? '' : rec.sourceUrl,
+      `v${rec.version}`,
+      formatShortDate(rec.updatedAt, now),
+      locked ? '[Conteúdo protegido no cofre AES-256-GCM]' : rec.content,
+    ];
+    rows.push(cols.map(escapeCsvCell).join(','));
+  }
+
+  // UTF-8 BOM ensures Excel/Numbers opens Brazilian Portuguese accents properly
+  return `\uFEFF${rows.join('\r\n')}\r\n`;
+}
+

@@ -1,0 +1,1545 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  Bell,
+  CalendarCheck2,
+  Check,
+  Clock,
+  Eye,
+  EyeOff,
+  FileAudio,
+  FolderKanban,
+  ImagePlus,
+  Inbox,
+  Link2,
+  Mic,
+  Paperclip,
+  Plus,
+  RotateCcw,
+  Send,
+  SlidersHorizontal,
+  Square,
+  Tag,
+  Target,
+  X,
+} from 'lucide-react';
+import { useAnotai } from '../../context/AnotaiContext';
+import type { DashboardBlockId, RecordAttachment } from '../../types/anotai';
+import {
+  DASHBOARD_BLOCK_LABELS,
+  EPISTEMIC_LABELS,
+  OBJECTIVE_HORIZON_LABELS,
+  PROJECT_MODE_LABELS,
+  PROJECT_STATUS_LABELS,
+  RECORD_TYPE_LABELS,
+} from '../../types/anotai';
+import {
+  computeHabitStats,
+  computeModerateAlerts,
+  computeObjectiveProgress,
+  computeProjectMilestoneProgress,
+  extractFirstSafeUrl,
+  extractUrlHostname,
+  matchAutoRules,
+  partitionRoutineItems,
+  validateCaptureInput,
+} from '../../utils/domain';
+import { createId, formatBytes, formatShortDate, formatTodayLong, toYmd } from '../../utils/format';
+import { AreaIcon } from '../AreaIcon';
+
+const MAX_CAPTURE_ATTACHMENT_BYTES = 4_000_000;
+
+function formatRecordingClock(totalSeconds: number): string {
+  const mm = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const ss = String(totalSeconds % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+export function HomeView() {
+  const {
+    areas,
+    objectives,
+    projects,
+    milestones,
+    records,
+    habits,
+    habitLogs,
+    rules,
+    dashboardConfig,
+    alertPreferences,
+    dismissedAlertIds,
+    conflicts,
+    pendingConflictsCount,
+    setActiveConflictId,
+    createRecord,
+    updateRecord,
+    toggleHabitLog,
+    toggleDashboardBlock,
+    reorderDashboardBlock,
+    resetDashboardConfig,
+    dismissAlert,
+    setActiveModule,
+    openOpportunitiesView,
+    openProjectWorkspace,
+    openAreaDetail,
+    setOpenRecordId,
+    notify,
+  } = useAnotai();
+
+  const todayYmd = useMemo(() => toYmd(), []);
+  const [quickText, setQuickText] = useState('');
+  const [quickUrl, setQuickUrl] = useState('');
+  const [showQuickLink, setShowQuickLink] = useState(false);
+  const [ignoredDetectedUrl, setIgnoredDetectedUrl] = useState('');
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [quickAttachments, setQuickAttachments] = useState<RecordAttachment[]>([]);
+  const [quickError, setQuickError] = useState('');
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCustomizeOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [customizeOpen]);
+
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAttachMenuOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
+        setAttachMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [attachMenuOpen]);
+
+  const activeAreas = useMemo(() => areas.filter((a) => !a.archived), [areas]);
+  const activeObjectives = useMemo(
+    () => objectives.filter((o) => o.status === 'em_desenvolvimento'),
+    [objectives]
+  );
+
+  const inboxItems = useMemo(
+    () =>
+      records.filter(
+        (r) => r.recordType === 'entrada' && r.status !== 'arquivado' && r.archivedAt === null
+      ),
+    [records]
+  );
+
+  const libraryItems = useMemo(
+    () =>
+      records.filter(
+        (r) => r.recordType !== 'entrada' && r.status !== 'arquivado' && r.archivedAt === null
+      ),
+    [records]
+  );
+
+  const waitingOpportunities = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          r.recordType === 'oportunidade' &&
+          r.status !== 'arquivado' &&
+          r.status !== 'concluido' &&
+          r.archivedAt === null
+      ),
+    [records]
+  );
+
+  const featuredProjects = useMemo(
+    () =>
+      projects
+        .filter((p) => p.isFeatured && p.status !== 'arquivado')
+        .sort((a, b) => {
+          if (a.slug === 'politica-avare') return -1;
+          if (b.slug === 'politica-avare') return 1;
+          return a.createdAt.localeCompare(b.createdAt);
+        }),
+    [projects]
+  );
+
+  const activeProjectsCount = useMemo(
+    () => projects.filter((p) => p.status === 'em_desenvolvimento').length,
+    [projects]
+  );
+
+  const activeHabits = useMemo(
+    () => habits.filter((h) => !h.archived && !h.paused),
+    [habits]
+  );
+
+  const doneHabitsToday = useMemo(
+    () =>
+      activeHabits.filter((h) =>
+        habitLogs.some((l) => l.habitId === h.id && l.date === todayYmd)
+      ).length,
+    [activeHabits, habitLogs, todayYmd]
+  );
+
+  const routine = useMemo(
+    () => partitionRoutineItems(records, todayYmd),
+    [records, todayYmd]
+  );
+
+  const moderateAlerts = useMemo(
+    () =>
+      computeModerateAlerts({
+        prefs: alertPreferences,
+        records,
+        projects,
+        milestones,
+        todayYmd,
+        dismissedIds: dismissedAlertIds,
+      }),
+    [alertPreferences, records, projects, milestones, todayYmd, dismissedAlertIds]
+  );
+
+  const liveRule = useMemo(
+    () => matchAutoRules(quickText, rules)[0] ?? null,
+    [quickText, rules]
+  );
+
+  const detectedUrl = useMemo(() => {
+    if (quickUrl.trim()) return '';
+    const found = extractFirstSafeUrl(quickText);
+    if (!found || found === ignoredDetectedUrl) return '';
+    return found;
+  }, [quickText, quickUrl, ignoredDetectedUrl]);
+
+  const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
+
+  const appendLocalFile = (file: File) => {
+    setQuickError('');
+    if (file.size > MAX_CAPTURE_ATTACHMENT_BYTES) {
+      setQuickError(`"${file.name}" excede o limite local de 4 MB por anexo.`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const keepInline =
+        typeof reader.result === 'string' &&
+        (file.type.startsWith('image/') || file.type.startsWith('audio/'));
+      setQuickAttachments((prev) => [
+        ...prev,
+        {
+          id: createId('att'),
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          dataUrl: keepInline ? (reader.result as string) : undefined,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleQuickFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files) return;
+    Array.from(files).forEach(appendLocalFile);
+    e.target.value = '';
+  };
+
+  const handleQuickPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file' && (item.type.startsWith('image/') || item.type.startsWith('audio/'))) {
+        const file = item.getAsFile();
+        if (file) {
+          appendLocalFile(file);
+        }
+      }
+    }
+  };
+
+  const handleToggleAudioRecording = async () => {
+    setQuickError('');
+    if (isRecordingAudio) {
+      mediaRecorderRef.current?.stop();
+      setIsRecordingAudio(false);
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setQuickError('Gravação direta de áudio não disponível neste navegador. Use o botão Áudio para anexar um arquivo.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const preferredMime = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
+        const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        if (blob.size === 0) return;
+        if (blob.size > MAX_CAPTURE_ATTACHMENT_BYTES) {
+          setQuickError('A gravação excedeu o limite local de 4 MB.');
+          return;
+        }
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const filename = `audio-${hh}h${mm}.${ext}`;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result !== 'string') return;
+          setQuickAttachments((prev) => [
+            ...prev,
+            {
+              id: createId('att'),
+              name: filename,
+              mimeType,
+              sizeBytes: blob.size,
+              dataUrl: reader.result as string,
+              createdAt: now.toISOString(),
+            },
+          ]);
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingSeconds(0);
+      setIsRecordingAudio(true);
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      setQuickError('Não foi possível acessar o microfone. Verifique a permissão ou anexe um arquivo de áudio.');
+    }
+  };
+
+  const handleQuickSubmit = async (e?: React.FormEvent, applyRule = false) => {
+    if (e) e.preventDefault();
+    const resolvedUrl = quickUrl.trim() || detectedUrl;
+    const check = validateCaptureInput({
+      title: '',
+      content: quickText,
+      sourceUrl: resolvedUrl,
+      attachmentCount: quickAttachments.length,
+    });
+    if (!check.valid) {
+      setQuickError(
+        check.errors.sourceUrl ??
+          check.errors.title ??
+          'Escreva algo, anexe um arquivo ou cole um link antes de capturar.'
+      );
+      return;
+    }
+    setQuickError('');
+    const fallbackTitle =
+      !quickText.trim() && !resolvedUrl && quickAttachments.length > 0
+        ? quickAttachments[0].name
+        : undefined;
+    await createRecord({
+      recordType: applyRule && liveRule?.recordType ? liveRule.recordType : 'entrada',
+      title: fallbackTitle,
+      content: quickText,
+      sourceUrl: resolvedUrl,
+      attachments: quickAttachments,
+      areaIds: applyRule && liveRule?.areaId ? [liveRule.areaId] : [],
+      projectId: applyRule && liveRule?.projectId ? liveRule.projectId : null,
+      frontName: applyRule && liveRule?.frontName ? liveRule.frontName : null,
+      epistemicType:
+        applyRule && liveRule?.epistemicType ? liveRule.epistemicType : 'nao_definido',
+      tags:
+        applyRule && liveRule
+          ? liveRule.tags.map((label) => ({ label, dimension: 'assunto' }))
+          : [],
+    });
+    setQuickText('');
+    setQuickUrl('');
+    setIgnoredDetectedUrl('');
+    setShowQuickLink(false);
+    setAttachMenuOpen(false);
+    setQuickAttachments([]);
+    notify(
+      applyRule && liveRule
+        ? `Capturado com regra "${liveRule.ruleName}".`
+        : 'Capturado na Entrada.',
+      'ok'
+    );
+  };
+
+  const renderBlock = (id: DashboardBlockId): React.ReactNode => {
+    switch (id) {
+      case 'captura':
+        return (
+          <form
+            key={id}
+            onSubmit={(e) => void handleQuickSubmit(e, false)}
+            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors focus-within:border-[var(--border-strong)] sm:p-5"
+          >
+            <label
+              htmlFor="home-quick-capture"
+              className="sr-only"
+            >
+              Captura direta para a Entrada
+            </label>
+            <textarea
+              id="home-quick-capture"
+              rows={2}
+              value={quickText}
+              onChange={(e) => {
+                setQuickText(e.target.value);
+                if (quickError) setQuickError('');
+                if (ignoredDetectedUrl && !e.target.value.includes(ignoredDetectedUrl)) {
+                  setIgnoredDetectedUrl('');
+                }
+              }}
+              onPaste={handleQuickPaste}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleQuickSubmit(undefined, false);
+                }
+              }}
+              placeholder="Escreva uma pauta, ideia, lembrete, cole um link ou imagem..."
+              className="min-h-[68px] w-full resize-y bg-transparent text-[15px] leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none"
+            />
+
+            {detectedUrl && !showQuickLink && (
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">
+                    Link detectado:{' '}
+                    <span className="font-medium text-[var(--foreground)]">
+                      {extractUrlHostname(detectedUrl)}
+                    </span>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIgnoredDetectedUrl(detectedUrl)}
+                  aria-label="Não salvar link detectado como fonte"
+                  title="Ignorar link como fonte"
+                  className="shrink-0 text-[var(--muted-soft)] hover:text-[var(--foreground)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {showQuickLink && (
+              <div className="mt-2 flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5">
+                <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true" />
+                <input
+                  type="url"
+                  value={quickUrl}
+                  onChange={(e) => {
+                    setQuickUrl(e.target.value);
+                    if (quickError) setQuickError('');
+                  }}
+                  placeholder="https://..."
+                  aria-label="Link de referência manual"
+                  className="w-full bg-transparent text-xs text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickUrl('');
+                    setShowQuickLink(false);
+                  }}
+                  aria-label="Remover campo de link"
+                  className="text-[var(--muted-soft)] hover:text-[var(--foreground)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {quickAttachments.length > 0 && (
+              <ul className="mt-3 flex flex-wrap gap-2.5">
+                {quickAttachments.map((att) => {
+                  const isImage =
+                    att.mimeType.startsWith('image/') && att.dataUrl?.startsWith('data:image/');
+                  const isAudio =
+                    att.mimeType.startsWith('audio/') && att.dataUrl?.startsWith('data:audio/');
+                  return (
+                    <li
+                      key={att.id}
+                      className="group relative flex flex-col gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] p-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 pr-5">
+                        {isImage ? (
+                          <ImagePlus className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        ) : isAudio ? (
+                          <FileAudio className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        ) : (
+                          <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                        )}
+                        <span className="max-w-[180px] truncate font-medium text-[var(--foreground)]">
+                          {att.name}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
+                          {formatBytes(att.sizeBytes)}
+                        </span>
+                      </div>
+                      {isImage && att.dataUrl && (
+                        <img
+                          src={att.dataUrl}
+                          alt={att.name}
+                          className="h-20 w-28 rounded object-cover"
+                        />
+                      )}
+                      {isAudio && att.dataUrl && (
+                        <audio controls preload="metadata" src={att.dataUrl} className="h-8 w-56" />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                        }
+                        aria-label={`Remover anexo "${att.name}"`}
+                        className="absolute right-1.5 top-1.5 rounded p-0.5 text-[var(--muted-soft)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
+              <div className="flex items-center gap-1 text-[var(--muted)]">
+                {/* Hidden secondary inputs triggered from the "+" popover */}
+                <input
+                  ref={audioFileInputRef}
+                  type="file"
+                  accept="audio/*"
+                  onChange={handleQuickFileChange}
+                  className="sr-only"
+                  aria-label="Enviar arquivo de áudio"
+                />
+                <input
+                  ref={docFileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,.md,.csv,.doc,.docx,.xls,.xlsx"
+                  onChange={handleQuickFileChange}
+                  className="sr-only"
+                  aria-label="Anexar arquivo"
+                />
+
+                <label
+                  title="Anexar imagem"
+                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:h-9 sm:w-9"
+                >
+                  <ImagePlus className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleQuickFileChange}
+                    className="sr-only"
+                    aria-label="Anexar imagem na captura rápida"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleAudioRecording()}
+                  aria-pressed={isRecordingAudio}
+                  aria-label={isRecordingAudio ? 'Parar gravação de áudio' : 'Gravar áudio'}
+                  title={isRecordingAudio ? 'Parar gravação' : 'Gravar áudio'}
+                  className={`flex h-10 items-center justify-center rounded-lg transition-colors sm:h-9 ${
+                    isRecordingAudio
+                      ? 'gap-1.5 bg-[var(--status-alert-soft)] px-2.5 text-xs font-medium text-[var(--status-alert)]'
+                      : 'w-10 hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:w-9'
+                  }`}
+                >
+                  {isRecordingAudio ? (
+                    <>
+                      <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                      <span className="font-mono-tabular">
+                        {formatRecordingClock(recordingSeconds)}
+                      </span>
+                    </>
+                  ) : (
+                    <Mic className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </button>
+
+                {/* Desktop: all quick-capture icons inline on a single row */}
+                <button
+                  type="button"
+                  onClick={() => audioFileInputRef.current?.click()}
+                  aria-label="Enviar arquivo de áudio"
+                  title="Enviar áudio"
+                  className="hidden h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:inline-flex"
+                >
+                  <FileAudio className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => docFileInputRef.current?.click()}
+                  aria-label="Anexar arquivo"
+                  title="Anexar arquivo"
+                  className="hidden h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:inline-flex"
+                >
+                  <Paperclip className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickLink((v) => !v)}
+                  aria-pressed={showQuickLink}
+                  aria-label={showQuickLink ? 'Ocultar campo de link manual' : 'Link de fonte manual'}
+                  title="Link de fonte manual"
+                  className={`hidden h-9 w-9 items-center justify-center rounded-lg transition-colors sm:inline-flex ${
+                    showQuickLink
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                  }`}
+                >
+                  <Link2 className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+
+                {/* Mobile only: compact "+" overflow menu to save horizontal space */}
+                <div ref={attachMenuRef} className="relative sm:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setAttachMenuOpen((v) => !v)}
+                    aria-expanded={attachMenuOpen}
+                    aria-haspopup="menu"
+                    aria-label="Mais opções de anexo"
+                    title="Mais opções (áudio, arquivo, link manual)"
+                    className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
+                      attachMenuOpen
+                        ? 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                        : 'hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    <Plus className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+                  </button>
+
+                  {attachMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Outras opções de captura"
+                      className="absolute left-0 top-full z-30 mt-1.5 w-52 rounded-lg border border-[var(--border)] bg-[var(--surface)] py-1 text-xs text-[var(--foreground)] shadow-sm"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          audioFileInputRef.current?.click();
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+                      >
+                        <FileAudio className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                        <span>Enviar áudio</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          docFileInputRef.current?.click();
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+                      >
+                        <Paperclip className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                        <span>Anexar arquivo</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAttachMenuOpen(false);
+                          setShowQuickLink(true);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[var(--surface-subtle)]"
+                      >
+                        <Link2 className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                        <span>Link de fonte manual</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-3">
+                <span className="hidden text-[11px] text-[var(--muted-soft)] sm:inline">
+                  Ctrl+Enter
+                </span>
+                <button
+                  type="submit"
+                  aria-label="Enviar para Entrada"
+                  title="Enviar para Entrada (Ctrl+Enter)"
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] sm:h-9"
+                >
+                  <Send className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  <span className="hidden sm:inline">Capturar</span>
+                </button>
+              </div>
+            </div>
+
+            {quickError && (
+              <p className="mt-2.5 text-xs text-[var(--status-alert)]" role="alert">
+                {quickError}
+              </p>
+            )}
+            {liveRule && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5 text-xs text-[var(--muted)]">
+                <span className="flex items-center gap-1.5">
+                  <Tag className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+                  Regra local:{' '}
+                  <strong className="font-medium text-[var(--foreground)]">
+                    {liveRule.ruleName}
+                  </strong>
+                  {liveRule.frontName ? ` · ${liveRule.frontName}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => void handleQuickSubmit(e, true)}
+                  className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+                >
+                  Salvar já classificado
+                </button>
+              </div>
+            )}
+          </form>
+        );
+
+      case 'resumo':
+        return (
+          <div
+            key={id}
+            className="grid grid-cols-2 gap-4 border-y border-[var(--border)] py-5 lg:grid-cols-4"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveModule('entrada')}
+              className="group text-left"
+            >
+              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                <Inbox className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Aguardando triagem</span>
+              </div>
+              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                {inboxItems.length}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveModule('projetos')}
+              className="group text-left"
+            >
+              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                <FolderKanban className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Projetos ativos</span>
+              </div>
+              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                {activeProjectsCount}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveModule('objetivos')}
+              className="group text-left"
+            >
+              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                <Target className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Objetivos ativos</span>
+              </div>
+              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                {activeObjectives.length}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveModule('rotina')}
+              className="group text-left"
+            >
+              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                <CalendarCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                <span>Hábitos hoje</span>
+              </div>
+              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                {doneHabitsToday}/{activeHabits.length}
+              </p>
+            </button>
+          </div>
+        );
+
+      case 'alertas': {
+        const firstPendingConflict = conflicts.find((c) => c.status === 'pendente') ?? null;
+        if (moderateAlerts.length === 0 && !firstPendingConflict) return null;
+        return (
+          <section key={id} aria-label="Alertas moderados" className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
+              <span className="flex items-center gap-1.5 font-medium text-[var(--foreground)]">
+                <Bell className="h-3.5 w-3.5 text-[var(--status-warn)]" strokeWidth={1.75} />
+                Lembretes moderados
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveModule('configuracoes')}
+                className="text-[var(--muted)] hover:text-[var(--foreground)] hover:underline"
+              >
+                Ajustar limites
+              </button>
+            </div>
+            <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4">
+              {firstPendingConflict && (
+                <li className="flex flex-col justify-between gap-2 py-3 text-xs sm:flex-row sm:items-center">
+                  <div className="min-w-0">
+                    <p className="font-medium text-[var(--foreground)]">
+                      {pendingConflictsCount === 1
+                        ? '1 conflito de versão aguardando comparação'
+                        : `${pendingConflictsCount} conflitos de versão aguardando comparação`}
+                    </p>
+                    <p className="mt-0.5 text-[var(--muted)]">
+                      &ldquo;{firstPendingConflict.localSnapshot.title}&rdquo; · origem:{' '}
+                      {firstPendingConflict.sourceLabel}. Nenhuma alteração foi sobrescrita.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setActiveConflictId(firstPendingConflict.id)}
+                      className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline"
+                    >
+                      Resolver conflito
+                    </button>
+                  </div>
+                </li>
+              )}
+              {moderateAlerts.map((alert) => (
+                <li
+                  key={alert.id}
+                  className="flex flex-col justify-between gap-2 py-3 text-xs sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-[var(--foreground)]">{alert.title}</p>
+                    <p className="mt-0.5 text-[var(--muted)]">{alert.detail}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (alert.targetModule === 'projetos' && alert.targetId) {
+                          openProjectWorkspace(alert.targetId);
+                        } else if (alert.kind === 'opportunity') {
+                          openOpportunitiesView();
+                        } else {
+                          setActiveModule(alert.targetModule);
+                        }
+                      }}
+                      className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline"
+                    >
+                      {alert.actionLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void dismissAlert(alert.id)}
+                      aria-label={`Dispensar lembrete: ${alert.title}`}
+                      className="text-[var(--muted-soft)] hover:text-[var(--foreground)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      }
+
+      case 'hoje': {
+        const todayItems = [...routine.fixedToday, ...routine.flexibleToday];
+        return (
+          <section key={id} className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+                <h2 className="font-display text-xl font-semibold">Rotina de hoje</h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('rotina')}
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  Abrir rotina
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {todayItems.length === 0 ? (
+                <p className="py-6 text-sm text-[var(--muted)]">
+                  Sem itens planejados para hoje.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[var(--border)]">
+                  {todayItems.slice(0, 5).map((rec) => {
+                    const isFixed = rec.recordType === 'compromisso' && !rec.isFlexible;
+                    return (
+                      <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateRecord(
+                                rec.id,
+                                { status: 'concluido' },
+                                'Concluído pelo painel Início'
+                              ).then(() => notify('Concluído.', 'ok'))
+                            }
+                            aria-label={`Concluir "${rec.title}"`}
+                            className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
+                          />
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setOpenRecordId(rec.id)}
+                              className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                            >
+                              {rec.title}
+                            </button>
+                            <p className="mt-0.5 text-xs text-[var(--muted)]">
+                              {isFixed ? 'Compromisso fixo' : 'Atividade flexível'}
+                            </p>
+                          </div>
+                        </div>
+                        {rec.scheduledTime && (
+                          <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-xs text-[var(--accent)]">
+                            <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                            {rec.scheduledTime}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {routine.carryoverFlexible.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('rotina')}
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                >
+                  <span>
+                    <strong className="font-mono-tabular font-medium text-[var(--foreground)]">
+                      {routine.carryoverFlexible.length}
+                    </strong>{' '}
+                    {routine.carryoverFlexible.length === 1
+                      ? 'atividade em aberto de dias anteriores (sem atraso)'
+                      : 'atividades em aberto de dias anteriores (sem atraso)'}
+                  </span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+                <h2 className="font-display text-xl font-semibold">Hábitos</h2>
+                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                  {doneHabitsToday}/{activeHabits.length} hoje
+                </span>
+              </div>
+              {activeHabits.length === 0 ? (
+                <p className="py-6 text-sm text-[var(--muted)]">Nenhum hábito ativo.</p>
+              ) : (
+                <ul className="divide-y divide-[var(--border)]">
+                  {activeHabits.slice(0, 5).map((habit) => {
+                    const stats = computeHabitStats(habit, habitLogs, todayYmd);
+                    return (
+                      <li key={habit.id} className="flex items-center justify-between gap-3 py-3">
+                        <button
+                          type="button"
+                          onClick={() => void toggleHabitLog(habit.id, todayYmd)}
+                          aria-pressed={stats.doneToday}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                              stats.doneToday
+                                ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
+                                : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                            }`}
+                          >
+                            {stats.doneToday && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
+                          </span>
+                          <span
+                            className={`truncate text-sm ${
+                              stats.doneToday
+                                ? 'text-[var(--muted)]'
+                                : 'font-medium text-[var(--foreground)]'
+                            }`}
+                          >
+                            {habit.name}
+                          </span>
+                        </button>
+                        <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                          {stats.last7Count}/{stats.last7Target} sem
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+        );
+      }
+
+      case 'entrada_projetos':
+        return (
+          <div key={id} className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+            {/* Entrada Recente */}
+            <section className="lg:col-span-5">
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+                <h2 className="font-display text-xl font-semibold">Entrada recente</h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('entrada')}
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  Abrir tudo
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {inboxItems.length === 0 ? (
+                <p className="py-8 text-sm text-[var(--muted)]">
+                  Caixa de entrada limpa. Use o campo de captura sempre que surgir uma nova ideia ou
+                  referência.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[var(--border)]">
+                  {inboxItems.slice(0, 5).map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => setOpenRecordId(item.id)}
+                        className="group flex w-full flex-col gap-1 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/60 sm:-mx-2 sm:rounded-lg sm:px-2"
+                      >
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span className="text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                            {item.title}
+                          </span>
+                          <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                            {item.attachments.length > 0
+                              ? `${item.attachments.length} anexo${item.attachments.length > 1 ? 's' : ''} · `
+                              : ''}
+                            {formatShortDate(item.createdAt)}
+                          </span>
+                        </div>
+                        {item.content && item.content !== item.title && (
+                          <p className="line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
+                            {item.content}
+                          </p>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* Projetos em destaque */}
+            <section className="lg:col-span-7">
+              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+                <h2 className="font-display text-xl font-semibold">Projetos em destaque</h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('projetos')}
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  Ver projetos
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {featuredProjects.length === 0 ? (
+                <p className="py-8 text-sm text-[var(--muted)]">
+                  Nenhum projeto em destaque ainda. Crie um projeto em Projetos para acompanhar sua
+                  próxima ação aqui.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {featuredProjects.map((proj) => {
+                    const count = records.filter(
+                      (r) =>
+                        r.projectId === proj.id &&
+                        r.status !== 'arquivado' &&
+                        r.archivedAt === null
+                    ).length;
+                    const msProg = computeProjectMilestoneProgress(proj.id, milestones);
+                    return (
+                      <button
+                        key={proj.id}
+                        type="button"
+                        onClick={() => openProjectWorkspace(proj.id)}
+                        className="group block w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] sm:p-5"
+                      >
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <h3 className="font-display text-lg font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                            {proj.name}
+                          </h3>
+                          <span className="text-xs text-[var(--muted)]">
+                            {PROJECT_MODE_LABELS[proj.mode]} · {PROJECT_STATUS_LABELS[proj.status]}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
+                          {proj.purpose}
+                        </p>
+                        <div className="mt-3 flex items-baseline justify-between gap-4 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
+                          <span className="min-w-0 flex-1 truncate">
+                            <strong className="font-medium text-[var(--foreground)]">
+                              Próxima ação:
+                            </strong>{' '}
+                            {proj.nextAction || 'Não definida'}
+                          </span>
+                          <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
+                            {msProg.total > 0 ? `${msProg.completed}/${msProg.total} etapas · ` : ''}
+                            {count} {count === 1 ? 'registro' : 'registros'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        );
+
+      case 'objetivos':
+        return (
+          <section key={id}>
+            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+              <h2 className="font-display text-xl font-semibold">Objetivos em foco</h2>
+              <button
+                type="button"
+                onClick={() => setActiveModule('objetivos')}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Ver objetivos
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {activeObjectives.length === 0 ? (
+              <p className="py-6 text-sm text-[var(--muted)]">Nenhum objetivo ativo no momento.</p>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {activeObjectives.slice(0, 4).map((obj) => {
+                  const prog = computeObjectiveProgress(obj, projects, milestones);
+                  return (
+                    <button
+                      key={obj.id}
+                      type="button"
+                      onClick={() => setActiveModule('objetivos')}
+                      className="group rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)]"
+                    >
+                      <div className="flex items-baseline justify-between gap-2 text-xs text-[var(--muted)]">
+                        <span>{OBJECTIVE_HORIZON_LABELS[obj.horizon]}</span>
+                        <span className="font-mono-tabular text-[var(--muted-soft)]">
+                          {obj.targetDate ? `Meta ${formatShortDate(obj.targetDate)}` : 'Contínuo'}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-display text-base font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                        {obj.title}
+                      </p>
+                      <div className="mt-3 flex items-center gap-3">
+                        <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent)]"
+                            style={{ width: `${prog.percent}%` }}
+                          />
+                        </div>
+                        <span className="font-mono-tabular text-xs font-medium text-[var(--foreground)]">
+                          {prog.percent}%
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'oportunidades':
+        return (
+          <section key={id}>
+            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+              <h2 className="font-display text-xl font-semibold">Oportunidades em análise</h2>
+              <button
+                type="button"
+                onClick={openOpportunitiesView}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Comparar todas
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {waitingOpportunities.length === 0 ? (
+              <p className="py-6 text-sm text-[var(--muted)]">
+                Nenhuma oportunidade aguardando análise.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--border)]">
+                {waitingOpportunities.slice(0, 4).map((opp) => (
+                  <li key={opp.id}>
+                    <button
+                      type="button"
+                      onClick={() => setOpenRecordId(opp.id)}
+                      className="group flex w-full items-baseline justify-between gap-4 py-3.5 text-left"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                          {opp.title}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
+                          {opp.opportunityMeta?.decision ||
+                            opp.opportunityMeta?.nextStep ||
+                            'Aguardando avaliação'}
+                        </p>
+                      </div>
+                      <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                        {opp.opportunityMeta?.deadline
+                          ? formatShortDate(opp.opportunityMeta.deadline)
+                          : formatShortDate(opp.updatedAt)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+
+      case 'biblioteca':
+        return (
+          <section key={id}>
+            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+              <h2 className="font-display text-xl font-semibold">Atualizados na Biblioteca</h2>
+              <button
+                type="button"
+                onClick={() => setActiveModule('biblioteca')}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Explorar biblioteca
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {libraryItems.length === 0 ? (
+              <p className="py-6 text-sm text-[var(--muted)]">
+                Sua biblioteca ainda está vazia. Registros classificados na Entrada aparecerão
+                aqui.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--border)]">
+                {libraryItems.slice(0, 5).map((rec) => {
+                  const firstArea = rec.areaIds[0] ? areaById.get(rec.areaIds[0]) : null;
+                  return (
+                    <li key={rec.id}>
+                      <button
+                        type="button"
+                        onClick={() => setOpenRecordId(rec.id)}
+                        className="group flex w-full flex-col justify-between gap-1.5 py-3.5 text-left sm:flex-row sm:items-baseline sm:gap-6"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                            {rec.title}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
+                            {RECORD_TYPE_LABELS[rec.recordType]}
+                            {rec.epistemicType !== 'nao_definido'
+                              ? ` · ${EPISTEMIC_LABELS[rec.epistemicType]}`
+                              : ''}
+                            {firstArea ? ` · ${firstArea.name}` : ''}
+                            {rec.frontName ? ` · ${rec.frontName}` : ''}
+                          </p>
+                        </div>
+                        <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                          v{rec.version} · {formatShortDate(rec.updatedAt)}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+
+      case 'areas':
+        return (
+          <section key={id}>
+            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+              <h2 className="font-display text-xl font-semibold">Áreas da vida</h2>
+              <button
+                type="button"
+                onClick={() => setActiveModule('areas')}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Gerenciar áreas
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {activeAreas.length === 0 ? (
+              <p className="py-6 text-sm text-[var(--muted)]">
+                Nenhuma área cadastrada ainda. Crie suas áreas em Áreas da vida para organizar
+                projetos e anotações.
+              </p>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-x-8 divide-y divide-[var(--border)] sm:grid-cols-2 lg:grid-cols-3 lg:gap-y-3 lg:divide-y-0">
+                {activeAreas.map((area) => {
+                  const recCount = records.filter(
+                    (r) =>
+                      r.areaIds.includes(area.id) &&
+                      r.status !== 'arquivado' &&
+                      r.archivedAt === null
+                  ).length;
+                  return (
+                    <button
+                      key={area.id}
+                      type="button"
+                      onClick={() => openAreaDetail(area.id)}
+                      className="group flex items-center justify-between gap-3 py-3 text-left transition-colors lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--surface)] lg:px-4 lg:py-3.5 lg:hover:border-[var(--border-strong)]"
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <AreaIcon
+                          icon={area.icon}
+                          className="h-4 w-4 shrink-0 text-[var(--muted)] group-hover:text-[var(--accent)]"
+                        />
+                        <span className="truncate text-sm font-medium text-[var(--foreground)]">
+                          {area.name}
+                        </span>
+                      </span>
+                      <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                        {recCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+
+      default:
+        return null;
+    }
+  };
+
+  const visibleBlocks = dashboardConfig.filter((b) => b.visible);
+
+  return (
+    <div className="space-y-6">
+      {/* Compact Single-Line Editorial Greeting + Discreet Personalize button */}
+      <header className="flex items-baseline justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h1 className="font-display text-xl font-semibold tracking-tight text-[var(--foreground)] sm:text-2xl">
+            Sua central pessoal
+          </h1>
+          <span aria-hidden="true" className="hidden text-xs text-[var(--border-strong)] sm:inline">
+            ·
+          </span>
+          <p className="text-xs text-[var(--muted)]">{formatTodayLong()}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCustomizeOpen(true)}
+          aria-label="Personalizar painel Início"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-xs text-[var(--muted-soft)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden sm:inline">Personalizar</span>
+        </button>
+      </header>
+
+      {visibleBlocks.length === 0 ? (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center">
+          <p className="text-sm text-[var(--muted)]">Todos os blocos do painel estão ocultos.</p>
+          <button
+            type="button"
+            onClick={() => setCustomizeOpen(true)}
+            className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
+          >
+            Escolher blocos visíveis
+          </button>
+        </div>
+      ) : (
+        visibleBlocks.map((b) => renderBlock(b.id))
+      )}
+
+      {/* Dashboard customization dialog */}
+      {customizeOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="customize-home-title"
+          onClick={() => setCustomizeOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] px-6 py-4">
+              <div>
+                <h2 id="customize-home-title" className="font-display text-lg font-semibold">
+                  Personalizar painel Início
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
+                  Escolha quais blocos exibir e ajuste a ordem conforme sua rotina.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCustomizeOpen(false)}
+                aria-label="Fechar personalização do painel"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <ul className="min-h-0 flex-1 divide-y divide-[var(--border)] overflow-y-auto px-6 py-1">
+              {dashboardConfig.map((block, idx) => {
+                const info = DASHBOARD_BLOCK_LABELS[block.id];
+                return (
+                  <li
+                    key={block.id}
+                    className="flex items-center justify-between gap-3 py-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`text-sm font-medium ${
+                          block.visible
+                            ? 'text-[var(--foreground)]'
+                            : 'text-[var(--muted)] line-through'
+                        }`}
+                      >
+                        {info.title}
+                      </p>
+                      <p className="mt-0.5 text-[var(--muted)]">{info.description}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => void reorderDashboardBlock(block.id, 'up')}
+                        aria-label={`Mover "${info.title}" para cima`}
+                        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === dashboardConfig.length - 1}
+                        onClick={() => void reorderDashboardBlock(block.id, 'down')}
+                        aria-label={`Mover "${info.title}" para baixo`}
+                        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void toggleDashboardBlock(block.id)}
+                        aria-pressed={block.visible}
+                        aria-label={
+                          block.visible ? `Ocultar "${info.title}"` : `Exibir "${info.title}"`
+                        }
+                        className={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                          block.visible
+                            ? 'border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                            : 'border-[var(--border)] text-[var(--muted-soft)] hover:text-[var(--foreground)]'
+                        }`}
+                      >
+                        {block.visible ? (
+                          <Eye className="h-3.5 w-3.5" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-6 py-4">
+              <button
+                type="button"
+                onClick={() => void resetDashboardConfig()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Restaurar padrão
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomizeOpen(false)}
+                className="min-h-[38px] rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

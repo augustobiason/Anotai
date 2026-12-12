@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Anotaí — Central Pessoal</title>
+    <meta
+      name="description"
+      content="Central pessoal local-first de planejamento, conhecimento, captura rápida e apoio à decisão."
+    />
+    <meta property="og:title" content="Anotaí — Central Pessoal" />
+    <meta
+      property="og:description"
+      content="Central pessoal local-first de planejamento, conhecimento, captura rápida e apoio à decisão."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#F8F6F1" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#161513" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Anotaí" />
+    <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('anotai_theme') || 'system';
+          var isDark =
+            pref === 'dark' ||
+            (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
+    <script>
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var redirectedPath = params.get('p');
+          if (redirectedPath) {
+            var redirectedQuery = params.get('q');
+            var rawBase = '%BASE_URL%';
+            var base = !rawBase || rawBase === './' ? '/' : rawBase;
+            if (base.charAt(0) !== '/') base = '/' + base;
+            if (base.charAt(base.length - 1) !== '/') base += '/';
+            var cleanRoute = redirectedPath.replace(/^\/+/, '');
+            var target =
+              base +
+              cleanRoute +
+              (redirectedQuery ? '?' + redirectedQuery : '') +
+              window.location.hash;
+            window.history.replaceState(null, '', target);
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[var(--background)] text-[var(--foreground)] antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--accent)]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

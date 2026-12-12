@@ -1,0 +1,207 @@
+export type UserRole = 'admin' | 'finance_only';
+export type ThemePreference = 'light' | 'dark' | 'auto';
+export type Modality = '' | 'Crédito' | 'Débito' | 'Dinheiro' | 'Pix' | 'Benefício';
+export type TxKind = '' | 'fixa' | 'variavel';
+export type EconomyProfileId = 'equilibrado' | 'economico' | 'foco';
+
+export interface FinanceUser {
+  uid: string;
+  email: string;
+  displayName: string;
+}
+
+export interface PartnerLink {
+  partnerUid: string;
+  partnerEmail: string;
+  partnerName: string;
+}
+
+export interface PartnerConfig {
+  partnerLink: PartnerLink | null;
+}
+
+export type ShareStatus = 'pending' | 'accepted' | 'adjusted' | 'rejected';
+
+export interface TransactionShareInfo {
+  shareId: string;
+  partnerUid: string;
+  partnerEmail: string;
+  partnerName: string;
+  totalVal: number;
+  myVal: number;
+  partnerVal: number;
+  status: ShareStatus;
+}
+
+export interface SharedExpenseRef {
+  shareId: string;
+  senderUid: string;
+  senderEmail: string;
+  senderName: string;
+  targetUid: string;
+  sourceTxDocId: string;
+  date: string;
+  bank: string;
+  desc: string;
+  cat: string;
+  mod: Modality;
+  totalVal: number;
+  senderVal: number;
+  partnerVal: number;
+  status: ShareStatus;
+  importedTxId?: number;
+  updatedAt?: string;
+}
+
+export interface Transaction {
+  id: number;
+  docId?: string;
+  ownerId?: string;
+  date: string;
+  bank: string;
+  desc: string;
+  cat: string;
+  val: number;
+  mod: Modality;
+  kind: TxKind;
+  ign: boolean;
+  orig: string;
+  shareRefId?: string;
+  sharedWith?: TransactionShareInfo | null;
+}
+
+export interface CategoryMetaItem {
+  color: string;
+  icon: string;
+}
+
+export interface CategoryConfig {
+  v: number;
+  out: string[];
+  inn: string[];
+  neu: string[];
+  meta: Record<string, CategoryMetaItem>;
+  ren: Record<string, string>;
+  excl: string[];
+}
+
+export interface CustomRule {
+  id: number;
+  kw: string;
+  bank: string;
+  cat: string;
+  kind: TxKind;
+  mod: Modality;
+  ign: '' | 'sim' | 'nao';
+  simp: string;
+  tag: string;
+}
+
+export interface BankFormat {
+  id: number;
+  name: string;
+  abbr?: string;
+  mode: 'cols' | 'amazon' | 'bb' | 'sheet';
+  cData: string;
+  cDesc: string;
+  cValor: string;
+  cBank: string;
+  cCat: string;
+  inv: boolean;
+  dec: 'auto' | ',' | '.';
+  mod: Modality;
+  color: string;
+}
+
+export interface BudgetConfig {
+  v: number;
+  tetos: Record<string, number>;
+}
+
+export interface SubsConfig {
+  v: number;
+  marked: string[];
+  ignored: string[];
+}
+
+export interface AuditConfig {
+  dismissed: string[];
+}
+
+export interface InterfaceConfig {
+  labels: Record<string, string>;
+  order: string[];
+  layout: Record<string, string[]>;
+  hideCols?: string[];
+  colWidths?: Record<string, number>;
+  ignoreNeutral?: boolean;
+}
+
+export interface EconomyConfig {
+  v: number;
+  profile: EconomyProfileId;
+  cuts: Record<EconomyProfileId, number>;
+  varCats: string[] | null;
+}
+
+export type ConfigKey =
+  | 'categorias'
+  | 'regras'
+  | 'formatos'
+  | 'metas'
+  | 'assinaturas'
+  | 'auditoria'
+  | 'interface'
+  | 'economia'
+  | 'partner';
+
+export interface ConfigStoreMap {
+  categorias: CategoryConfig;
+  regras: { v: number; rules: CustomRule[] };
+  formatos: { v: number; formats: BankFormat[] };
+  metas: BudgetConfig;
+  assinaturas: SubsConfig;
+  auditoria: AuditConfig;
+  interface: InterfaceConfig;
+  economia: EconomyConfig;
+  partner: PartnerConfig;
+}
+
+export interface AnalysisPeriod {
+  mode: 'month' | 'range';
+  ym: string;
+  d0: string;
+  d1: string;
+}
+
+export interface FilterState {
+  d0: string;
+  d1: string;
+  cat: string;
+  banks: string[];
+  desc: string;
+  mod: string;
+  val: string;
+  kind: string;
+  ign: string;
+  tag: string;
+}
+
+export interface ChatMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+export type SyncStatusState = 'sandbox' | 'local' | 'syncing' | 'ok' | 'offline' | 'error';
+
+export interface SyncStatus {
+  state: SyncStatusState;
+  message: string;
+  lastSyncedAt: string;
+}
+
+export interface ToastState {
+  id: number;
+  message: string;
+  undo?: () => void;
+}

@@ -1,0 +1,518 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import {
+  auth,
+  authPersistenceReady,
+  db,
+  FIREBASE_CONFIGURED,
+  googleLoginProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase';
+import { localRepo } from '../db/indexedDb';
+import { clearSandboxFinanceStore } from '../services/financeService';
+import { clearWorkspaceAccessToken } from '../services/googleAuth';
+import type { ModuleId, UserProfileDoc, UserRole } from '../types/anotai';
+import {
+  ALL_ANOTAI_MODULES,
+  isSandboxSessionActive,
+  resolveDefaultRoleForUser,
+  SANDBOX_TEST_UID,
+  sanitizeModulesForRole,
+  setSandboxSessionActive,
+} from '../utils/rbac';
+
+const PROFILE_CACHE_PREFIX = 'anotai_rbac_profile_v1_';
+
+const SANDBOX_USER: AuthUserSummary = {
+  uid: SANDBOX_TEST_UID,
+  email: 'sandbox@anotai.local',
+  displayName: 'Modo de Teste (Sandbox)',
+  emailVerified: false,
+  photoURL: null,
+};
+
+const SANDBOX_PROFILE: UserProfileDoc = {
+  ownerUid: SANDBOX_TEST_UID,
+  email: 'sandbox@anotai.local',
+  displayName: 'Modo de Teste (Sandbox)',
+  role: 'admin',
+  modules: [...ALL_ANOTAI_MODULES],
+  lastDeviceId: '',
+  lastDeviceLabel: 'Este dispositivo',
+  schemaVersion: 7,
+  lastSyncedClientAt: '',
+};
+
+function profileCacheKey(uid: string): string {
+  return `${PROFILE_CACHE_PREFIX}${uid}`;
+}
+
+function readCachedProfile(uid: string): UserProfileDoc | null {
+  try {
+    const raw = localStorage.getItem(profileCacheKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserProfileDoc>;
+    if (
+      parsed &&
+      parsed.ownerUid === uid &&
+      (parsed.role === 'admin' || parsed.role === 'finance_only')
+    ) {
+      return {
+        ownerUid: uid,
+        email: typeof parsed.email === 'string' ? parsed.email : '',
+        displayName: typeof parsed.displayName === 'string' ? parsed.displayName : 'Conta pessoal',
+        role: parsed.role,
+        modules: sanitizeModulesForRole(parsed.role, parsed.modules),
+        lastDeviceId: typeof parsed.lastDeviceId === 'string' ? parsed.lastDeviceId : '',
+        lastDeviceLabel:
+          typeof parsed.lastDeviceLabel === 'string' ? parsed.lastDeviceLabel : 'Este dispositivo',
+        schemaVersion: typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 7,
+        lastSyncedClientAt:
+          typeof parsed.lastSyncedClientAt === 'string' ? parsed.lastSyncedClientAt : '',
+      };
+    }
+  } catch {
+    // ignore cache parse errors
+  }
+  return null;
+}
+
+function writeCachedProfile(profile: UserProfileDoc): void {
+  try {
+    localStorage.setItem(profileCacheKey(profile.ownerUid), JSON.stringify(profile));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearCachedProfile(uid: string): void {
+  try {
+    localStorage.removeItem(profileCacheKey(uid));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isOfflineNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const msg = 'message' in err ? String((err as { message?: unknown }).message).toLowerCase() : '';
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    msg.includes('offline') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch')
+  );
+}
+
+function friendlyAuthError(err: unknown): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'A janela de login foi fechada antes da conclusão. Tente novamente quando quiser.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'O navegador bloqueou a janela de login. Permita pop-ups para este endereço e tente novamente.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Sem conexão com a internet para autenticar. Conecte-se no primeiro acesso para vincular sua conta.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Este domínio ainda não está autorizado na autenticação Firebase.';
+  }
+  return 'Não foi possível concluir o login com Google agora. Tente novamente em instantes.';
+}
+
+export interface AuthUserSummary {
+  uid: string;
+  email: string;
+  displayName: string;
+  emailVerified: boolean;
+  photoURL: string | null;
+}
+
+interface AuthContextValue {
+  firebaseConfigured: boolean;
+  authReady: boolean;
+  isTestMode: boolean;
+  user: AuthUserSummary | null;
+  userProfile: UserProfileDoc | null;
+  profileReady: boolean;
+  isAdmin: boolean;
+  isFinanceOnly: boolean;
+  authLoading: boolean;
+  authError: string;
+  clearAuthError: () => void;
+  enterTestMode: () => void;
+  exitTestMode: () => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
+  signOutAccount: () => Promise<void>;
+  refreshUserProfile: () => Promise<UserProfileDoc | null>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function mapFirebaseUser(u: User): AuthUserSummary {
+  return {
+    uid: u.uid,
+    email: u.email ?? '',
+    displayName: u.displayName ?? u.email ?? 'Conta pessoal',
+    emailVerified: Boolean(u.emailVerified),
+    photoURL: u.photoURL ?? null,
+  };
+}
+
+function buildFallbackProfile(user: AuthUserSummary): UserProfileDoc {
+  const role: UserRole = resolveDefaultRoleForUser(user.email, user.emailVerified);
+  const modules: ModuleId[] = sanitizeModulesForRole(role);
+  return {
+    ownerUid: user.uid,
+    email: user.email,
+    displayName: user.displayName.slice(0, 120),
+    role,
+    modules,
+    lastDeviceId: '',
+    lastDeviceLabel: 'Este dispositivo',
+    schemaVersion: 7,
+    lastSyncedClientAt: '',
+  };
+}
+
+async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<UserProfileDoc> {
+  const cached = readCachedProfile(userSummary.uid);
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+
+  if (!FIREBASE_CONFIGURED || !isOnline) {
+    const offlineProfile = cached ?? buildFallbackProfile(userSummary);
+    writeCachedProfile(offlineProfile);
+    return offlineProfile;
+  }
+
+  const profilePath = `users/${userSummary.uid}`;
+  const profileRef = doc(db, 'users', userSummary.uid);
+
+  try {
+    const snap = await getDoc(profileRef);
+    const defaultRole = resolveDefaultRoleForUser(userSummary.email, userSummary.emailVerified);
+    const safeDisplayName = (userSummary.displayName || 'Conta pessoal').slice(0, 120);
+    const safeEmail = (userSummary.email || '').trim().slice(0, 254);
+
+    if (!snap.exists()) {
+      const modules = sanitizeModulesForRole(defaultRole);
+      const nowClientIso = new Date().toISOString();
+      if (userSummary.emailVerified) {
+        try {
+          await setDoc(profileRef, {
+            ownerUid: userSummary.uid,
+            email: safeEmail,
+            displayName: safeDisplayName,
+            role: defaultRole,
+            modules,
+            lastDeviceId: '',
+            lastDeviceLabel: 'Este dispositivo',
+            schemaVersion: 7,
+            lastSyncedClientAt: nowClientIso,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (writeErr) {
+          if (!isOfflineNetworkError(writeErr)) {
+            handleFirestoreError(writeErr, OperationType.CREATE, profilePath);
+          }
+        }
+      }
+      const created: UserProfileDoc = {
+        ownerUid: userSummary.uid,
+        email: safeEmail,
+        displayName: safeDisplayName,
+        role: defaultRole,
+        modules,
+        lastDeviceId: '',
+        lastDeviceLabel: 'Este dispositivo',
+        schemaVersion: 7,
+        lastSyncedClientAt: nowClientIso,
+      };
+      writeCachedProfile(created);
+      return created;
+    }
+
+    const data = snap.data();
+    const rawRole = data.role;
+    const hasValidRole = rawRole === 'admin' || rawRole === 'finance_only';
+    const resolvedRole: UserRole = hasValidRole ? rawRole : defaultRole;
+    const resolvedModules = sanitizeModulesForRole(resolvedRole, data.modules);
+
+    // One-time legacy migration when existing root doc lacks role/modules/email
+    if ((!hasValidRole || !data.email || !Array.isArray(data.modules)) && userSummary.emailVerified) {
+      try {
+        await updateDoc(profileRef, {
+          email: safeEmail || String(data.email ?? ''),
+          role: resolvedRole,
+          modules: resolvedModules,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (upgradeErr) {
+        if (!isOfflineNetworkError(upgradeErr)) {
+          handleFirestoreError(upgradeErr, OperationType.UPDATE, profilePath);
+        }
+      }
+    }
+
+    const loaded: UserProfileDoc = {
+      ownerUid: userSummary.uid,
+      email: typeof data.email === 'string' && data.email ? data.email : safeEmail,
+      displayName:
+        typeof data.displayName === 'string' && data.displayName
+          ? data.displayName
+          : safeDisplayName,
+      role: resolvedRole,
+      modules: resolvedModules,
+      lastDeviceId: typeof data.lastDeviceId === 'string' ? data.lastDeviceId : '',
+      lastDeviceLabel:
+        typeof data.lastDeviceLabel === 'string' && data.lastDeviceLabel
+          ? data.lastDeviceLabel
+          : 'Este dispositivo',
+      schemaVersion: typeof data.schemaVersion === 'number' ? data.schemaVersion : 7,
+      lastSyncedClientAt:
+        typeof data.lastSyncedClientAt === 'string' ? data.lastSyncedClientAt : '',
+    };
+    writeCachedProfile(loaded);
+    return loaded;
+  } catch (err) {
+    if (isOfflineNetworkError(err)) {
+      const offlineProfile = cached ?? buildFallbackProfile(userSummary);
+      writeCachedProfile(offlineProfile);
+      return offlineProfile;
+    }
+    try {
+      handleFirestoreError(err, OperationType.GET, profilePath);
+    } catch {
+      // Keep UI functional using cached or safe minimal profile if Firestore read failed unexpectedly
+    }
+    return cached ?? buildFallbackProfile(userSummary);
+  }
+}
+
+function clearSandboxLocalStorageKeys(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(`anotai_sidebar_featured_v1_${SANDBOX_TEST_UID}`);
+    localStorage.removeItem(`anotai_last_cloud_sync_${SANDBOX_TEST_UID}`);
+    localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${SANDBOX_TEST_UID}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const initialTestMode = isSandboxSessionActive();
+  const [isTestMode, setIsTestMode] = useState<boolean>(initialTestMode);
+  const [authReady, setAuthReady] = useState(!FIREBASE_CONFIGURED || initialTestMode);
+  const [user, setUser] = useState<AuthUserSummary | null>(initialTestMode ? SANDBOX_USER : null);
+  const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(
+    initialTestMode ? SANDBOX_PROFILE : null
+  );
+  const [profileReady, setProfileReady] = useState(!FIREBASE_CONFIGURED || initialTestMode);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  useEffect(() => {
+    if (isTestMode) {
+      setUser(SANDBOX_USER);
+      setUserProfile(SANDBOX_PROFILE);
+      setProfileReady(true);
+      setAuthReady(true);
+      return;
+    }
+
+    if (!FIREBASE_CONFIGURED) {
+      setAuthReady(true);
+      setProfileReady(true);
+      return;
+    }
+
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    void authPersistenceReady.then(() => {
+      if (!active || isSandboxSessionActive()) return;
+      unsubscribe = onAuthStateChanged(
+        auth,
+        (fbUser) => {
+          if (!active || isSandboxSessionActive()) return;
+          if (!fbUser) {
+            setUser(null);
+            setUserProfile(null);
+            setProfileReady(true);
+            setAuthReady(true);
+            return;
+          }
+
+          const summary = mapFirebaseUser(fbUser);
+          setUser(summary);
+
+          // Apply cached profile optimistically while refreshing from Firestore
+          const cached = readCachedProfile(summary.uid);
+          if (cached) {
+            setUserProfile(cached);
+          }
+
+          setProfileReady(false);
+          setAuthReady(true);
+
+          void resolveAndSyncUserProfile(summary).then((resolved) => {
+            if (!active || isSandboxSessionActive()) return;
+            setUserProfile(resolved);
+            setProfileReady(true);
+          });
+        },
+        () => {
+          if (!active) return;
+          setProfileReady(true);
+          setAuthReady(true);
+        }
+      );
+    });
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isTestMode]);
+
+  const enterTestMode = useCallback(() => {
+    setAuthError('');
+    setSandboxSessionActive(true);
+    setIsTestMode(true);
+    setUser(SANDBOX_USER);
+    setUserProfile(SANDBOX_PROFILE);
+    setProfileReady(true);
+    setAuthReady(true);
+  }, []);
+
+  const exitTestMode = useCallback(async (): Promise<void> => {
+    setAuthError('');
+    setSandboxSessionActive(false);
+    clearSandboxFinanceStore();
+    clearSandboxLocalStorageKeys();
+    await localRepo.clearSandboxDatabase();
+    setIsTestMode(false);
+    setUser(null);
+    setUserProfile(null);
+    setProfileReady(true);
+    setAuthReady(true);
+  }, []);
+
+  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
+    if (!FIREBASE_CONFIGURED) {
+      setAuthError('A autenticação em nuvem não está configurada neste ambiente.');
+      return false;
+    }
+    setSandboxSessionActive(false);
+    setIsTestMode(false);
+    setAuthError('');
+    setAuthLoading(true);
+    try {
+      await authPersistenceReady;
+      const result = await signInWithPopup(auth, googleLoginProvider);
+      const summary = mapFirebaseUser(result.user);
+      setUser(summary);
+      setProfileReady(false);
+      const resolved = await resolveAndSyncUserProfile(summary);
+      setUserProfile(resolved);
+      setProfileReady(true);
+      return true;
+    } catch (err) {
+      setAuthError(friendlyAuthError(err));
+      return false;
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const signOutAccount = useCallback(async (): Promise<void> => {
+    if (isTestMode || isSandboxSessionActive()) {
+      await exitTestMode();
+      return;
+    }
+    const activeUid = user?.uid ?? auth.currentUser?.uid ?? null;
+    setAuthError('');
+    clearWorkspaceAccessToken();
+    if (activeUid) {
+      clearCachedProfile(activeUid);
+    }
+    try {
+      await signOut(auth);
+    } catch {
+      // Keep local logout clean even if offline
+    }
+    setUser(null);
+    setUserProfile(null);
+    setProfileReady(true);
+  }, [exitTestMode, isTestMode, user?.uid]);
+
+  const refreshUserProfile = useCallback(async (): Promise<UserProfileDoc | null> => {
+    if (isTestMode || isSandboxSessionActive()) {
+      return SANDBOX_PROFILE;
+    }
+    if (!user) return null;
+    const resolved = await resolveAndSyncUserProfile(user);
+    setUserProfile(resolved);
+    setProfileReady(true);
+    return resolved;
+  }, [isTestMode, user]);
+
+  const clearAuthError = useCallback(() => setAuthError(''), []);
+
+  const isAdmin = userProfile?.role === 'admin';
+  const isFinanceOnly = userProfile?.role === 'finance_only';
+
+  return (
+    <AuthContext.Provider
+      value={{
+        firebaseConfigured: FIREBASE_CONFIGURED,
+        authReady,
+        isTestMode,
+        user,
+        userProfile,
+        profileReady,
+        isAdmin,
+        isFinanceOnly,
+        authLoading,
+        authError,
+        clearAuthError,
+        enterTestMode,
+        exitTestMode,
+        signInWithGoogle,
+        signOutAccount,
+        refreshUserProfile,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth deve ser usado dentro de AuthProvider.');
+  }
+  return ctx;
+}

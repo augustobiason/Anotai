@@ -1,0 +1,675 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ClipboardPaste,
+  FileUp,
+  Loader2,
+  Sparkles,
+  Trash2,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import { useFinance } from '../../context/FinanceContext';
+import type { Modality, Transaction } from '../../types/finance';
+import {
+  allCatsOf,
+  applyRule,
+  catMap,
+  classify,
+  migrateRow,
+  MODS,
+} from '../../utils/financeRules';
+import { brl, dmy, dupId, isoOffset } from '../../utils/format';
+import {
+  bankFromOrg,
+  buildTxFromParsed,
+  decodeBuf,
+  extractPdfLines,
+  parseCsvGeneric,
+  parseFormat,
+  parseOFX,
+  parseSantanderPDF,
+  type ParsedRow,
+} from '../../utils/parsers';
+
+interface EntryModalProps {
+  initialTab?: 'ai' | 'file' | 'paste';
+  onClose: () => void;
+}
+
+interface AiPreviewItem {
+  id: number;
+  date: string;
+  desc: string;
+  cat: string;
+  val: number;
+  bank: string;
+  mod: Modality;
+  splitAmbos?: boolean;
+}
+
+export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClose }) => {
+  const {
+    allTransactions,
+    configs,
+    partnerLink,
+    addTransactions,
+    shareTransactionWithPartner,
+    showToast,
+  } = useFinance();
+
+  const [tab, setTab] = useState<'ai' | 'file' | 'paste'>(initialTab);
+  const [aiSharePartner, setAiSharePartner] = useState(false);
+
+  // Tab 1: AI Quick Entry
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiPreview, setAiPreview] = useState<AiPreviewItem[]>([]);
+
+  // Tab 2: File Import (PDF Santander, OFX, CSV)
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileStatus, setFileStatus] = useState('');
+  const [fileRows, setFileRows] = useState<ParsedRow[]>([]);
+  const [fileKind, setFileKind] = useState('');
+  const [fileBank, setFileBank] = useState('');
+  const [fileInvert, setFileInvert] = useState(false);
+
+  // Tab 3: Paste Extract
+  const formats = configs.formatos.formats;
+  const [pasteFormatId, setPasteFormatId] = useState<number>(formats[0]?.id || 1);
+  const [pasteText, setPasteText] = useState('');
+
+  const allCats = useMemo(() => allCatsOf(configs.categorias), [configs.categorias]);
+  const existingKeys = useMemo(() => new Set(allTransactions.map(dupId)), [allTransactions]);
+
+  const bankRanges = useMemo(() => {
+    const map: Record<string, { min: string; max: string; count: number }> = {};
+    allTransactions.forEach((r) => {
+      if (!r.bank) return;
+      if (!map[r.bank]) map[r.bank] = { min: r.date, max: r.date, count: 0 };
+      map[r.bank].count++;
+      if (r.date < map[r.bank].min) map[r.bank].min = r.date;
+      if (r.date > map[r.bank].max) map[r.bank].max = r.date;
+    });
+    return Object.entries(map).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+  }, [allTransactions]);
+
+  // --- AI Quick Entry ---
+  const handleAiParse = async () => {
+    const text = aiPrompt.trim();
+    if (!text) return;
+    setAiLoading(true);
+    setAiError('');
+    try {
+      const knownBanks = configs.formatos.formats.map((f) => f.name);
+      const res = await fetch('/api/gemini/quick-entry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          today: isoOffset(0),
+          yesterday: isoOffset(-1),
+          banks: knownBanks,
+          catsOut: configs.categorias.out,
+          catsIn: configs.categorias.inn,
+          catsNeutral: configs.categorias.neu,
+        }),
+      });
+      const json = (await res.json()) as {
+        items?: Array<{
+          date?: string;
+          desc?: string;
+          cat?: string;
+          val?: number;
+          amount?: number;
+          tipo?: 'out' | 'in' | 'neutral';
+          bank?: string;
+          mod?: string;
+          splitAmbos?: boolean;
+        }>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || 'Erro ao interpretar texto com IA.');
+      const items = Array.isArray(json.items) ? json.items : [];
+      if (!items.length) {
+        setAiError(
+          'Nenhum lançamento identificado. Tente informar descrição e valor (ex: "Uber 32,50 no Nubank").'
+        );
+        return;
+      }
+
+      const mapped: AiPreviewItem[] = items.map((it, idx) => {
+        const desc = String(it.desc || 'Lançamento').trim();
+        const bank = String(it.bank || '').trim();
+        const rawVal =
+          typeof it.val === 'number'
+            ? it.val
+            : it.tipo === 'in'
+              ? Math.abs(Number(it.amount || 0))
+              : it.tipo === 'neutral'
+                ? Math.abs(Number(it.amount || 0))
+                : -Math.abs(Number(it.amount || 0));
+        const val = Math.round(Number(rawVal || 0) * 100) / 100;
+        const sugCat = it.cat ? catMap(it.cat, configs.categorias.ren) : '';
+        const cat = allCats.includes(sugCat) ? sugCat : classify(desc, val, bank, configs.categorias);
+        const mod = (MODS.includes(it.mod as Modality) ? it.mod : '') as Modality;
+        return {
+          id: Date.now() + idx,
+          date: /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || '')) ? String(it.date) : isoOffset(0),
+          desc,
+          cat,
+          val,
+          bank,
+          mod,
+          splitAmbos: Boolean(it.splitAmbos),
+        };
+      });
+      if (partnerLink && mapped.some((m) => m.splitAmbos)) {
+        setAiSharePartner(true);
+      }
+      setAiPreview(mapped);
+    } catch (err) {
+      setAiError(
+        err instanceof Error ? err.message : 'Falha na comunicação com o servidor Gemini.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleConfirmAi = async () => {
+    if (!aiPreview.length) return;
+    const toAdd: Omit<Transaction, 'id'>[] = aiPreview.map((item) => {
+      const row: Transaction = migrateRow(
+        {
+          id: 0,
+          date: item.date,
+          bank: item.bank,
+          desc: item.desc,
+          cat: item.cat,
+          val: item.val,
+          mod: item.mod,
+          kind: '',
+          ign: false,
+          orig: item.desc,
+        },
+        configs.categorias.ren
+      );
+      applyRule(row, configs.regras.rules);
+      const { id: _id, ...rest } = row;
+      return rest;
+    });
+    const created = addTransactions(toAdd);
+    if (aiSharePartner && partnerLink) {
+      for (const tx of created) {
+        const half = Math.round((tx.val / 2) * 100) / 100;
+        const other = Math.round((tx.val - half) * 100) / 100;
+        await shareTransactionWithPartner(tx.id, tx.val, half, other);
+      }
+    }
+    showToast(`${created.length} lançamento(s) adicionado(s) com IA.`);
+    onClose();
+  };
+
+  // --- File Import ---
+  const processFile = async (file: File) => {
+    setFileBusy(true);
+    setFileStatus(`Lendo ${file.name}...`);
+    setFileRows([]);
+    try {
+      const buf = await file.arrayBuffer();
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.pdf')) {
+        const lines = await extractPdfLines(buf);
+        const res = parseSantanderPDF(lines, file.name);
+        setFileRows(res.rows);
+        setFileKind(res.kind);
+        setFileBank(res.bank);
+        setFileStatus(
+          res.rows.length
+            ? `${res.rows.length} lançamento(s) detectado(s) em ${res.kind}.`
+            : 'Nenhum lançamento encontrado neste PDF.'
+        );
+      } else {
+        const text = decodeBuf(buf);
+        if (lower.endsWith('.ofx') || /<OFX>/i.test(text)) {
+          const res = parseOFX(text);
+          setFileRows(res.rows);
+          setFileKind('OFX');
+          setFileBank(bankFromOrg(res.org, file.name));
+          setFileStatus(`${res.rows.length} lançamento(s) detectado(s) no OFX.`);
+        } else {
+          const res = parseCsvGeneric(text);
+          setFileRows(res.rows);
+          setFileKind('CSV');
+          setFileBank(bankFromOrg('', file.name));
+          setFileStatus(
+            res.rows.length
+              ? `${res.rows.length} lançamento(s) detectado(s) no CSV.`
+              : 'Não foi possível identificar as colunas Data, Descrição e Valor neste CSV.'
+          );
+        }
+      }
+    } catch (err) {
+      setFileStatus(err instanceof Error ? err.message : 'Erro ao processar arquivo.');
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const filePreviewMeta = useMemo(() => {
+    let dupCount = 0;
+    const mapped = fileRows.map((r) => {
+      const tx = buildTxFromParsed(r, {
+        overrideBank: fileBank.trim() || 'Importado',
+        invertSign: fileInvert,
+        catCfg: configs.categorias,
+        rules: configs.regras.rules,
+      });
+      const isDup = existingKeys.has(dupId(tx));
+      if (isDup) dupCount++;
+      return { tx, isDup };
+    });
+    return { mapped, dupCount, newCount: mapped.length - dupCount };
+  }, [fileRows, fileBank, fileInvert, configs, existingKeys]);
+
+  const handleConfirmFile = () => {
+    const newOnes = filePreviewMeta.mapped.filter((x) => !x.isDup).map((x) => x.tx);
+    if (!newOnes.length) {
+      showToast('Todos os lançamentos deste arquivo já existem no painel.');
+      return;
+    }
+    const created = addTransactions(newOnes);
+    showToast(`${created.length} lançamento(s) importado(s) de ${fileKind}.`);
+    onClose();
+  };
+
+  // --- Paste Import ---
+  const selectedFormat = formats.find((f) => f.id === pasteFormatId) || formats[0];
+
+  const handleConfirmPaste = () => {
+    if (!selectedFormat || !pasteText.trim()) {
+      showToast('Cole os dados do extrato antes de importar.');
+      return;
+    }
+    try {
+      const { rows, skipped } = parseFormat(selectedFormat, pasteText, configs.categorias);
+      if (!rows.length) {
+        showToast('Nenhum lançamento válido encontrado no texto colado.');
+        return;
+      }
+      const built = rows.map((r) =>
+        buildTxFromParsed(r, {
+          format: selectedFormat,
+          catCfg: configs.categorias,
+          rules: configs.regras.rules,
+        })
+      );
+      const unique = built.filter((tx) => !existingKeys.has(dupId(tx)));
+      if (!unique.length) {
+        showToast('Todos os lançamentos colados já constam no extrato.');
+        return;
+      }
+      const created = addTransactions(unique);
+      showToast(
+        `${created.length} lançamento(s) importado(s) (${selectedFormat.name})${skipped ? ` · ${skipped} linha(s) ignorada(s)` : ''}.`
+      );
+      onClose();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao interpretar extrato.');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Novo lançamento"
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="!m-0 !bg-none !p-0 text-lg font-semibold">Novo lançamento</h3>
+          <button type="button" onClick={onClose} className="icon-square-btn" aria-label="Fechar">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="seg">
+            <button type="button" aria-pressed={tab === 'ai'} onClick={() => setTab('ai')}>
+              <Sparkles size={13} />
+              <span>Lançamento Rápido (IA)</span>
+            </button>
+            <button type="button" aria-pressed={tab === 'file'} onClick={() => setTab('file')}>
+              <FileUp size={13} />
+              <span>Arquivo (.pdf, .ofx, .csv)</span>
+            </button>
+            <button type="button" aria-pressed={tab === 'paste'} onClick={() => setTab('paste')}>
+              <ClipboardPaste size={13} />
+              <span>Colar Extrato</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto pr-1">
+          {tab === 'ai' && (
+            <div className="space-y-3">
+              <p className="text-xs text-[var(--muted)]">
+                Descreva um ou mais gastos/receitas em texto livre. O assistente extrai valores,
+                datas, categorias e bancos automaticamente.
+              </p>
+              <textarea
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder='Ex: "Gastei 48,90 no mercado ontem no Pluxee e paguei 32 de Uber hoje no Nubank"'
+                className="pf-textarea min-h-[88px] font-sans"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-[var(--muted)]">
+                  {partnerLink ? (
+                    <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--foreground)]">
+                      <input
+                        type="checkbox"
+                        checked={aiSharePartner}
+                        onChange={(e) => setAiSharePartner(e.target.checked)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      <Users size={13} className="text-[var(--accent)]" />
+                      <span>Compartilhar 50/50 como Casal ({partnerLink.partnerName})</span>
+                    </label>
+                  ) : (
+                    <span>Importação direta na sua base pessoal</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={aiLoading || !aiPrompt.trim()}
+                  onClick={() => void handleAiParse()}
+                  className="btn btn-primary"
+                >
+                  {aiLoading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                  <span>{aiLoading ? 'Interpretando...' : 'Interpretar com IA'}</span>
+                </button>
+              </div>
+
+              {aiError && (
+                <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)]">
+                  {aiError}
+                </div>
+              )}
+
+              {aiPreview.length > 0 && (
+                <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
+                    Pré-visualização ({aiPreview.length})
+                  </div>
+                  <div className="space-y-2">
+                    {aiPreview.map((item) => (
+                      <div
+                        key={item.id}
+                        className="grid grid-cols-1 gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] p-2.5 sm:grid-cols-12 sm:items-center"
+                      >
+                        <input
+                          type="date"
+                          value={item.date}
+                          onChange={(e) =>
+                            setAiPreview((prev) =>
+                              prev.map((x) => (x.id === item.id ? { ...x, date: e.target.value } : x))
+                            )
+                          }
+                          className="pf-input sm:col-span-3 tabular-nums"
+                        />
+                        <input
+                          type="text"
+                          value={item.desc}
+                          onChange={(e) =>
+                            setAiPreview((prev) =>
+                              prev.map((x) => (x.id === item.id ? { ...x, desc: e.target.value } : x))
+                            )
+                          }
+                          className="pf-input sm:col-span-4"
+                        />
+                        <select
+                          value={item.cat}
+                          onChange={(e) =>
+                            setAiPreview((prev) =>
+                              prev.map((x) => (x.id === item.id ? { ...x, cat: e.target.value } : x))
+                            )
+                          }
+                          className="pf-select sm:col-span-3"
+                        >
+                          <option value="">Sem categoria</option>
+                          {allCats.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex items-center gap-1.5 sm:col-span-2">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={item.val}
+                            onChange={(e) =>
+                              setAiPreview((prev) =>
+                                prev.map((x) =>
+                                  x.id === item.id ? { ...x, val: Number(e.target.value) } : x
+                                )
+                              )
+                            }
+                            className="pf-input w-full font-mono-tabular tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setAiPreview((prev) => prev.filter((x) => x.id !== item.id))}
+                            className="icon-square-btn icon-square-btn--sm text-[var(--status-alert)]"
+                            aria-label="Remover item"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleConfirmAi()}
+                      className="btn btn-primary"
+                    >
+                      <Check size={14} />
+                      <span>Confirmar e adicionar ({aiPreview.length})</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'file' && (
+            <div className="space-y-3">
+              <div
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files[0];
+                  if (f) void processFile(f);
+                }}
+                className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[var(--radius-lg)] border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-6 text-center hover:border-[var(--accent)]"
+              >
+                <Upload size={22} className="text-[var(--accent)]" />
+                <div className="text-sm font-semibold">
+                  Selecione ou solte um PDF (Santander), OFX ou CSV
+                </div>
+                <div className="text-xs text-[var(--muted)]">
+                  Detecção automática de duplicados e classificação inteligente por regras
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.ofx,.csv,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void processFile(f);
+                  }}
+                />
+              </div>
+
+              {fileBusy && (
+                <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                  <Loader2 size={14} className="animate-spin text-[var(--accent)]" />
+                  <span>{fileStatus}</span>
+                </div>
+              )}
+
+              {!fileBusy && fileStatus && (
+                <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs">
+                  {fileStatus}
+                </div>
+              )}
+
+              {fileRows.length > 0 && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="text-xs font-medium text-[var(--muted)]">
+                      Banco
+                      <input
+                        type="text"
+                        value={fileBank}
+                        onChange={(e) => setFileBank(e.target.value)}
+                        className="pf-input mt-1 w-full"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 pt-4 text-xs font-medium sm:pt-5">
+                      <input
+                        type="checkbox"
+                        checked={fileInvert}
+                        onChange={(e) => setFileInvert(e.target.checked)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      <span>Inverter sinais (+/-)</span>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span>
+                      Novos:{' '}
+                      <strong className="text-[var(--status-ok)] tabular-nums">
+                        {filePreviewMeta.newCount}
+                      </strong>{' '}
+                      · Já existentes:{' '}
+                      <strong className="tabular-nums">{filePreviewMeta.dupCount}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={filePreviewMeta.newCount === 0}
+                      onClick={handleConfirmFile}
+                      className="btn btn-primary"
+                    >
+                      <Check size={14} />
+                      <span>Importar {filePreviewMeta.newCount} novo(s)</span>
+                    </button>
+                  </div>
+
+                  <div className="max-h-52 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border)]">
+                    <table className="pf-table w-full">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 92 }}>Data</th>
+                          <th>Descrição</th>
+                          <th style={{ width: 110 }}>Status</th>
+                          <th className="r" style={{ width: 100 }}>
+                            Valor
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filePreviewMeta.mapped.slice(0, 60).map((m, idx) => (
+                          <tr key={idx} className={m.isDup ? 'opacity-50' : ''}>
+                            <td className="tabular-nums">{dmy(m.tx.date)}</td>
+                            <td title={m.tx.desc}>{m.tx.desc}</td>
+                            <td>
+                              <span className={`bdg ${m.isDup ? '' : 'on'}`}>
+                                {m.isDup ? 'Já existe' : 'Novo'}
+                              </span>
+                            </td>
+                            <td className={`r ${m.tx.val < 0 ? 'neg' : 'pos'}`}>
+                              {brl(m.tx.val)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'paste' && (
+            <div className="space-y-3">
+              {bankRanges.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {bankRanges.map(([b, info]) => (
+                    <span key={b} className="tag tabular-nums">
+                      <strong>{b}:</strong> {dmy(info.min)} – {dmy(info.max)} ({info.count})
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="text-xs font-medium text-[var(--muted)]">
+                  Formato do Banco
+                  <select
+                    value={pasteFormatId}
+                    onChange={(e) => setPasteFormatId(Number(e.target.value))}
+                    className="pf-select mt-1 w-full"
+                  >
+                    {formats.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} ({f.mode})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-end text-xs text-[var(--muted)] pb-2">
+                  Configurável em Configurações → Bancos
+                </div>
+              </div>
+
+              <textarea
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder="Cole aqui as linhas do extrato ou CSV..."
+                className="pf-textarea min-h-[150px]"
+              />
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmPaste}
+                  disabled={!pasteText.trim()}
+                  className="btn btn-primary"
+                >
+                  <Check size={14} />
+                  <span>Processar e adicionar</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

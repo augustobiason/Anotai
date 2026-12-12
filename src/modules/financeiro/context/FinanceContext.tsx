@@ -1,0 +1,801 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { auth, FIREBASE_CONFIGURED } from '../../../lib/firebase';
+import { useAuth } from '../../../context/AuthContext';
+import { useAnotai as useHostAnotai } from '../../../context/AnotaiContext';
+import { SANDBOX_TEST_UID } from '../../../utils/rbac';
+import type {
+  ConfigKey,
+  ConfigStoreMap,
+  FinanceUser,
+  PartnerLink,
+  SharedExpenseRef,
+  SyncStatus,
+  ThemePreference,
+  ToastState,
+  Transaction,
+  UserRole,
+} from '../types/finance';
+import {
+  FinanceIdbStore,
+  createDefaultConfigs,
+  createDefaultSyncMeta,
+  createSandboxDemoIncomingShares,
+  type SyncMetaRecord,
+} from '../storage/idbStore';
+import {
+  buildShareRefPayload,
+  publishEmailLookupIndex,
+  pullUserFinanceFromFirestore,
+  pushIndividualConfigToFirestore,
+  pushTransactionsBatchToFirestore,
+  resolvePartnerByEmailOrUid,
+  respondIncomingShareRef,
+  subscribeIncomingShares,
+  testFinanceFirestoreConnection,
+  upsertPunctualShareRef,
+} from '../services/firestoreSync';
+import { nowHM } from '../utils/format';
+import { migrateRow } from '../utils/financeRules';
+
+interface FinanceContextValue {
+  user: FinanceUser;
+  role: UserRole;
+  realRole: UserRole;
+  isTestMode: boolean;
+  ready: boolean;
+  dbName: string;
+
+  // Theme (unified with host Anotaí)
+  theme: ThemePreference;
+  isDark: boolean;
+  setTheme: (pref: ThemePreference) => void;
+  toggleTheme: () => void;
+
+  // Partner & Punctual Sharing
+  partnerLink: PartnerLink | null;
+  incomingShares: SharedExpenseRef[];
+  savePartnerLink: (emailOrUid: string) => Promise<void>;
+  clearPartnerLink: () => Promise<void>;
+  shareTransactionWithPartner: (
+    txId: number,
+    totalVal: number,
+    myVal: number,
+    partnerVal: number
+  ) => Promise<void>;
+  validateIncomingShare: (
+    shareId: string,
+    decision: 'accept' | 'reject',
+    customPartnerVal?: number
+  ) => Promise<void>;
+
+  // Data (Unified Single User Ledger)
+  allTransactions: Transaction[];
+  configs: ConfigStoreMap;
+  syncStatus: SyncStatus;
+  toast: ToastState | null;
+  dismissToast: () => void;
+  showToast: (message: string, undo?: () => void) => void;
+
+  // Data mutations (Local-First IDB + background Firestore sync when !isTestMode)
+  replaceTransactions: (nextRows: Transaction[], changedIds?: number[]) => void;
+  addTransactions: (rowsToAdd: Omit<Transaction, 'id'>[]) => Transaction[];
+  updateTransaction: (id: number, patch: Partial<Transaction>) => void;
+  deleteTransaction: (id: number) => void;
+  bulkUpdateTransactions: (ids: Set<number>, updater: (tx: Transaction) => Transaction) => void;
+  updateConfig: <K extends ConfigKey>(key: K, value: ConfigStoreMap[K]) => void;
+  resetSandboxData: () => Promise<void>;
+  clearLocalCache: () => Promise<void>;
+  syncNow: () => Promise<void>;
+
+  // Navigation & Auth Integration
+  navigateToAnotai: () => void;
+  signOut: () => Promise<void>;
+  connectGoogleAccount: () => Promise<void>;
+  previewRoleOverride: UserRole | null;
+  setPreviewRoleOverride: (role: UserRole | null) => void;
+  switchTestMode: (nextTestMode: boolean) => void;
+}
+
+const FinanceContext = createContext<FinanceContextValue | null>(null);
+
+const FALLBACK_USER: FinanceUser = {
+  uid: SANDBOX_TEST_UID,
+  email: 'sandbox@anotai.local',
+  displayName: 'Modo de Teste (Sandbox)',
+};
+
+export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    user: authUser,
+    userProfile,
+    isTestMode,
+    enterTestMode,
+    exitTestMode,
+    signInWithGoogle,
+    signOutAccount,
+  } = useAuth();
+  const {
+    theme: hostTheme,
+    resolvedTheme,
+    setTheme: setHostTheme,
+    toggleTheme: toggleHostTheme,
+    setActiveModule,
+  } = useHostAnotai();
+
+  const effectiveUser: FinanceUser = useMemo(() => {
+    if (!authUser) return FALLBACK_USER;
+    return {
+      uid: authUser.uid,
+      email: authUser.email || '',
+      displayName: authUser.displayName || authUser.email || 'Conta pessoal',
+    };
+  }, [authUser]);
+
+  const realRole: UserRole = userProfile?.role ?? (isTestMode ? 'admin' : 'finance_only');
+  const [previewRoleOverride, setPreviewRoleOverride] = useState<UserRole | null>(null);
+  const role: UserRole =
+    realRole === 'admin' && previewRoleOverride ? previewRoleOverride : realRole;
+
+  useEffect(() => {
+    if (realRole !== 'admin' && previewRoleOverride !== null) {
+      setPreviewRoleOverride(null);
+    }
+  }, [realRole, previewRoleOverride]);
+
+  const [incomingShares, setIncomingShares] = useState<SharedExpenseRef[]>([]);
+  const [ready, setReady] = useState<boolean>(false);
+
+  const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
+  const [configs, setConfigs] = useState<ConfigStoreMap>(createDefaultConfigs);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>({
+    state: isTestMode ? 'sandbox' : 'local',
+    message: isTestMode ? 'Modo Sandbox isolado' : 'Local-First (IndexedDB)',
+    lastSyncedAt: '',
+  });
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const storeRef = useRef<FinanceIdbStore | null>(null);
+  const syncMetaRef = useRef<SyncMetaRecord>(createDefaultSyncMeta());
+  const knownDocIdsRef = useRef<Set<string>>(new Set());
+  const unsubSharesRef = useRef<(() => void) | null>(null);
+  const pushTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const syncingRef = useRef<boolean>(false);
+
+  const txStateRef = useRef<Transaction[]>([]);
+  const cfgStateRef = useRef<ConfigStoreMap>(configs);
+  txStateRef.current = allTransactions;
+  cfgStateRef.current = configs;
+
+  const partnerLink: PartnerLink | null = configs.partner?.partnerLink ?? null;
+
+  const theme: ThemePreference = hostTheme === 'system' ? 'auto' : hostTheme;
+  const isDark = resolvedTheme === 'dark';
+
+  const setTheme = useCallback(
+    (pref: ThemePreference) => {
+      setHostTheme(pref === 'auto' ? 'system' : pref);
+    },
+    [setHostTheme]
+  );
+
+  const showToast = useCallback((message: string, undo?: () => void) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), message, undo });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, undo ? 9000 : 4500);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast(null);
+  }, []);
+
+  const flushPush = useCallback(async () => {
+    if (isTestMode || !FIREBASE_CONFIGURED || !effectiveUser.uid || syncingRef.current) return;
+    if (!auth.currentUser || auth.currentUser.uid !== effectiveUser.uid) return;
+    if (!auth.currentUser.emailVerified) return;
+
+    const meta = syncMetaRef.current;
+    const hasDirty =
+      meta.dirtyConfigs.length > 0 ||
+      meta.dirtyTxIds.length > 0 ||
+      meta.deletedTxIds.length > 0;
+
+    if (!hasDirty) return;
+
+    syncingRef.current = true;
+    setSyncStatus((prev) => ({ ...prev, state: 'syncing', message: 'Sincronizando...' }));
+    try {
+      for (const cfgKey of [...meta.dirtyConfigs]) {
+        await pushIndividualConfigToFirestore(
+          effectiveUser.uid,
+          cfgKey,
+          cfgStateRef.current[cfgKey],
+          isTestMode
+        );
+        meta.dirtyConfigs = meta.dirtyConfigs.filter((k) => k !== cfgKey);
+      }
+
+      const dirtyIdSet = new Set(meta.dirtyTxIds);
+      const upsertRows = txStateRef.current.filter((r) => dirtyIdSet.has(r.id));
+      const deleteIds = meta.deletedTxIds.map((id) => ({ id }));
+
+      if (upsertRows.length || deleteIds.length) {
+        await pushTransactionsBatchToFirestore(effectiveUser.uid, isTestMode, {
+          upsertRows,
+          deleteIds,
+          knownDocIds: knownDocIdsRef.current,
+        });
+      }
+
+      meta.dirtyTxIds = [];
+      meta.deletedTxIds = [];
+      const ts = nowHM();
+      meta.lastSyncedAt = ts;
+      await storeRef.current?.saveSyncMeta(meta);
+      setSyncStatus({ state: 'ok', message: `Firestore OK (${ts})`, lastSyncedAt: ts });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao sincronizar com Firestore';
+      setSyncStatus({
+        state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error',
+        message: msg,
+        lastSyncedAt: meta.lastSyncedAt || '',
+      });
+    } finally {
+      syncingRef.current = false;
+    }
+  }, [isTestMode, effectiveUser.uid]);
+
+  const schedulePush = useCallback(() => {
+    if (isTestMode || !FIREBASE_CONFIGURED) return;
+    if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
+    pushTimerRef.current = window.setTimeout(() => {
+      void flushPush();
+    }, 600);
+  }, [isTestMode, flushPush]);
+
+  const syncFromCloud = useCallback(async () => {
+    if (isTestMode || !FIREBASE_CONFIGURED || !effectiveUser.uid) return;
+    if (!auth.currentUser || auth.currentUser.uid !== effectiveUser.uid) return;
+
+    setSyncStatus((prev) => ({ ...prev, state: 'syncing', message: 'Sincronizando...' }));
+    try {
+      await testFinanceFirestoreConnection();
+      if (auth.currentUser.emailVerified && effectiveUser.email) {
+        await publishEmailLookupIndex(
+          effectiveUser.uid,
+          effectiveUser.email,
+          effectiveUser.displayName,
+          isTestMode
+        );
+      }
+
+      const cloudData = await pullUserFinanceFromFirestore(effectiveUser.uid, isTestMode);
+      const meta = syncMetaRef.current;
+
+      if (cloudData) {
+        knownDocIdsRef.current = cloudData.existingDocIds;
+        const nextConfigs = { ...cfgStateRef.current };
+        for (const [k, v] of Object.entries(cloudData.configs) as Array<
+          [ConfigKey, ConfigStoreMap[ConfigKey]]
+        >) {
+          if (!meta.dirtyConfigs.includes(k) && v) {
+            (nextConfigs as unknown as Record<string, unknown>)[k] = v;
+            await storeRef.current?.saveConfig(k, v);
+          }
+        }
+        setConfigs(nextConfigs);
+
+        if (
+          cloudData.transactions.length > 0 &&
+          meta.dirtyTxIds.length === 0 &&
+          meta.deletedTxIds.length === 0
+        ) {
+          await storeRef.current?.replaceAllTransactions(cloudData.transactions);
+        }
+      }
+
+      const reloaded = await storeRef.current?.loadAll();
+      if (reloaded) {
+        setAllTransactions(reloaded.transactions);
+      }
+
+      const ts = nowHM();
+      meta.lastSyncedAt = ts;
+      await storeRef.current?.saveSyncMeta(meta);
+      setSyncStatus({ state: 'ok', message: `Firestore OK (${ts})`, lastSyncedAt: ts });
+
+      await flushPush();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Modo offline local';
+      setSyncStatus({
+        state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error',
+        message: msg,
+        lastSyncedAt: syncMetaRef.current.lastSyncedAt || '',
+      });
+    }
+  }, [isTestMode, effectiveUser.uid, effectiveUser.email, effectiveUser.displayName, flushPush]);
+
+  useEffect(() => {
+    let active = true;
+    setReady(false);
+
+    if (unsubSharesRef.current) {
+      unsubSharesRef.current();
+      unsubSharesRef.current = null;
+    }
+    if (storeRef.current) {
+      storeRef.current.close();
+      storeRef.current = null;
+    }
+
+    const store = new FinanceIdbStore(effectiveUser.uid, isTestMode);
+    storeRef.current = store;
+    knownDocIdsRef.current = new Set();
+
+    (async () => {
+      await store.open();
+      const loaded = await store.loadAll();
+      if (!active) return;
+
+      syncMetaRef.current = loaded.meta;
+      setAllTransactions(loaded.transactions);
+      setConfigs(loaded.configs);
+
+      if (isTestMode) {
+        if (!loaded.configs.partner?.partnerLink) {
+          const demoPartner: PartnerLink = {
+            partnerUid: 'casal-sandbox',
+            partnerEmail: 'casal@anotai.app',
+            partnerName: 'Casal (Demo)',
+          };
+          const updatedPartnerCfg = { partnerLink: demoPartner };
+          await store.saveConfig('partner', updatedPartnerCfg);
+          if (active) {
+            setConfigs((prev) => ({ ...prev, partner: updatedPartnerCfg }));
+          }
+        }
+        setIncomingShares(createSandboxDemoIncomingShares(effectiveUser.uid));
+        setSyncStatus({
+          state: 'sandbox',
+          message: 'Modo Sandbox (IndexedDB isolado · sem gravação na nuvem)',
+          lastSyncedAt: '',
+        });
+        setReady(true);
+        return;
+      }
+
+      setIncomingShares([]);
+      setSyncStatus({
+        state: 'local',
+        message: 'Local-First (IndexedDB)',
+        lastSyncedAt: loaded.meta.lastSyncedAt || '',
+      });
+      setReady(true);
+
+      await syncFromCloud();
+
+      if (active && FIREBASE_CONFIGURED && auth.currentUser?.uid === effectiveUser.uid) {
+        unsubSharesRef.current = subscribeIncomingShares(effectiveUser.uid, false, (items) => {
+          setIncomingShares(items);
+        });
+      }
+    })().catch((err) => {
+      console.error('Erro ao iniciar armazenamento IndexedDB financeiro:', err);
+      if (active) setReady(true);
+    });
+
+    return () => {
+      active = false;
+      if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
+      if (unsubSharesRef.current) {
+        unsubSharesRef.current();
+        unsubSharesRef.current = null;
+      }
+      store.close();
+    };
+  }, [effectiveUser.uid, isTestMode, syncFromCloud]);
+
+  const persistTransactions = useCallback(
+    (nextRows: Transaction[], dirtyIds: number[], deletedIds: number[] = []) => {
+      const sorted = [...nextRows].sort((a, b) =>
+        a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id
+      );
+      setAllTransactions(sorted);
+      void storeRef.current?.replaceAllTransactions(sorted);
+
+      if (!isTestMode) {
+        const meta = syncMetaRef.current;
+        for (const id of dirtyIds) {
+          if (!meta.dirtyTxIds.includes(id)) meta.dirtyTxIds.push(id);
+        }
+        for (const delId of deletedIds) {
+          meta.dirtyTxIds = meta.dirtyTxIds.filter((x) => x !== delId);
+          if (!meta.deletedTxIds.includes(delId)) meta.deletedTxIds.push(delId);
+        }
+        void storeRef.current?.saveSyncMeta(meta);
+        schedulePush();
+      }
+    },
+    [isTestMode, schedulePush]
+  );
+
+  const replaceTransactions = useCallback(
+    (nextRows: Transaction[], changedIds?: number[]) => {
+      const ids = changedIds || nextRows.map((r) => r.id);
+      const prevIds = new Set(allTransactions.map((r) => r.id));
+      const nextIdSet = new Set(nextRows.map((r) => r.id));
+      const deletedIds = allTransactions
+        .filter((r) => prevIds.has(r.id) && !nextIdSet.has(r.id))
+        .map((r) => r.id);
+      persistTransactions(nextRows, ids, deletedIds);
+    },
+    [allTransactions, persistTransactions]
+  );
+
+  const addTransactions = useCallback(
+    (rowsToAdd: Omit<Transaction, 'id'>[]): Transaction[] => {
+      let maxId = allTransactions.reduce((mx, r) => Math.max(mx, r.id), 0);
+      const created: Transaction[] = rowsToAdd.map((r) => {
+        maxId += 1;
+        return migrateRow(
+          {
+            ...r,
+            id: maxId,
+            ownerId: effectiveUser.uid,
+          },
+          configs.categorias.ren
+        );
+      });
+      const next = [...allTransactions, ...created];
+      persistTransactions(
+        next,
+        created.map((c) => c.id)
+      );
+      return created;
+    },
+    [allTransactions, effectiveUser.uid, configs.categorias.ren, persistTransactions]
+  );
+
+  const updateTransaction = useCallback(
+    (id: number, patch: Partial<Transaction>) => {
+      const existing = allTransactions.find((r) => r.id === id);
+      if (!existing) return;
+      const updated = migrateRow(
+        {
+          ...existing,
+          ...patch,
+        },
+        configs.categorias.ren
+      );
+      const next = allTransactions.map((r) => (r.id === id ? updated : r));
+      persistTransactions(next, [id], []);
+    },
+    [allTransactions, configs.categorias.ren, persistTransactions]
+  );
+
+  const deleteTransaction = useCallback(
+    (id: number) => {
+      const target = allTransactions.find((r) => r.id === id);
+      if (!target) return;
+      const snapshot = { ...target };
+      const next = allTransactions.filter((r) => r.id !== id);
+      persistTransactions(next, [], [id]);
+      showToast(`Excluído: ${target.desc}`, () => {
+        const restored = [...txStateRef.current, snapshot];
+        persistTransactions(restored, [snapshot.id], []);
+      });
+    },
+    [allTransactions, persistTransactions, showToast]
+  );
+
+  const bulkUpdateTransactions = useCallback(
+    (ids: Set<number>, updater: (tx: Transaction) => Transaction) => {
+      const changed: number[] = [];
+      const next = allTransactions.map((r) => {
+        if (!ids.has(r.id)) return r;
+        const updated = migrateRow(updater({ ...r }), configs.categorias.ren);
+        changed.push(r.id);
+        return updated;
+      });
+      persistTransactions(next, changed, []);
+    },
+    [allTransactions, configs.categorias.ren, persistTransactions]
+  );
+
+  const updateConfig = useCallback(
+    <K extends ConfigKey>(key: K, value: ConfigStoreMap[K]) => {
+      setConfigs((prev) => ({ ...prev, [key]: value }));
+      void storeRef.current?.saveConfig(key, value);
+      if (!isTestMode) {
+        const meta = syncMetaRef.current;
+        if (!meta.dirtyConfigs.includes(key)) meta.dirtyConfigs.push(key);
+        void storeRef.current?.saveSyncMeta(meta);
+        schedulePush();
+      }
+    },
+    [isTestMode, schedulePush]
+  );
+
+  const savePartnerLink = useCallback(
+    async (emailOrUid: string) => {
+      const resolved = await resolvePartnerByEmailOrUid(emailOrUid, effectiveUser.uid, isTestMode);
+      if (!resolved) {
+        throw new Error(
+          'Usuário não encontrado. Peça para o Casal acessar o aplicativo ao menos uma vez ou informe o UID.'
+        );
+      }
+      updateConfig('partner', { partnerLink: resolved });
+      showToast(`Casal vinculado: ${resolved.partnerName}`);
+    },
+    [effectiveUser.uid, isTestMode, updateConfig, showToast]
+  );
+
+  const clearPartnerLink = useCallback(async () => {
+    updateConfig('partner', { partnerLink: null });
+    showToast('Vínculo do Casal removido.');
+  }, [updateConfig, showToast]);
+
+  const shareTransactionWithPartner = useCallback(
+    async (txId: number, totalVal: number, myVal: number, partnerVal: number) => {
+      if (!partnerLink) {
+        throw new Error('Vincule primeiro o e-mail/UID do Casal em Configurações.');
+      }
+      const tx = txStateRef.current.find((r) => r.id === txId);
+      if (!tx) return;
+      const wasAlreadyShared = Boolean(tx.sharedWith);
+      const sharePayload = buildShareRefPayload({
+        tx,
+        sender: effectiveUser,
+        partner: partnerLink,
+        totalVal,
+        myVal,
+        partnerVal,
+      });
+
+      const updatedTx: Transaction = {
+        ...tx,
+        val: Math.round(myVal * 100) / 100,
+        sharedWith: {
+          shareId: sharePayload.shareId,
+          partnerUid: partnerLink.partnerUid,
+          partnerEmail: partnerLink.partnerEmail,
+          partnerName: partnerLink.partnerName,
+          totalVal: sharePayload.totalVal,
+          myVal: sharePayload.senderVal,
+          partnerVal: sharePayload.partnerVal,
+          status: 'pending',
+        },
+      };
+      const next = txStateRef.current.map((r) => (r.id === txId ? updatedTx : r));
+      persistTransactions(next, [txId], []);
+
+      if (!isTestMode) {
+        await upsertPunctualShareRef(sharePayload, false, wasAlreadyShared);
+      }
+      showToast(`Referência enviada para validação de ${partnerLink.partnerName}.`);
+    },
+    [partnerLink, effectiveUser, isTestMode, persistTransactions, showToast]
+  );
+
+  const validateIncomingShare = useCallback(
+    async (shareId: string, decision: 'accept' | 'reject', customPartnerVal?: number) => {
+      const target = incomingShares.find((s) => s.shareId === shareId);
+      if (!target) return;
+
+      if (decision === 'reject') {
+        if (!isTestMode) {
+          await respondIncomingShareRef(
+            effectiveUser.uid,
+            shareId,
+            {
+              status: 'rejected',
+              partnerVal: target.partnerVal,
+              senderVal: target.senderVal,
+              importedTxId: 0,
+            },
+            false
+          );
+        } else {
+          setIncomingShares((prev) =>
+            prev.map((s) => (s.shareId === shareId ? { ...s, status: 'rejected' } : s))
+          );
+        }
+        showToast('Referência compartilhada recusada.');
+        return;
+      }
+
+      const finalPartnerVal =
+        typeof customPartnerVal === 'number' && Number.isFinite(customPartnerVal)
+          ? Math.round(customPartnerVal * 100) / 100
+          : target.partnerVal;
+      const isAdjusted = Math.abs(finalPartnerVal - target.partnerVal) >= 0.01;
+      const newSenderVal = isAdjusted
+        ? Math.round((target.totalVal - finalPartnerVal) * 100) / 100
+        : target.senderVal;
+
+      let importedId = target.importedTxId || 0;
+      const existingImported = importedId
+        ? txStateRef.current.find((t) => t.id === importedId)
+        : undefined;
+
+      if (existingImported) {
+        updateTransaction(existingImported.id, { val: finalPartnerVal });
+      } else {
+        const created = addTransactions([
+          {
+            date: target.date,
+            bank: target.bank || 'Casal',
+            desc: target.desc,
+            cat: target.cat,
+            val: finalPartnerVal,
+            mod: target.mod,
+            kind: '',
+            ign: false,
+            orig: target.desc,
+            shareRefId: target.shareId,
+          },
+        ]);
+        importedId = created[0]?.id || 0;
+      }
+
+      const nextStatus = isAdjusted ? 'adjusted' : 'accepted';
+      if (!isTestMode) {
+        await respondIncomingShareRef(
+          effectiveUser.uid,
+          shareId,
+          {
+            status: nextStatus,
+            partnerVal: finalPartnerVal,
+            senderVal: newSenderVal,
+            importedTxId: importedId,
+          },
+          false
+        );
+      } else {
+        setIncomingShares((prev) =>
+          prev.map((s) =>
+            s.shareId === shareId
+              ? {
+                  ...s,
+                  status: nextStatus,
+                  partnerVal: finalPartnerVal,
+                  senderVal: newSenderVal,
+                  importedTxId: importedId,
+                }
+              : s
+          )
+        );
+      }
+      showToast(
+        isAdjusted
+          ? 'Valor ajustado e lançamento adicionado ao seu painel.'
+          : 'Lançamento compartilhado validado e adicionado ao seu painel.'
+      );
+    },
+    [incomingShares, isTestMode, effectiveUser.uid, addTransactions, updateTransaction, showToast]
+  );
+
+  const resetSandboxData = useCallback(async () => {
+    if (!isTestMode || !storeRef.current) return;
+    await storeRef.current.clearFinanceStores();
+    storeRef.current.close();
+    await storeRef.current.open();
+    const reloaded = await storeRef.current.loadAll();
+    setAllTransactions(reloaded.transactions);
+    setConfigs(reloaded.configs);
+    setIncomingShares(createSandboxDemoIncomingShares(effectiveUser.uid));
+    showToast('Dados de demonstração do Modo Sandbox restaurados.');
+  }, [isTestMode, effectiveUser.uid, showToast]);
+
+  const clearLocalCache = useCallback(async () => {
+    if (storeRef.current) {
+      await storeRef.current.clearFinanceStores();
+    }
+    setAllTransactions([]);
+    const defaults = createDefaultConfigs();
+    setConfigs(defaults);
+    syncMetaRef.current = createDefaultSyncMeta();
+    showToast('Dados financeiros locais no IndexedDB foram zerados.');
+  }, [showToast]);
+
+  const navigateToAnotai = useCallback(() => {
+    if (role !== 'admin') return;
+    setActiveModule('inicio');
+  }, [role, setActiveModule]);
+
+  const signOut = useCallback(async () => {
+    if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
+    if (unsubSharesRef.current) {
+      unsubSharesRef.current();
+      unsubSharesRef.current = null;
+    }
+
+    setAllTransactions([]);
+    setConfigs(createDefaultConfigs());
+    setIncomingShares([]);
+    setToast(null);
+    knownDocIdsRef.current = new Set();
+    syncMetaRef.current = createDefaultSyncMeta();
+
+    if (storeRef.current) {
+      storeRef.current.close();
+      storeRef.current = null;
+    }
+
+    await signOutAccount();
+  }, [signOutAccount]);
+
+  const connectGoogleAccount = useCallback(async () => {
+    await signInWithGoogle();
+  }, [signInWithGoogle]);
+
+  const switchTestMode = useCallback(
+    (nextTestMode: boolean) => {
+      if (realRole !== 'admin') return;
+      if (nextTestMode) {
+        enterTestMode();
+      } else {
+        void exitTestMode();
+      }
+    },
+    [realRole, enterTestMode, exitTestMode]
+  );
+
+  const dbName =
+    storeRef.current?.name || (isTestMode ? 'anotai_sandbox_db' : `anotai_local_${effectiveUser.uid}`);
+
+  return (
+    <FinanceContext.Provider
+      value={{
+        user: effectiveUser,
+        role,
+        realRole,
+        isTestMode,
+        ready,
+        dbName,
+        theme,
+        isDark,
+        setTheme,
+        toggleTheme: toggleHostTheme,
+        partnerLink,
+        incomingShares,
+        savePartnerLink,
+        clearPartnerLink,
+        shareTransactionWithPartner,
+        validateIncomingShare,
+        allTransactions,
+        configs,
+        syncStatus,
+        toast,
+        dismissToast,
+        showToast,
+        replaceTransactions,
+        addTransactions,
+        updateTransaction,
+        deleteTransaction,
+        bulkUpdateTransactions,
+        updateConfig,
+        resetSandboxData,
+        clearLocalCache,
+        syncNow: syncFromCloud,
+        navigateToAnotai,
+        signOut,
+        connectGoogleAccount,
+        previewRoleOverride,
+        setPreviewRoleOverride,
+        switchTestMode,
+      }}
+    >
+      {children}
+    </FinanceContext.Provider>
+  );
+};
+
+export function useFinance(): FinanceContextValue {
+  const ctx = useContext(FinanceContext);
+  if (!ctx) throw new Error('useFinance must be used inside FinanceProvider');
+  return ctx;
+}

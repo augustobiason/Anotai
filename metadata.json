@@ -1,0 +1,8 @@
+{
+  "name": "Anotaí (+financeiro)",
+  "description": "Central pessoal local-first de planejamento, conhecimento, captura rápida e apoio à decisão.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

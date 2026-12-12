@@ -1,0 +1,598 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-isolated root workspace profile and RBAC gate (readable by owner or admin).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "finance_only"] },
+        "modules": { "type": "array" },
+        "lastDeviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "lastDeviceLabel": { "type": "string", "maxLength": 120 },
+        "schemaVersion": { "type": "integer" },
+        "lastSyncedClientAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "email", "displayName", "role", "modules", "lastDeviceId", "lastDeviceLabel", "schemaVersion", "lastSyncedClientAt", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly owner-only split collection isolating user PII such as email.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "email", "createdAt", "updatedAt"]
+    },
+    "WorkspaceConfig": {
+      "title": "WorkspaceConfig",
+      "description": "Synchronized personal workspace preferences and encrypted vault key-wrapping metadata (never plaintext passwords or raw DEK).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "aiAutonomyLevel": { "type": "integer", "enum": [1, 2, 3, 4] },
+        "hasVault": { "type": "boolean" },
+        "vaultMetadata": { "type": "object", "description": "Optional AES-256-GCM PBKDF2 wrapped-key metadata or null." },
+        "dashboardConfig": { "type": "array", "description": "Ordered dashboard block visibility (max 20 entries)." },
+        "alertPreferences": { "type": "object" },
+        "financeHookConfig": { "type": "object" },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "aiAutonomyLevel", "hasVault", "vaultMetadata", "dashboardConfig", "alertPreferences", "financeHookConfig", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudRecord": {
+      "title": "CloudRecord",
+      "description": "Individual knowledge record. Records with privacyLevel='sensivel' MUST have isEncrypted=true and a sealed AES-256-GCM envelope.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordType": { "type": "string", "enum": ["entrada", "acao", "ideia", "nota", "referencia", "decisao", "oportunidade", "compromisso"] },
+        "title": { "type": "string", "maxLength": 500 },
+        "content": { "type": "string", "maxLength": 60000 },
+        "areaIds": { "type": "array" },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "frontName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["ativo", "concluido", "aguardando", "arquivado"] },
+        "epistemicType": { "type": "string", "enum": ["nao_definido", "fato", "interpretacao", "opiniao", "hipotese", "proposta"] },
+        "privacyLevel": { "type": "string", "enum": ["pessoal", "restrito", "sensivel"] },
+        "isEncrypted": { "type": "boolean" },
+        "encryptedPayload": { "type": "object" },
+        "tags": { "type": "array" },
+        "sourceUrl": { "type": "string", "maxLength": 2048 },
+        "sourceLabel": { "type": "string", "maxLength": 200 },
+        "attachments": { "type": "array" },
+        "linkedRecordIds": { "type": "array" },
+        "opportunityMeta": { "type": "object" },
+        "isFlexible": { "type": "boolean" },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "scheduledTime": { "type": "string", "maxLength": 10 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "integer" },
+        "archivedAt": { "type": "string", "maxLength": 40 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "recordType", "title", "content", "areaIds", "projectId", "frontName", "status", "epistemicType", "privacyLevel", "isEncrypted", "encryptedPayload", "tags", "sourceUrl", "sourceLabel", "attachments", "linkedRecordIds", "opportunityMeta", "isFlexible", "scheduledDate", "scheduledTime", "dueDate", "deviceId", "version", "archivedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudArea": {
+      "title": "CloudArea",
+      "description": "Life area organizing objectives, projects, and records.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "icon": { "type": "string", "enum": ["user", "briefcase", "newspaper", "heart", "book", "wallet", "compass", "layers", "landmark", "folder", "target", "pen", "home", "users", "utensils", "coffee", "leaf", "sun", "dumbbell", "stethoscope", "dog", "graduation", "brain", "code", "cpu", "chart", "piggy", "scale", "building", "lightbulb", "music", "camera", "film", "mic", "palette", "globe", "plane", "car", "map", "calendar", "shield", "wrench"] },
+        "order": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "name", "description", "icon", "order", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudObjective": {
+      "title": "CloudObjective",
+      "description": "Personal objective linked to life areas and projects.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "purpose": { "type": "string", "maxLength": 2000 },
+        "areaIds": { "type": "array" },
+        "horizon": { "type": "string", "enum": ["curto", "medio", "longo", "continuo"] },
+        "status": { "type": "string", "enum": ["em_desenvolvimento", "aguardando", "pausado", "concluido", "arquivado"] },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "progressMode": { "type": "string", "enum": ["auto", "manual"] },
+        "manualProgress": { "type": "number" },
+        "indicatorLabel": { "type": "string", "maxLength": 200 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "title", "purpose", "areaIds", "horizon", "status", "targetDate", "progressMode", "manualProgress", "indicatorLabel", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudProject": {
+      "title": "CloudProject",
+      "description": "Simple, complex, or continuous personal project.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "purpose": { "type": "string", "maxLength": 2000 },
+        "areaIds": { "type": "array" },
+        "objectiveId": { "type": "string", "maxLength": 128 },
+        "mode": { "type": "string", "enum": ["simples", "complexo", "continuo"] },
+        "status": { "type": "string", "enum": ["em_desenvolvimento", "aguardando", "pausado", "concluido", "arquivado"] },
+        "nextAction": { "type": "string", "maxLength": 500 },
+        "fronts": { "type": "array" },
+        "isFeatured": { "type": "boolean" },
+        "requiresEpistemicTag": { "type": "boolean" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "slug", "name", "purpose", "areaIds", "objectiveId", "mode", "status", "nextAction", "fronts", "isFeatured", "requiresEpistemicTag", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudMilestone": {
+      "title": "CloudMilestone",
+      "description": "Ordered project milestone.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "frontName": { "type": "string", "maxLength": 120 },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "order": { "type": "integer" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "projectId", "title", "description", "frontName", "targetDate", "completed", "completedAt", "order", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudHabit": {
+      "title": "CloudHabit",
+      "description": "Non-punitive personal habit definition.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "areaId": { "type": "string", "maxLength": 128 },
+        "cadence": { "type": "string", "enum": ["diario", "semanal"] },
+        "targetPerWeek": { "type": "integer" },
+        "preferredPeriod": { "type": "string", "enum": ["manha", "tarde", "noite", "qualquer"] },
+        "paused": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "name", "description", "areaId", "cadence", "targetPerWeek", "preferredPeriod", "paused", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudHabitLog": {
+      "title": "CloudHabitLog",
+      "description": "Gentle completion record for a habit on a YYYY-MM-DD date.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "habitId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "note": { "type": "string", "maxLength": 500 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "habitId", "date", "note", "clientCreatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudAutoRule": {
+      "title": "CloudAutoRule",
+      "description": "Local keyword rule suggesting area/project/type during inbox triage.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "keywords": { "type": "array" },
+        "enabled": { "type": "boolean" },
+        "suggestAreaId": { "type": "string", "maxLength": 128 },
+        "suggestProjectId": { "type": "string", "maxLength": 128 },
+        "suggestFrontName": { "type": "string", "maxLength": 120 },
+        "suggestRecordType": { "type": "string", "maxLength": 30 },
+        "suggestEpistemicType": { "type": "string", "maxLength": 30 },
+        "suggestTags": { "type": "array" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "name", "keywords", "enabled", "suggestAreaId", "suggestProjectId", "suggestFrontName", "suggestRecordType", "suggestEpistemicType", "suggestTags", "clientCreatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudPeriodicReview": {
+      "title": "CloudPeriodicReview",
+      "description": "Weekly or monthly semi-automated personal review.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodType": { "type": "string", "enum": ["semanal", "mensal"] },
+        "periodKey": { "type": "string", "maxLength": 16, "pattern": "^\\d{4}-(W\\d{2}|\\d{2})$" },
+        "periodLabel": { "type": "string", "maxLength": 120 },
+        "startDate": { "type": "string", "maxLength": 10 },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["rascunho", "concluida"] },
+        "metrics": { "type": "object" },
+        "checklist": { "type": "array" },
+        "highlights": { "type": "string", "maxLength": 10000 },
+        "blockers": { "type": "string", "maxLength": 10000 },
+        "learnings": { "type": "string", "maxLength": 10000 },
+        "decisions": { "type": "string", "maxLength": 10000 },
+        "nextPriorities": { "type": "array" },
+        "rhythmNote": { "type": "string", "enum": ["", "leve", "equilibrado", "intenso", "disperso"] },
+        "linkedFinanceMonth": { "type": "string", "maxLength": 10 },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "periodType", "periodKey", "periodLabel", "startDate", "endDate", "status", "metrics", "checklist", "highlights", "blockers", "learnings", "decisions", "nextPriorities", "rhythmNote", "linkedFinanceMonth", "completedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudFinanceSnapshot": {
+      "title": "CloudFinanceSnapshot",
+      "description": "Summarized monthly financial indicator (no daily transactions).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-(0[1-9]|1[0-2])$" },
+        "status": { "type": "string", "enum": ["folga", "equilibrado", "atencao"] },
+        "sourceApp": { "type": "string", "maxLength": 80 },
+        "savingsRatePct": { "type": "number" },
+        "reserveProgressPct": { "type": "number" },
+        "incomeTotal": { "type": "number" },
+        "expenseTotal": { "type": "number" },
+        "linkedObjectiveId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 500 },
+        "privacyLevel": { "type": "string", "enum": ["restrito", "pessoal"] },
+        "importedVia": { "type": "string", "enum": ["manual", "json", "csv"] },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "monthKey", "status", "sourceApp", "savingsRatePct", "reserveProgressPct", "incomeTotal", "expenseTotal", "linkedObjectiveId", "note", "privacyLevel", "importedVia", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudRadarItem": {
+      "title": "CloudRadarItem",
+      "description": "Local signal or AI suggestion pending user confirmation.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 240 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "justification": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["conexao", "lacuna", "pauta", "oportunidade", "manutencao", "proximo_passo"] },
+        "priority": { "type": "string", "enum": ["alta", "media", "baixa"] },
+        "epistemicType": { "type": "string", "enum": ["fato", "interpretacao", "hipotese", "proposta"] },
+        "status": { "type": "string", "enum": ["pendente", "aceita", "ignorada", "arquivada", "convertida"] },
+        "origin": { "type": "string", "enum": ["local", "ia"] },
+        "sourceRecordIds": { "type": "array" },
+        "areaIds": { "type": "array" },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "suggestedRecordType": { "type": "string", "enum": ["acao", "ideia", "nota", "referencia", "decisao", "oportunidade"] },
+        "convertedRecordId": { "type": "string", "maxLength": 128 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "title", "summary", "justification", "category", "priority", "epistemicType", "status", "origin", "sourceRecordIds", "areaIds", "projectId", "suggestedRecordType", "convertedRecordId", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudExternalRef": {
+      "title": "CloudExternalRef",
+      "description": "Metadata pointer to Google Calendar, Drive, or Gmail items.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "provider": { "type": "string", "enum": ["google_calendar", "google_drive", "gmail"] },
+        "externalId": { "type": "string", "maxLength": 256 },
+        "title": { "type": "string", "maxLength": 300 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "url": { "type": "string", "maxLength": 2048 },
+        "mimeType": { "type": "string", "maxLength": 128 },
+        "sizeBytes": { "type": "number" },
+        "eventStart": { "type": "string", "maxLength": 40 },
+        "eventEnd": { "type": "string", "maxLength": 40 },
+        "allDay": { "type": "boolean" },
+        "etag": { "type": "string", "maxLength": 200 },
+        "sender": { "type": "string", "maxLength": 200 },
+        "receivedAt": { "type": "string", "maxLength": 40 },
+        "extractedDates": { "type": "array" },
+        "recordId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "lastSyncedAt": { "type": "string", "maxLength": 40 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "provider", "externalId", "title", "subtitle", "url", "mimeType", "sizeBytes", "eventStart", "eventEnd", "allDay", "etag", "sender", "receivedAt", "extractedDates", "recordId", "projectId", "lastSyncedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudRecordVersion": {
+      "title": "CloudRecordVersion",
+      "description": "Immutable historical version snapshot for a knowledge record (sensitive snapshots must be encrypted).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "integer" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "isConflictSnapshot": { "type": "boolean" },
+        "conflictSource": { "type": "string", "maxLength": 120 },
+        "snapshot": { "type": "object" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "recordId", "version", "reason", "isConflictSnapshot", "conflictSource", "snapshot", "clientCreatedAt", "createdAt", "updatedAt"]
+    },
+    "CloudFinanceEntry": {
+      "title": "CloudFinanceEntry",
+      "description": "Individual income or expense entry strictly isolated under users/{uid}/financeiro.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["receita", "despesa"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "account": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 500 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "id", "title", "amount", "type", "category", "date", "account", "note", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "SharedFinanceSpace": {
+      "title": "SharedFinanceSpace",
+      "description": "Couple shared financial space governed by explicit authorized members list.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "members": { "type": "array" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerUid", "members", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "SharedTransaction": {
+      "title": "SharedTransaction",
+      "description": "Shared couple financial transaction under shared_finances/{coupleId}/transactions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["receita", "despesa"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "splitMode": { "type": "string", "enum": ["50_50", "proporcional", "individual"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "coupleId", "createdByUid", "createdByName", "title", "amount", "type", "category", "date", "splitMode", "note", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "EmailIndex": {
+      "title": "EmailIndex",
+      "description": "SHA-256 hashed email lookup index enabling partner discovery by exact hash only (no listing).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "updatedAt"]
+    },
+    "FinanceLedgerTx": {
+      "title": "FinanceLedgerTx",
+      "description": "Personal financial ledger transaction stored in users/{userId}/financeiro/ledger/transactions.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "bank": { "type": "string", "maxLength": 80 },
+        "desc": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "cat": { "type": "string", "maxLength": 80 },
+        "val": { "type": "number" },
+        "mod": { "type": "string", "enum": ["", "Crédito", "Débito", "Dinheiro", "Pix", "Benefício"] },
+        "kind": { "type": "string", "enum": ["", "fixa", "variavel"] },
+        "ign": { "type": "boolean" },
+        "orig": { "type": "string", "maxLength": 300 },
+        "shareRefId": { "type": "string", "maxLength": 128 },
+        "sharedWith": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "ownerId", "date", "bank", "desc", "cat", "val", "mod", "kind", "ign", "orig", "shareRefId", "createdAt", "updatedAt"]
+    },
+    "FinanceConfigDoc": {
+      "title": "FinanceConfigDoc",
+      "description": "Financial module configuration document per category/rules/budgets/partner key.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "enum": ["categorias", "regras", "formatos", "metas", "assinaturas", "auditoria", "interface", "economia", "partner"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "payload": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "ownerId", "payload", "updatedAt"]
+    },
+    "FinanceIncomingShare": {
+      "title": "FinanceIncomingShare",
+      "description": "Punctual couple split reference sent to a partner inbox for acceptance or adjustment.",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderEmail": { "type": "string", "maxLength": 254 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceTxDocId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "bank": { "type": "string", "maxLength": 80 },
+        "desc": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "cat": { "type": "string", "maxLength": 80 },
+        "mod": { "type": "string", "enum": ["", "Crédito", "Débito", "Dinheiro", "Pix", "Benefício"] },
+        "totalVal": { "type": "number" },
+        "senderVal": { "type": "number" },
+        "partnerVal": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "adjusted", "rejected"] },
+        "importedTxId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shareId", "senderUid", "senderEmail", "senderName", "targetUid", "sourceTxDocId", "date", "bank", "desc", "cat", "mod", "totalVal", "senderVal", "partnerVal", "status", "importedTxId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Root workspace profile & RBAC gate per authenticated individual."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII document (docId='info') readable and writable only by owner."
+    },
+    "/users/{userId}/config/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceConfig" },
+      "description": "Workspace preferences and encrypted vault key-wrapping metadata (docId='main')."
+    },
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/CloudRecord" },
+      "description": "Private knowledge records (sensitive records always AES-256-GCM sealed)."
+    },
+    "/users/{userId}/areas/{areaId}": {
+      "schema": { "$ref": "#/entities/CloudArea" },
+      "description": "Personal life areas."
+    },
+    "/users/{userId}/objectives/{objectiveId}": {
+      "schema": { "$ref": "#/entities/CloudObjective" },
+      "description": "Personal objectives."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProject" },
+      "description": "Personal projects and continuous initiatives."
+    },
+    "/users/{userId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/CloudMilestone" },
+      "description": "Project milestones."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/CloudHabit" },
+      "description": "Gentle non-punitive habits."
+    },
+    "/users/{userId}/habitLogs/{logId}": {
+      "schema": { "$ref": "#/entities/CloudHabitLog" },
+      "description": "Habit daily completion logs."
+    },
+    "/users/{userId}/rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/CloudAutoRule" },
+      "description": "Automatic inbox triage keyword rules."
+    },
+    "/users/{userId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/CloudPeriodicReview" },
+      "description": "Weekly and monthly personal reviews."
+    },
+    "/users/{userId}/financeSnapshots/{snapId}": {
+      "schema": { "$ref": "#/entities/CloudFinanceSnapshot" },
+      "description": "Summarized monthly financial indicators."
+    },
+    "/users/{userId}/radarItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CloudRadarItem" },
+      "description": "Radar suggestions and local signals."
+    },
+    "/users/{userId}/externalRefs/{refId}": {
+      "schema": { "$ref": "#/entities/CloudExternalRef" },
+      "description": "Google Calendar, Drive, and Gmail metadata links."
+    },
+    "/users/{userId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/CloudRecordVersion" },
+      "description": "Immutable record version snapshots."
+    },
+    "/users/{userId}/financeiro/{entryId}": {
+      "schema": { "$ref": "#/entities/CloudFinanceEntry" },
+      "description": "Individual financial entries strictly isolated per authenticated user."
+    },
+    "/shared_finances/{coupleId}": {
+      "schema": { "$ref": "#/entities/SharedFinanceSpace" },
+      "description": "Shared couple financial space access-controlled via members array."
+    },
+    "/shared_finances/{coupleId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/SharedTransaction" },
+      "description": "Couple shared transactions restricted to parent space members."
+    },
+    "/email_index/{emailHash}": {
+      "schema": { "$ref": "#/entities/EmailIndex" },
+      "description": "SHA-256 email hash lookup index (exact get only, no list queries)."
+    },
+    "/users/{userId}/financeiro/ledger/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinanceLedgerTx" },
+      "description": "Personal financial ledger transactions for the Financeiro module."
+    },
+    "/users/{userId}/financeiro/settings/configs/{configKey}": {
+      "schema": { "$ref": "#/entities/FinanceConfigDoc" },
+      "description": "Personal Financeiro module settings documents."
+    },
+    "/users/{userId}/financeiro/shares/incoming/{shareId}": {
+      "schema": { "$ref": "#/entities/FinanceIncomingShare" },
+      "description": "Punctual couple split references pending partner review."
+    }
+  }
+}
