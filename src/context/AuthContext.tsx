@@ -17,6 +17,7 @@ import {
   authPersistenceReady,
   db,
   FIREBASE_CONFIGURED,
+  formatUnauthorizedDomainMessage,
   googleLoginProvider,
   handleFirestoreError,
   OperationType,
@@ -134,7 +135,7 @@ function friendlyAuthError(err: unknown): string {
     return 'Sem conexão com a internet para autenticar. Conecte-se no primeiro acesso para vincular sua conta.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'Este domínio ainda não está autorizado na autenticação Firebase.';
+    return formatUnauthorizedDomainMessage();
   }
   return 'Não foi possível concluir o login com Google agora. Tente novamente em instantes.';
 }

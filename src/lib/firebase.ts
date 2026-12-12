@@ -64,6 +64,21 @@ export const FIREBASE_CONFIGURED = Boolean(
     firestoreDatabaseId
 );
 
+export function formatUnauthorizedDomainMessage(): string {
+  const host =
+    typeof window !== 'undefined' && window.location.hostname
+      ? window.location.hostname
+      : '';
+  const projectId = firebaseConfig.projectId || '';
+  if (host && projectId) {
+    return `O domínio "${host}" ainda não está autorizado na autenticação Firebase (projeto "${projectId}"). Adicione-o em Firebase Console > Authentication > Settings > Authorized domains.`;
+  }
+  if (host) {
+    return `O domínio "${host}" ainda não está autorizado na autenticação Firebase. Adicione-o em Firebase Console > Authentication > Settings > Authorized domains.`;
+  }
+  return 'Este domínio ainda não está autorizado na autenticação Firebase. Adicione-o em Firebase Console > Authentication > Settings > Authorized domains.';
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',

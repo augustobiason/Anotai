@@ -88,6 +88,7 @@ import {
   type GoogleWorkspaceUserInfo,
 } from '../services/googleAuth';
 import { useAuth } from './AuthContext';
+import { formatUnauthorizedDomainMessage } from '../lib/firebase';
 import {
   canAccessModule,
   getDefaultModuleForRole,
@@ -832,6 +833,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         notify('Conexão com o Google cancelada.', 'neutral');
       } else if (code === 'auth/popup-blocked') {
         notify('O navegador bloqueou a janela do Google. Permita pop-ups e tente novamente.', 'alert');
+      } else if (code === 'auth/unauthorized-domain') {
+        notify(formatUnauthorizedDomainMessage(), 'alert');
       } else {
         const message =
           err instanceof Error && err.message
