@@ -133,6 +133,7 @@ export interface AuditConfig {
 
 export interface FinanceCalendarSyncRef {
   eventId: string;
+  calendarId?: string;
   syncedAt: string;
   ym: string;
   title?: string;
@@ -144,6 +145,7 @@ export interface FinanceWorkspaceMeta {
   lastDriveBackupAt?: string;
   lastDriveBackupFileId?: string;
   lastDriveBackupName?: string;
+  targetCalendarId?: string;
   calendarEvents?: Record<string, FinanceCalendarSyncRef>;
 }
 

@@ -7,12 +7,16 @@ import {
   decodeBase64UrlUtf8,
   detectCalendarConflicts,
   extractDatesFromPortugueseText,
+  formatCalendarAccessRole,
   formatDriveMimeLabel,
   isCalendarExportBlocked,
   parseGmailMessage,
+  resolveSelectedCalendarIds,
   sanitizeExternalUrl,
+  sortAndUnifyCalendarEvents,
   stripHtmlToPlainText,
   type GoogleCalendarEventItem,
+  type GoogleCalendarListItem,
 } from './googleWorkspace';
 
 test('extractDatesFromPortugueseText finds dd/mm/aaaa, dd/mm/aa, dd/mm, ISO and Portuguese long dates', () => {
@@ -149,4 +153,57 @@ test('formatDriveMimeLabel, buildCalendarDateRange and sanitizeExternalUrl handl
 
   const range = buildCalendarDateRange('2026-12-08', 7, 30);
   assert.ok(new Date(range.timeMin).getTime() < new Date(range.timeMax).getTime());
+});
+
+test('resolveSelectedCalendarIds, sortAndUnifyCalendarEvents and formatCalendarAccessRole handle multi-calendar data', () => {
+  const calendars: GoogleCalendarListItem[] = [
+    { id: 'primary-cal', summary: 'Principal', accessRole: 'owner', primary: true, selected: true },
+    { id: 'spfc-cal', summary: 'Jogos SPFC', accessRole: 'reader', selected: false },
+    { id: 'work-cal', summary: 'Trabalho', accessRole: 'writer', selected: true },
+  ];
+
+  assert.deepEqual(resolveSelectedCalendarIds(calendars, null), ['primary-cal', 'work-cal']);
+  assert.deepEqual(resolveSelectedCalendarIds(calendars, ['spfc-cal']), ['spfc-cal']);
+  assert.deepEqual(resolveSelectedCalendarIds(calendars, []), []);
+
+  assert.equal(formatCalendarAccessRole('owner'), 'Proprietário');
+  assert.equal(formatCalendarAccessRole('writer'), 'Editor');
+  assert.equal(formatCalendarAccessRole('reader'), 'Leitura');
+
+  const unified = sortAndUnifyCalendarEvents([
+    {
+      id: 'b',
+      calendarId: 'spfc-cal',
+      summary: 'Jogo SPFC',
+      start: { dateTime: '2026-12-20T16:00:00Z' },
+      end: { dateTime: '2026-12-20T18:00:00Z' },
+    },
+    {
+      id: 'a',
+      calendarId: 'primary-cal',
+      summary: 'Consulta',
+      start: { date: '2026-12-15' },
+      end: { date: '2026-12-16' },
+    },
+    {
+      id: 'b',
+      calendarId: 'spfc-cal',
+      summary: 'Jogo SPFC',
+      start: { dateTime: '2026-12-20T16:00:00Z' },
+      end: { dateTime: '2026-12-20T18:00:00Z' },
+    },
+    {
+      id: 'c',
+      calendarId: 'work-cal',
+      summary: 'Cancelado',
+      status: 'cancelled',
+      start: { date: '2026-12-14' },
+      end: { date: '2026-12-15' },
+    },
+  ]);
+
+  assert.deepEqual(
+    unified.map((e) => e.id),
+    ['a', 'b']
+  );
 });

@@ -45,6 +45,15 @@ import {
 import { dupId, nowHM } from '../utils/format';
 import { migrateRow } from '../utils/financeRules';
 
+export interface BatchImportProgress {
+  phase: 'preparing' | 'indexeddb' | 'firestore' | 'done';
+  processed: number;
+  total: number;
+  batchIndex: number;
+  totalBatches: number;
+  label: string;
+}
+
 interface FinanceContextValue {
   user: FinanceUser;
   role: UserRole;
@@ -95,6 +104,10 @@ interface FinanceContextValue {
   // Data mutations (Local-First IDB + background Firestore sync when !isTestMode)
   replaceTransactions: (nextRows: Transaction[], changedIds?: number[]) => void;
   addTransactions: (rowsToAdd: Omit<Transaction, 'id'>[]) => Transaction[];
+  addTransactionsBatch: (
+    rowsToAdd: Omit<Transaction, 'id'>[],
+    onProgress?: (progress: BatchImportProgress) => void
+  ) => Promise<{ created: Transaction[]; syncedToCloud: boolean; errorMessage?: string }>;
   updateTransaction: (id: number, patch: Partial<Transaction>) => void;
   deleteTransaction: (id: number) => void;
   bulkUpdateTransactions: (ids: Set<number>, updater: (tx: Transaction) => Transaction) => void;
@@ -477,9 +490,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [allTransactions, persistTransactions]
   );
 
+  const computeNextMaxTxId = useCallback((): number => {
+    let maxId = txStateRef.current.reduce((mx, r) => Math.max(mx, r.id), 0);
+    knownDocIdsRef.current.forEach((docId) => {
+      const m = /^tx_(\d+)$/.exec(docId);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed) && parsed > maxId) maxId = parsed;
+      }
+    });
+    return maxId;
+  }, []);
+
   const addTransactions = useCallback(
     (rowsToAdd: Omit<Transaction, 'id'>[]): Transaction[] => {
-      let maxId = allTransactions.reduce((mx, r) => Math.max(mx, r.id), 0);
+      let maxId = computeNextMaxTxId();
       const created: Transaction[] = rowsToAdd.map((r) => {
         maxId += 1;
         return migrateRow(
@@ -491,14 +516,185 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           configs.categorias.ren
         );
       });
-      const next = [...allTransactions, ...created];
+      const next = [...txStateRef.current, ...created];
       persistTransactions(
         next,
         created.map((c) => c.id)
       );
       return created;
     },
-    [allTransactions, effectiveUser.uid, configs.categorias.ren, persistTransactions]
+    [computeNextMaxTxId, effectiveUser.uid, configs.categorias.ren, persistTransactions]
+  );
+
+  const addTransactionsBatch = useCallback(
+    async (
+      rowsToAdd: Omit<Transaction, 'id'>[],
+      onProgress?: (progress: BatchImportProgress) => void
+    ): Promise<{ created: Transaction[]; syncedToCloud: boolean; errorMessage?: string }> => {
+      if (rowsToAdd.length === 0) {
+        return { created: [], syncedToCloud: true };
+      }
+
+      const total = rowsToAdd.length;
+      const totalBatches = Math.max(1, Math.ceil(total / 400));
+
+      onProgress?.({
+        phase: 'preparing',
+        processed: 0,
+        total,
+        batchIndex: 0,
+        totalBatches,
+        label: `Preparando ${total} lançamento(s)...`,
+      });
+
+      let maxId = computeNextMaxTxId();
+      const created: Transaction[] = rowsToAdd.map((r) => {
+        maxId += 1;
+        return migrateRow(
+          {
+            ...r,
+            id: maxId,
+            ownerId: effectiveUser.uid,
+          },
+          configs.categorias.ren
+        );
+      });
+
+      const sorted = [...txStateRef.current, ...created].sort((a, b) =>
+        a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id
+      );
+      txStateRef.current = sorted;
+      setAllTransactions(sorted);
+
+      if (pushTimerRef.current) {
+        window.clearTimeout(pushTimerRef.current);
+        pushTimerRef.current = null;
+      }
+
+      const meta = syncMetaRef.current;
+      if (!isTestMode) {
+        const dirtySet = new Set(meta.dirtyTxIds);
+        created.forEach((c) => dirtySet.add(c.id));
+        meta.dirtyTxIds = Array.from(dirtySet);
+      }
+
+      onProgress?.({
+        phase: 'indexeddb',
+        processed: 0,
+        total,
+        batchIndex: 0,
+        totalBatches,
+        label: `Gravando ${total} registro(s) no IndexedDB (transação única)...`,
+      });
+
+      if (storeRef.current) {
+        await storeRef.current.upsertTransactionsBatch(created, !isTestMode ? meta : undefined);
+      }
+
+      const canCloudSync =
+        !isTestMode &&
+        FIREBASE_CONFIGURED &&
+        Boolean(auth.currentUser) &&
+        auth.currentUser?.uid === effectiveUser.uid &&
+        Boolean(auth.currentUser?.emailVerified) &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false);
+
+      if (!canCloudSync) {
+        onProgress?.({
+          phase: 'done',
+          processed: total,
+          total,
+          batchIndex: totalBatches,
+          totalBatches,
+          label: isTestMode
+            ? 'Salvo no Modo Sandbox (IndexedDB isolado).'
+            : 'Salvo no dispositivo (IndexedDB). Sincronizará ao conectar.',
+        });
+        return { created, syncedToCloud: false };
+      }
+
+      // Wait briefly if a background flush is active so batch commits don't race
+      let waitSteps = 0;
+      while (syncingRef.current && waitSteps < 30) {
+        await new Promise((res) => setTimeout(res, 100));
+        waitSteps++;
+      }
+
+      syncingRef.current = true;
+      setSyncStatus((prev) => ({
+        ...prev,
+        state: 'syncing',
+        message: `Importando lote (0/${total})...`,
+      }));
+
+      onProgress?.({
+        phase: 'firestore',
+        processed: 0,
+        total,
+        batchIndex: 0,
+        totalBatches,
+        label: `Enviando para o Firestore em ${totalBatches} lote(s) de até 400...`,
+      });
+
+      try {
+        await pushTransactionsBatchToFirestore(effectiveUser.uid, isTestMode, {
+          upsertRows: created,
+          deleteIds: [],
+          knownDocIds: knownDocIdsRef.current,
+          onBatchCommitted: async (evt) => {
+            const committedSet = new Set(evt.committedTxIds);
+            meta.dirtyTxIds = meta.dirtyTxIds.filter((id) => !committedSet.has(id));
+            await storeRef.current?.saveSyncMeta(meta);
+            onProgress?.({
+              phase: 'firestore',
+              processed: evt.processedOps,
+              total: evt.totalOps,
+              batchIndex: evt.batchIndex,
+              totalBatches: evt.totalBatches,
+              label: `Lote ${evt.batchIndex}/${evt.totalBatches} gravado no Firestore (${evt.processedOps}/${evt.totalOps})`,
+            });
+          },
+        });
+
+        const ts = nowHM();
+        meta.lastSyncedAt = ts;
+        await storeRef.current?.saveSyncMeta(meta);
+        setSyncStatus({ state: 'ok', message: `Firestore OK (${ts})`, lastSyncedAt: ts });
+
+        onProgress?.({
+          phase: 'done',
+          processed: total,
+          total,
+          batchIndex: totalBatches,
+          totalBatches,
+          label: `${total} lançamento(s) sincronizado(s) com o Firestore.`,
+        });
+
+        if (meta.dirtyConfigs.length > 0 || meta.dirtyTxIds.length > 0 || meta.deletedTxIds.length > 0) {
+          schedulePush();
+        }
+        return { created, syncedToCloud: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erro ao sincronizar lotes no Firestore';
+        setSyncStatus({
+          state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error',
+          message: msg,
+          lastSyncedAt: meta.lastSyncedAt || '',
+        });
+        onProgress?.({
+          phase: 'done',
+          processed: total,
+          total,
+          batchIndex: totalBatches,
+          totalBatches,
+          label: 'Salvo no IndexedDB. Pendências serão reenviadas na próxima sincronização.',
+        });
+        return { created, syncedToCloud: false, errorMessage: msg };
+      } finally {
+        syncingRef.current = false;
+      }
+    },
+    [computeNextMaxTxId, effectiveUser.uid, configs.categorias.ren, isTestMode, schedulePush]
   );
 
   const updateTransaction = useCallback(
@@ -900,6 +1096,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         showToast,
         replaceTransactions,
         addTransactions,
+        addTransactionsBatch,
         updateTransaction,
         deleteTransaction,
         bulkUpdateTransactions,

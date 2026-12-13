@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, CheckCircle2, Loader2, ShieldCheck, X } from 'lucide-react';
+import { useGoogleWorkspace } from '../../../../context/GoogleWorkspaceContext';
 import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
 import {
   createGoogleCalendarEvent,
@@ -37,6 +38,16 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
     showToast,
   } = useFinance();
 
+  const { googleCalendars } = useGoogleWorkspace();
+
+  const writableCalendars = useMemo(
+    () =>
+      googleCalendars.filter(
+        (c) => c.accessRole === 'owner' || c.accessRole === 'writer'
+      ),
+    [googleCalendars]
+  );
+
   const defaultYm = useMemo(() => {
     if (initialYm && /^\d{4}-\d{2}$/.test(initialYm)) return initialYm;
     const now = new Date();
@@ -44,9 +55,20 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
   }, [initialYm]);
 
   const [ym, setYm] = useState(defaultYm);
+  const [targetCalendarId, setTargetCalendarId] = useState<string>(
+    configs.interface.workspaceMeta?.targetCalendarId || 'primary'
+  );
   const [items, setItems] = useState<BillingCalendarCandidate[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const effectiveTargetCalendarId = useMemo(() => {
+    if (writableCalendars.some((c) => c.id === targetCalendarId)) {
+      return targetCalendarId;
+    }
+    const primary = writableCalendars.find((c) => c.primary);
+    return primary?.id ?? writableCalendars[0]?.id ?? 'primary';
+  }, [writableCalendars, targetCalendarId]);
 
   const ignoreNeutral = configs.interface.ignoreNeutral !== false;
   const excFn = (r: (typeof allTransactions)[number]) =>
@@ -101,16 +123,24 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
     let createdOrUpdated = 0;
 
     try {
+      const existingRefs = configs.interface.workspaceMeta?.calendarEvents ?? {};
       for (const item of selected) {
         const payload = buildBillingCalendarPayload(item);
+        const existingCalId = existingRefs[item.syncKey]?.calendarId || effectiveTargetCalendarId;
         const result = item.existingEventId
-          ? await updateGoogleCalendarEvent(token, item.existingEventId, payload).catch(async () =>
-              createGoogleCalendarEvent(token, payload)
+          ? await updateGoogleCalendarEvent(
+              token,
+              item.existingEventId,
+              payload,
+              existingCalId
+            ).catch(async () =>
+              createGoogleCalendarEvent(token, payload, effectiveTargetCalendarId)
             )
-          : await createGoogleCalendarEvent(token, payload);
+          : await createGoogleCalendarEvent(token, payload, effectiveTargetCalendarId);
 
         nextCalendarEvents[item.syncKey] = {
           eventId: result.id,
+          calendarId: result.calendarId || effectiveTargetCalendarId,
           syncedAt: new Date().toISOString(),
           ym,
           title: item.title,
@@ -122,6 +152,7 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
         ...configs.interface,
         workspaceMeta: {
           ...(configs.interface.workspaceMeta ?? {}),
+          targetCalendarId: effectiveTargetCalendarId,
           calendarEvents: nextCalendarEvents,
         },
       });
@@ -176,15 +207,34 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
         </div>
 
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs">
-          <label className="flex items-center gap-2 font-medium text-[var(--muted)]">
-            <span>Mês de referência:</span>
-            <input
-              type="month"
-              value={ym}
-              onChange={(e) => setYm(e.target.value)}
-              className="pf-input !py-1 !px-2 font-mono-tabular"
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 font-medium text-[var(--muted)]">
+              <span>Mês de referência:</span>
+              <input
+                type="month"
+                value={ym}
+                onChange={(e) => setYm(e.target.value)}
+                className="pf-input !py-1 !px-2 font-mono-tabular"
+              />
+            </label>
+            {isGoogleConnected && writableCalendars.length > 0 && (
+              <label className="flex items-center gap-2 font-medium text-[var(--muted)]">
+                <span>Agenda:</span>
+                <select
+                  value={effectiveTargetCalendarId}
+                  onChange={(e) => setTargetCalendarId(e.target.value)}
+                  className="pf-select !py-1 !px-2 text-xs"
+                >
+                  {writableCalendars.map((cal) => (
+                    <option key={cal.id} value={cal.id}>
+                      {cal.summary}
+                      {cal.primary ? ' (Principal)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
           {!isGoogleConnected ? (
             <button
               type="button"

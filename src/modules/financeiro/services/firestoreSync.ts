@@ -1,7 +1,6 @@
 import {
   Timestamp,
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -482,6 +481,17 @@ export async function pushIndividualConfigToFirestore<K extends ConfigKey>(
   }
 }
 
+export const FIRESTORE_BATCH_LIMIT = 400;
+
+export interface FirestoreBatchCommitEvent {
+  batchIndex: number;
+  totalBatches: number;
+  processedOps: number;
+  totalOps: number;
+  committedTxIds: number[];
+  deletedTxIds: number[];
+}
+
 export async function pushTransactionsBatchToFirestore(
   uid: string,
   isTestMode: boolean,
@@ -489,54 +499,109 @@ export async function pushTransactionsBatchToFirestore(
     upsertRows: Transaction[];
     deleteIds: { id: number; docId?: string }[];
     knownDocIds: Set<string>;
+    onBatchCommitted?: (event: FirestoreBatchCommitEvent) => void | Promise<void>;
   }
 ): Promise<void> {
   if (!canUseFirestore(uid, isTestMode, true)) return;
-  const { upsertRows, deleteIds, knownDocIds } = params;
+  const { upsertRows, deleteIds, knownDocIds, onBatchCommitted } = params;
 
-  const ops: Array<() => Promise<void>> = [];
+  type BatchOp =
+    | {
+        kind: 'create';
+        ref: ReturnType<typeof doc>;
+        docKey: string;
+        txId: number;
+        data: ReturnType<typeof toFirestoreTxCreate>;
+      }
+    | {
+        kind: 'update';
+        ref: ReturnType<typeof doc>;
+        docKey: string;
+        txId: number;
+        data: ReturnType<typeof toFirestoreTxUpdate>;
+      }
+    | {
+        kind: 'delete';
+        ref: ReturnType<typeof doc>;
+        docKey: string;
+        txId: number;
+      };
+
+  const ops: BatchOp[] = [];
 
   for (const r of upsertRows) {
     const docKey = txDocId(r);
     const ref = doc(db, 'users', uid, 'financeiro', 'ledger', 'transactions', docKey);
-    const path = `users/${uid}/financeiro/ledger/transactions/${docKey}`;
     if (knownDocIds.has(docKey)) {
-      ops.push(async () => {
-        try {
-          await updateDoc(ref, toFirestoreTxUpdate(r));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, path);
-        }
-      });
+      ops.push({ kind: 'update', ref, docKey, txId: r.id, data: toFirestoreTxUpdate(r) });
     } else {
-      ops.push(async () => {
-        try {
-          await setDoc(ref, toFirestoreTxCreate(r, uid));
-          knownDocIds.add(docKey);
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, path);
-        }
-      });
+      ops.push({ kind: 'create', ref, docKey, txId: r.id, data: toFirestoreTxCreate(r, uid) });
     }
   }
 
   for (const del of deleteIds) {
     const docKey = del.docId && VALID_ID_RX.test(del.docId) ? del.docId : `tx_${del.id}`;
     const ref = doc(db, 'users', uid, 'financeiro', 'ledger', 'transactions', docKey);
-    const path = `users/${uid}/financeiro/ledger/transactions/${docKey}`;
-    ops.push(async () => {
-      try {
-        await deleteDoc(ref);
-        knownDocIds.delete(docKey);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
-    });
+    ops.push({ kind: 'delete', ref, docKey, txId: del.id });
   }
 
-  const CONCURRENCY = 12;
-  for (let i = 0; i < ops.length; i += CONCURRENCY) {
-    await Promise.all(ops.slice(i, i + CONCURRENCY).map((fn) => fn()));
+  if (ops.length === 0) return;
+
+  const totalOps = ops.length;
+  const totalBatches = Math.ceil(totalOps / FIRESTORE_BATCH_LIMIT);
+  const collectionPath = `users/${uid}/financeiro/ledger/transactions`;
+  let processedOps = 0;
+
+  for (let i = 0; i < ops.length; i += FIRESTORE_BATCH_LIMIT) {
+    const chunk = ops.slice(i, i + FIRESTORE_BATCH_LIMIT);
+    const batchIndex = Math.floor(i / FIRESTORE_BATCH_LIMIT) + 1;
+    const batch = writeBatch(db);
+
+    for (const op of chunk) {
+      if (op.kind === 'create') {
+        batch.set(op.ref, op.data);
+      } else if (op.kind === 'update') {
+        batch.update(op.ref, op.data);
+      } else {
+        batch.delete(op.ref);
+      }
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, collectionPath);
+    }
+
+    const committedTxIds: number[] = [];
+    const deletedTxIds: number[] = [];
+    for (const op of chunk) {
+      if (op.kind === 'create') {
+        knownDocIds.add(op.docKey);
+        committedTxIds.push(op.txId);
+      } else if (op.kind === 'update') {
+        committedTxIds.push(op.txId);
+      } else {
+        knownDocIds.delete(op.docKey);
+        deletedTxIds.push(op.txId);
+      }
+    }
+
+    processedOps += chunk.length;
+    if (onBatchCommitted) {
+      await onBatchCommitted({
+        batchIndex,
+        totalBatches,
+        processedOps,
+        totalOps,
+        committedTxIds,
+        deletedTxIds,
+      });
+    }
+
+    if (i + FIRESTORE_BATCH_LIMIT < ops.length) {
+      await new Promise((resolve) => setTimeout(resolve, 35));
+    }
   }
 }
 

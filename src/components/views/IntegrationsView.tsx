@@ -29,6 +29,7 @@ import type {
   RecordType,
 } from '../../types/anotai';
 import { RECORD_TYPE_LABELS } from '../../types/anotai';
+import { useGoogleWorkspace } from '../../context/GoogleWorkspaceContext';
 import { getWorkspaceAccessToken } from '../../services/googleAuth';
 import {
   GoogleWorkspaceApiError,
@@ -36,7 +37,7 @@ import {
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   fetchGmailMessageFull,
-  listGoogleCalendarEvents,
+  listGoogleEventsAcrossCalendars,
   openGoogleDrivePicker,
   searchGmailMessagesManual,
   updateGoogleCalendarEvent,
@@ -48,11 +49,13 @@ import {
   formatDriveMimeLabel,
   isCalendarExportBlocked,
   parseGoogleCalendarTiming,
+  resolveSelectedCalendarIds,
   sanitizeExternalUrl,
   type GmailMessageParsed,
   type GoogleCalendarEventItem,
 } from '../../utils/googleWorkspace';
 import { formatBytes, formatDateTime, formatShortDate, toYmd } from '../../utils/format';
+import { GoogleCalendarSelector } from '../GoogleCalendarSelector';
 import { GoogleSignInButton } from '../GoogleSignInButton';
 import { ConfirmDialog } from '../ConfirmDialog';
 
@@ -138,6 +141,13 @@ export function IntegrationsView() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
 
+  const {
+    googleCalendars,
+    googleCalendarsLoaded,
+    selectedCalendarIds,
+    loadGoogleCalendars,
+  } = useGoogleWorkspace();
+
   // Calendar state
   const [calendarWindow, setCalendarWindow] = useState<CalendarWindowKey>('7_30');
   const [calendarEvents, setCalendarEvents] = useState<GoogleCalendarEventItem[]>([]);
@@ -145,6 +155,24 @@ export function IntegrationsView() {
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarImportAreaId, setCalendarImportAreaId] = useState<string>('');
   const [calendarImportProjectId, setCalendarImportProjectId] = useState<string>('');
+  const [targetWriteCalendarId, setTargetWriteCalendarId] = useState<string>('primary');
+  const [eventCalendarById, setEventCalendarById] = useState<Record<string, string>>({});
+
+  const writableCalendars = useMemo(
+    () =>
+      googleCalendars.filter(
+        (c) => c.accessRole === 'owner' || c.accessRole === 'writer'
+      ),
+    [googleCalendars]
+  );
+
+  const effectiveWriteCalendarId = useMemo(() => {
+    if (writableCalendars.some((c) => c.id === targetWriteCalendarId)) {
+      return targetWriteCalendarId;
+    }
+    const primary = writableCalendars.find((c) => c.primary);
+    return primary?.id ?? writableCalendars[0]?.id ?? 'primary';
+  }, [writableCalendars, targetWriteCalendarId]);
 
   // Drive state
   const [driveAreaId, setDriveAreaId] = useState<string>('');
@@ -341,13 +369,50 @@ export function IntegrationsView() {
     const { timeMin, timeMax } = buildCalendarDateRange(toYmd(), win.pastDays, win.futureDays);
     setCalendarLoading(true);
     try {
-      const events = await listGoogleCalendarEvents(token, timeMin, timeMax, 50);
+      const calendars = googleCalendarsLoaded ? googleCalendars : await loadGoogleCalendars();
+      const effectiveIds = googleCalendarsLoaded
+        ? selectedCalendarIds
+        : resolveSelectedCalendarIds(
+            calendars,
+            selectedCalendarIds.length > 0 ? selectedCalendarIds : null
+          );
+      const selectedCals = calendars.filter((c) => effectiveIds.includes(c.id));
+
+      if (calendars.length > 0 && selectedCals.length === 0) {
+        const msg = 'Selecione ao menos uma agenda nos checkboxes acima para sincronizar eventos.';
+        setInlineError(msg);
+        notify(msg, 'alert');
+        return;
+      }
+
+      const { events, failedCalendars } = await listGoogleEventsAcrossCalendars(token, {
+        calendars: selectedCals,
+        timeMin,
+        timeMax,
+        maxResultsPerCalendar: 50,
+      });
+
       setCalendarEvents(events);
       setCalendarLoaded(true);
+      setEventCalendarById((prev) => {
+        const next = { ...prev };
+        for (const ev of events) {
+          if (ev.id && ev.calendarId) {
+            next[ev.id] = ev.calendarId;
+          }
+        }
+        return next;
+      });
+
+      if (failedCalendars.length > 0) {
+        const names = failedCalendars.map((f) => f.summary).join(', ');
+        setInlineError(`Não foi possível ler eventos de: ${names}.`);
+      }
+
       notify(
         events.length === 0
-          ? 'Nenhum evento encontrado no período.'
-          : `${events.length} ${events.length === 1 ? 'evento carregado' : 'eventos carregados'} do Google Calendar.`,
+          ? 'Nenhum evento encontrado no período para as agendas marcadas.'
+          : `${events.length} ${events.length === 1 ? 'evento carregado' : 'eventos carregados'} de ${selectedCals.length || 1} ${selectedCals.length === 1 ? 'agenda' : 'agendas'}.`,
         'ok'
       );
     } catch (err) {
@@ -361,6 +426,7 @@ export function IntegrationsView() {
     const timing = parseGoogleCalendarTiming(ev);
     const title = (ev.summary || 'Evento do Google Calendar').trim();
     const contentParts: string[] = [];
+    if (ev.calendarSummary) contentParts.push(`Agenda: ${ev.calendarSummary}`);
     if (ev.location?.trim()) contentParts.push(`Local: ${ev.location.trim()}`);
     if (ev.description?.trim()) contentParts.push(ev.description.trim());
     const safeLink = sanitizeExternalUrl(ev.htmlLink);
@@ -370,6 +436,7 @@ export function IntegrationsView() {
       : chosenProject
         ? projects.find((p) => p.id === chosenProject)?.areaIds ?? []
         : [];
+    const subtitle = [ev.calendarSummary, ev.location?.trim()].filter(Boolean).join(' · ') || undefined;
 
     setBusyAction(`import-ev-${ev.id}`);
     try {
@@ -383,7 +450,7 @@ export function IntegrationsView() {
         scheduledDate: timing.scheduledDate,
         scheduledTime: timing.scheduledTime,
         sourceUrl: safeLink ?? '',
-        sourceLabel: 'Google Calendar',
+        sourceLabel: ev.calendarSummary ? `Google Calendar · ${ev.calendarSummary}` : 'Google Calendar',
         tags: [{ label: 'google-calendar', dimension: 'origem' }],
       });
 
@@ -391,7 +458,7 @@ export function IntegrationsView() {
         provider: 'google_calendar',
         externalId: ev.id,
         title,
-        subtitle: ev.location?.trim() || undefined,
+        subtitle,
         url: safeLink,
         eventStart: ev.start.dateTime || ev.start.date,
         eventEnd: ev.end.dateTime || ev.end.date,
@@ -449,10 +516,13 @@ export function IntegrationsView() {
       return;
     }
     if (!requireAccessToken()) return;
+    const targetId = effectiveWriteCalendarId;
+    const targetName =
+      writableCalendars.find((c) => c.id === targetId)?.summary || 'agenda principal';
     const timingText = formatTimingSummary(rec.scheduledDate || toYmd(), rec.scheduledTime);
     setPendingConfirm({
       title: 'Enviar compromisso ao Google Calendar',
-      description: `Confirmar a criação do evento "${rec.title}" (${timingText}) na sua agenda principal do Google Calendar?`,
+      description: `Confirmar a criação do evento "${rec.title}" (${timingText}) na agenda "${targetName}"?`,
       confirmLabel: 'Criar no Calendar',
       onConfirm: async () => {
         const token = requireAccessToken();
@@ -460,12 +530,14 @@ export function IntegrationsView() {
         setBusyAction(`push-rec-${rec.id}`);
         try {
           const payload = buildGoogleCalendarEventPayload(rec);
-          const created = await createGoogleCalendarEvent(token, payload);
+          const created = await createGoogleCalendarEvent(token, payload, targetId);
           const timing = parseGoogleCalendarTiming(created);
+          setEventCalendarById((prev) => ({ ...prev, [created.id]: targetId }));
           await saveExternalRef({
             provider: 'google_calendar',
             externalId: created.id,
             title: created.summary || rec.title,
+            subtitle: targetName,
             url: sanitizeExternalUrl(created.htmlLink),
             eventStart: created.start.dateTime || created.start.date,
             eventEnd: created.end.dateTime || created.end.date,
@@ -477,7 +549,10 @@ export function IntegrationsView() {
           });
           if (calendarLoaded) {
             setCalendarEvents((prev) =>
-              [...prev.filter((e) => e.id !== created.id), created].sort((a, b) =>
+              [
+                ...prev.filter((e) => e.id !== created.id),
+                { ...created, calendarId: targetId, calendarSummary: targetName },
+              ].sort((a, b) =>
                 (a.start.dateTime || a.start.date || '').localeCompare(
                   b.start.dateTime || b.start.date || ''
                 )
@@ -500,10 +575,11 @@ export function IntegrationsView() {
       return;
     }
     if (!requireAccessToken()) return;
+    const calendarId = eventCalendarById[ref.externalId] || 'primary';
     const timingText = formatTimingSummary(rec.scheduledDate || toYmd(), rec.scheduledTime);
     setPendingConfirm({
       title: 'Atualizar evento no Google Calendar',
-      description: `Confirmar a atualização do evento vinculado na agenda principal para "${rec.title}" (${timingText})?`,
+      description: `Confirmar a atualização do evento vinculado no Google Calendar para "${rec.title}" (${timingText})?`,
       confirmLabel: 'Atualizar no Calendar',
       onConfirm: async () => {
         const token = requireAccessToken();
@@ -511,7 +587,7 @@ export function IntegrationsView() {
         setBusyAction(`update-rec-${rec.id}`);
         try {
           const payload = buildGoogleCalendarEventPayload(rec);
-          const updated = await updateGoogleCalendarEvent(token, ref.externalId, payload);
+          const updated = await updateGoogleCalendarEvent(token, ref.externalId, payload, calendarId);
           const timing = parseGoogleCalendarTiming(updated);
           await saveExternalRef({
             ...ref,
@@ -526,7 +602,7 @@ export function IntegrationsView() {
           });
           if (calendarLoaded) {
             setCalendarEvents((prev) =>
-              prev.map((e) => (e.id === updated.id ? updated : e))
+              prev.map((e) => (e.id === updated.id ? { ...e, ...updated } : e))
             );
           }
           notify(`Evento "${rec.title}" atualizado no Google Calendar.`, 'ok');
@@ -541,9 +617,10 @@ export function IntegrationsView() {
 
   const requestDeleteRemoteCalendarEvent = (rec: KnowledgeRecord, ref: ExternalRef) => {
     if (!requireAccessToken()) return;
+    const calendarId = eventCalendarById[ref.externalId] || 'primary';
     setPendingConfirm({
       title: 'Remover evento do Google Calendar',
-      description: `Esta ação apagará o evento "${ref.title}" da sua agenda principal do Google Calendar e removerá o vínculo. O compromisso salvo no Anotaí será mantido intacto.`,
+      description: `Esta ação apagará o evento "${ref.title}" do Google Calendar e removerá o vínculo. O compromisso salvo no Anotaí será mantido intacto.`,
       confirmLabel: 'Remover do Calendar',
       destructive: true,
       onConfirm: async () => {
@@ -551,7 +628,7 @@ export function IntegrationsView() {
         if (!token) return;
         setBusyAction(`del-rec-${rec.id}`);
         try {
-          await deleteGoogleCalendarEvent(token, ref.externalId);
+          await deleteGoogleCalendarEvent(token, ref.externalId, calendarId);
           await deleteExternalRef(ref.id);
           setCalendarEvents((prev) => prev.filter((e) => e.id !== ref.externalId));
           notify('Evento removido do Google Calendar; cópia local mantida.', 'ok');
@@ -1043,6 +1120,8 @@ export function IntegrationsView() {
             </div>
           </section>
 
+          <GoogleCalendarSelector />
+
           {/* Detected Calendar conflicts — never silently overwritten */}
           {calendarConflicts.length > 0 && (
             <section className="space-y-3 rounded-xl border border-[var(--status-warn)]/45 bg-[var(--status-warn-soft)]/50 p-5">
@@ -1134,9 +1213,17 @@ export function IntegrationsView() {
 
           {/* Remote events list */}
           <section className="space-y-3">
-            <h2 className="font-display inline-block text-lg font-semibold text-[var(--foreground)]">
-              Eventos da agenda principal
-            </h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-display inline-block text-lg font-semibold text-[var(--foreground)]">
+                Eventos das agendas selecionadas
+              </h2>
+              {calendarLoaded && calendarEvents.length > 0 && (
+                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                  {calendarEvents.length}{' '}
+                  {calendarEvents.length === 1 ? 'evento unificado' : 'eventos unificados'}
+                </span>
+              )}
+            </div>
 
             {!isOnline ? (
               <div className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-6 text-sm text-[var(--muted)]">
@@ -1145,16 +1232,17 @@ export function IntegrationsView() {
               </div>
             ) : !isGoogleConnected ? (
               <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-6 text-sm text-[var(--muted)]">
-                Conecte sua conta Google acima para consultar e importar eventos da sua agenda
-                principal.
+                Conecte sua conta Google acima para listar suas agendas e consultar eventos.
               </div>
             ) : !calendarLoaded ? (
               <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-6 text-sm text-[var(--muted)]">
-                Clique em <strong className="font-medium text-[var(--foreground)]">Carregar eventos</strong> para consultar a janela selecionada. Nenhuma leitura automática é feita sem seu comando.
+                Marque as agendas desejadas acima e clique em{' '}
+                <strong className="font-medium text-[var(--foreground)]">Carregar eventos</strong>{' '}
+                para consultar a janela selecionada.
               </div>
             ) : calendarEvents.length === 0 ? (
               <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-6 text-sm text-[var(--muted)]">
-                Nenhum evento encontrado neste período ({CALENDAR_WINDOWS[calendarWindow].label}).
+                Nenhum evento encontrado neste período ({CALENDAR_WINDOWS[calendarWindow].label}) nas agendas marcadas.
               </div>
             ) : (
               <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)]">
@@ -1165,15 +1253,28 @@ export function IntegrationsView() {
                   const isBusy = busyAction === `import-ev-${ev.id}`;
                   return (
                     <div
-                      key={ev.id}
+                      key={`${ev.calendarId ?? 'primary'}::${ev.id}`}
                       className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <p className="truncate text-sm font-medium text-[var(--foreground)]">
                           {ev.summary || '(Sem título)'}
                         </p>
-                        <p className="font-mono-tabular text-xs text-[var(--muted)]">
-                          {formatShortDate(timing.scheduledDate)}
+                        <p className="font-mono-tabular flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--muted)]">
+                          {ev.calendarSummary && (
+                            <span className="inline-flex items-center gap-1.5 font-sans font-medium text-[var(--foreground)]/80">
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor: ev.calendarBackgroundColor || 'var(--accent)',
+                                }}
+                                aria-hidden="true"
+                              />
+                              <span>{ev.calendarSummary}</span>
+                              <span className="text-[var(--muted)]">·</span>
+                            </span>
+                          )}
+                          <span>{formatShortDate(timing.scheduledDate)}</span>
                           {timing.allDay
                             ? ' · Dia inteiro'
                             : timing.scheduledTime
@@ -1235,13 +1336,32 @@ export function IntegrationsView() {
 
           {/* Local commitments two-way export */}
           <section className="space-y-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display inline-block text-lg font-semibold text-[var(--foreground)]">
-                Seus compromissos locais
-              </h2>
-              <span className="text-xs text-[var(--muted)]">
-                Toda criação, edição ou remoção na agenda exige sua confirmação
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display inline-block text-lg font-semibold text-[var(--foreground)]">
+                  Seus compromissos locais
+                </h2>
+                <p className="text-xs text-[var(--muted)]">
+                  Toda criação, edição ou remoção na agenda exige sua confirmação
+                </p>
+              </div>
+              {writableCalendars.length > 1 && (
+                <label className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                  <span>Agenda de destino:</span>
+                  <select
+                    value={effectiveWriteCalendarId}
+                    onChange={(e) => setTargetWriteCalendarId(e.target.value)}
+                    className="h-9 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 text-xs text-[var(--foreground)]"
+                  >
+                    {writableCalendars.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.summary}
+                        {c.primary ? ' (Principal)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
             {localCommitments.length === 0 ? (

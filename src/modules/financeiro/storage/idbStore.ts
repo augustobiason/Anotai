@@ -220,6 +220,21 @@ export class FinanceIdbStore {
     await txDone(tx);
   }
 
+  async upsertTransactionsBatch(rows: Transaction[], meta?: SyncMetaRecord): Promise<void> {
+    if (rows.length === 0 && !meta) return;
+    const db = await this.ensureDb();
+    const stores = meta ? [STORE_TX, STORE_META] : [STORE_TX];
+    const tx = db.transaction(stores, 'readwrite');
+    const txStore = tx.objectStore(STORE_TX);
+    for (const r of rows) {
+      txStore.put(r);
+    }
+    if (meta) {
+      tx.objectStore(STORE_META).put({ ...meta, key: META_SYNC_KEY });
+    }
+    await txDone(tx);
+  }
+
   async saveConfig<K extends ConfigKey>(key: K, value: ConfigStoreMap[K]): Promise<void> {
     const db = await this.ensureDb();
     const tx = db.transaction([STORE_CFG], 'readwrite');

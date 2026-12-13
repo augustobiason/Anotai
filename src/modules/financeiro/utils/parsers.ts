@@ -689,16 +689,19 @@ export function buildTxFromParsed(
     catCfg.ren
   );
 
+  let finalized: Transaction = row;
   if (r.faithful) {
-    row.cat = r.cat || '';
+    finalized.cat = r.cat || '';
+    finalized = migrateRow(finalized, catCfg.ren);
   } else {
     const all = allCatsOf(catCfg);
     const sug = r.cat ? catMap(r.cat, catCfg.ren) : '';
-    row.cat = all.includes(sug) ? sug : classify(raw, val, bank, catCfg);
-    if (format?.mod === 'Benefício' && val > 0) row.cat = 'Benefício';
-    applyRule(row, rules);
+    finalized.cat = all.includes(sug) ? sug : classify(raw, val, bank, catCfg);
+    if (format?.mod === 'Benefício' && val > 0) finalized.cat = 'Benefício';
+    applyRule(finalized, rules);
+    finalized = migrateRow(finalized, catCfg.ren);
   }
 
-  const { id: _ignored, ...rest } = row;
+  const { id: _ignored, ...rest } = finalized;
   return rest;
 }

@@ -26,11 +26,14 @@ import {
   bankFromOrg,
   decodeBuf,
   extractPdfLines,
-  parseCsvGeneric,
   parseOFX,
   parseSantanderPDF,
   type ParsedRow,
 } from '../utils/parsers';
+import {
+  parseTabularFileBuffer,
+  type TabularSource,
+} from '../utils/tabularImport';
 
 export const FINANCE_DRIVE_FOLDER_NAME = 'Anotaí — Financeiro';
 
@@ -46,6 +49,11 @@ export type ParsedDriveFinanceResult =
       fileKind: string;
       bank: string;
       rows: ParsedRow[];
+    }
+  | {
+      kind: 'tabular';
+      fileName: string;
+      tabular: TabularSource;
     };
 
 export function parseDriveFinanceBuffer(
@@ -66,6 +74,21 @@ export function parseDriveFinanceBuffer(
         fileKind: res.kind || 'PDF',
         bank: res.bank,
         rows: res.rows,
+      };
+    }
+
+    if (
+      lower.endsWith('.xlsx') ||
+      lower.endsWith('.xls') ||
+      lower.endsWith('.ods') ||
+      mimeType.includes('spreadsheetml') ||
+      mimeType.includes('ms-excel')
+    ) {
+      const tabular = await parseTabularFileBuffer(buffer, fileName, mimeType);
+      return {
+        kind: 'tabular',
+        fileName,
+        tabular,
       };
     }
 
@@ -96,13 +119,11 @@ export function parseDriveFinanceBuffer(
       };
     }
 
-    const res = parseCsvGeneric(text);
+    const tabular = await parseTabularFileBuffer(buffer, fileName, mimeType);
     return {
-      kind: 'statement',
+      kind: 'tabular',
       fileName,
-      fileKind: mimeType === 'text/csv' && !lower.endsWith('.csv') ? 'Google Planilhas' : 'CSV',
-      bank: bankFromOrg('', fileName),
-      rows: res.rows,
+      tabular,
     };
   })();
 }
@@ -308,6 +329,7 @@ export interface CalendarMonetaryCandidate {
   desc: string;
   amount: number;
   snippet: string;
+  calendarSummary?: string;
 }
 
 const BRL_AMOUNT_RE = /(?:R\$\s*|BRL\s*)(\d{1,3}(?:\.\d{3})*,\d{2}|\d+(?:[.,]\d{1,2})?)/i;
@@ -344,6 +366,7 @@ export function extractMonetaryEventsFromCalendar(
       desc: title.replace(BRL_AMOUNT_RE, '').replace(/\(\s*\)/g, '').trim() || title,
       amount: isCreditHint ? amount : -amount,
       snippet: match[0],
+      calendarSummary: ev.calendarSummary,
     });
   }
   return out;

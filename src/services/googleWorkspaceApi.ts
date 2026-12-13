@@ -1,10 +1,12 @@
 import {
   parseGmailMessage,
   sanitizeExternalUrl,
+  sortAndUnifyCalendarEvents,
   type CalendarEventWritePayload,
   type GmailMessageParsed,
   type GmailMessageRaw,
   type GoogleCalendarEventItem,
+  type GoogleCalendarListItem,
 } from '../utils/googleWorkspace';
 
 export class GoogleWorkspaceAuthExpiredError extends Error {
@@ -64,19 +66,96 @@ async function googleFetchJson<T>(
 }
 
 // ---------------------------------------------------------------------------
-// Google Calendar v3 (primary calendar, explicit user confirmation on writes)
+// Google Calendar v3 (CalendarList.List + multi-calendar Events.List)
 // ---------------------------------------------------------------------------
+
+interface CalendarListApiResponse {
+  items?: Array<{
+    id: string;
+    summary?: string;
+    summaryOverride?: string;
+    description?: string;
+    backgroundColor?: string;
+    foregroundColor?: string;
+    accessRole?: string;
+    primary?: boolean;
+    selected?: boolean;
+    hidden?: boolean;
+  }>;
+  nextPageToken?: string;
+}
 
 interface CalendarEventsListResponse {
   items?: GoogleCalendarEventItem[];
+}
+
+export async function listGoogleCalendarList(
+  accessToken: string
+): Promise<GoogleCalendarListItem[]> {
+  const collected: GoogleCalendarListItem[] = [];
+  let pageToken: string | undefined = undefined;
+  let guard = 0;
+
+  do {
+    const params = new URLSearchParams({
+      maxResults: '250',
+      showHidden: 'false',
+    });
+    if (pageToken) {
+      params.set('pageToken', pageToken);
+    }
+    const data = await googleFetchJson<CalendarListApiResponse>(
+      `https://www.googleapis.com/calendar/v3/users/me/calendarList?${params.toString()}`,
+      accessToken
+    );
+
+    for (const item of data.items ?? []) {
+      if (!item.id || item.hidden) continue;
+      collected.push({
+        id: item.id,
+        summary: (item.summaryOverride || item.summary || item.id).trim(),
+        summaryOverride: item.summaryOverride,
+        description: item.description,
+        backgroundColor: item.backgroundColor,
+        foregroundColor: item.foregroundColor,
+        accessRole: item.accessRole || 'reader',
+        primary: Boolean(item.primary),
+        selected: item.selected,
+        hidden: item.hidden,
+      });
+    }
+
+    pageToken = data.nextPageToken;
+    guard += 1;
+  } while (pageToken && guard < 10);
+
+  const roleRank = (role: string) => {
+    if (role === 'owner') return 0;
+    if (role === 'writer') return 1;
+    if (role === 'reader') return 2;
+    return 3;
+  };
+
+  return collected.sort((a, b) => {
+    if (Boolean(a.primary) !== Boolean(b.primary)) return a.primary ? -1 : 1;
+    const rankDiff = roleRank(a.accessRole) - roleRank(b.accessRole);
+    if (rankDiff !== 0) return rankDiff;
+    return a.summary.localeCompare(b.summary, 'pt-BR');
+  });
 }
 
 export async function listGoogleCalendarEvents(
   accessToken: string,
   timeMin: string,
   timeMax: string,
-  maxResults = 40
+  maxResults = 40,
+  calendar: string | Pick<GoogleCalendarListItem, 'id' | 'summary' | 'backgroundColor'> = 'primary'
 ): Promise<GoogleCalendarEventItem[]> {
+  const calendarId = typeof calendar === 'string' ? calendar : calendar.id;
+  const calendarSummary = typeof calendar === 'string' ? undefined : calendar.summary;
+  const calendarBackgroundColor =
+    typeof calendar === 'string' ? undefined : calendar.backgroundColor;
+
   const params = new URLSearchParams({
     timeMin,
     timeMax,
@@ -84,50 +163,128 @@ export async function listGoogleCalendarEvents(
     orderBy: 'startTime',
     maxResults: String(maxResults),
   });
+  const encodedCalendarId = encodeURIComponent(calendarId || 'primary');
   const data = await googleFetchJson<CalendarEventsListResponse>(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+    `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events?${params.toString()}`,
     accessToken
   );
-  return (data.items ?? []).filter((ev) => ev.status !== 'cancelled');
+  return (data.items ?? [])
+    .filter((ev) => ev.status !== 'cancelled')
+    .map((ev) => ({
+      ...ev,
+      calendarId: calendarId || 'primary',
+      calendarSummary: calendarSummary ?? ev.calendarSummary,
+      calendarBackgroundColor: calendarBackgroundColor ?? ev.calendarBackgroundColor,
+    }));
+}
+
+export async function listGoogleEventsAcrossCalendars(
+  accessToken: string,
+  params: {
+    calendars: Array<Pick<GoogleCalendarListItem, 'id' | 'summary' | 'backgroundColor'>>;
+    timeMin: string;
+    timeMax: string;
+    maxResultsPerCalendar?: number;
+  }
+): Promise<{
+  events: GoogleCalendarEventItem[];
+  failedCalendars: Array<{ id: string; summary: string; error: string }>;
+}> {
+  const targets =
+    params.calendars.length > 0
+      ? params.calendars
+      : [{ id: 'primary', summary: 'Agenda principal' }];
+  const maxResults = params.maxResultsPerCalendar ?? 40;
+
+  const settled = await Promise.all(
+    targets.map(async (cal) => {
+      try {
+        const events = await listGoogleCalendarEvents(
+          accessToken,
+          params.timeMin,
+          params.timeMax,
+          maxResults,
+          cal
+        );
+        return { ok: true as const, events };
+      } catch (err) {
+        if (err instanceof GoogleWorkspaceAuthExpiredError) {
+          throw err;
+        }
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Falha ao consultar eventos desta agenda.';
+        return {
+          ok: false as const,
+          failure: { id: cal.id, summary: cal.summary, error: message },
+        };
+      }
+    })
+  );
+
+  const allEvents: GoogleCalendarEventItem[] = [];
+  const failedCalendars: Array<{ id: string; summary: string; error: string }> = [];
+
+  for (const item of settled) {
+    if (item.ok) {
+      allEvents.push(...item.events);
+    } else {
+      failedCalendars.push(item.failure);
+    }
+  }
+
+  return {
+    events: sortAndUnifyCalendarEvents(allEvents),
+    failedCalendars,
+  };
 }
 
 export async function createGoogleCalendarEvent(
   accessToken: string,
-  payload: CalendarEventWritePayload
+  payload: CalendarEventWritePayload,
+  calendarId = 'primary'
 ): Promise<GoogleCalendarEventItem> {
-  return googleFetchJson<GoogleCalendarEventItem>(
-    'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+  const encodedCalendarId = encodeURIComponent(calendarId || 'primary');
+  const created = await googleFetchJson<GoogleCalendarEventItem>(
+    `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events`,
     accessToken,
     {
       method: 'POST',
       body: JSON.stringify(payload),
     }
   );
+  return { ...created, calendarId: calendarId || 'primary' };
 }
 
 export async function updateGoogleCalendarEvent(
   accessToken: string,
   eventId: string,
-  payload: CalendarEventWritePayload
+  payload: CalendarEventWritePayload,
+  calendarId = 'primary'
 ): Promise<GoogleCalendarEventItem> {
+  const encodedCalendarId = encodeURIComponent(calendarId || 'primary');
   const encodedId = encodeURIComponent(eventId);
-  return googleFetchJson<GoogleCalendarEventItem>(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodedId}`,
+  const updated = await googleFetchJson<GoogleCalendarEventItem>(
+    `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events/${encodedId}`,
     accessToken,
     {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }
   );
+  return { ...updated, calendarId: calendarId || 'primary' };
 }
 
 export async function deleteGoogleCalendarEvent(
   accessToken: string,
-  eventId: string
+  eventId: string,
+  calendarId = 'primary'
 ): Promise<void> {
+  const encodedCalendarId = encodeURIComponent(calendarId || 'primary');
   const encodedId = encodeURIComponent(eventId);
   await googleFetchJson<void>(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodedId}`,
+    `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events/${encodedId}`,
     accessToken,
     { method: 'DELETE' }
   );

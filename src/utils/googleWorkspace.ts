@@ -1,6 +1,19 @@
 import type { KnowledgeRecord } from '../types/anotai';
 import { isSafeUrl } from './domain';
 
+export interface GoogleCalendarListItem {
+  id: string;
+  summary: string;
+  summaryOverride?: string;
+  description?: string;
+  backgroundColor?: string;
+  foregroundColor?: string;
+  accessRole: 'freeBusyReader' | 'reader' | 'writer' | 'owner' | string;
+  primary?: boolean;
+  selected?: boolean;
+  hidden?: boolean;
+}
+
 export interface GoogleCalendarEventItem {
   id: string;
   summary: string;
@@ -10,6 +23,9 @@ export interface GoogleCalendarEventItem {
   status?: string;
   etag?: string;
   updated?: string;
+  calendarId?: string;
+  calendarSummary?: string;
+  calendarBackgroundColor?: string;
   start: {
     date?: string; // YYYY-MM-DD (all-day)
     dateTime?: string; // RFC3339
@@ -462,4 +478,61 @@ export function sanitizeExternalUrl(url?: string): string | undefined {
   if (!url) return undefined;
   const trimmed = url.trim();
   return isSafeUrl(trimmed) ? trimmed : undefined;
+}
+
+export function formatCalendarAccessRole(accessRole?: string): string {
+  switch (accessRole) {
+    case 'owner':
+      return 'Proprietário';
+    case 'writer':
+      return 'Editor';
+    case 'reader':
+      return 'Leitura';
+    case 'freeBusyReader':
+      return 'Disponibilidade';
+    default:
+      return 'Acesso';
+  }
+}
+
+export function resolveSelectedCalendarIds(
+  calendars: GoogleCalendarListItem[],
+  savedIds?: string[] | null
+): string[] {
+  if (calendars.length === 0) return [];
+  const validSet = new Set(calendars.map((c) => c.id));
+
+  if (Array.isArray(savedIds)) {
+    const kept = savedIds.filter((id) => validSet.has(id));
+    if (kept.length > 0 || savedIds.length === 0) {
+      return Array.from(new Set(kept));
+    }
+  }
+
+  const defaults = calendars
+    .filter((c) => c.primary || c.selected)
+    .map((c) => c.id);
+  if (defaults.length > 0) return Array.from(new Set(defaults));
+
+  const primary = calendars.find((c) => c.primary);
+  return [primary ? primary.id : calendars[0].id];
+}
+
+export function sortAndUnifyCalendarEvents(
+  events: GoogleCalendarEventItem[]
+): GoogleCalendarEventItem[] {
+  const deduped = new Map<string, GoogleCalendarEventItem>();
+  for (const ev of events) {
+    if (ev.status === 'cancelled') continue;
+    const key = `${ev.calendarId ?? 'primary'}::${ev.id}`;
+    if (!deduped.has(key)) {
+      deduped.set(key, ev);
+    }
+  }
+  return Array.from(deduped.values()).sort((a, b) => {
+    const startA = a.start.dateTime || a.start.date || '';
+    const startB = b.start.dateTime || b.start.date || '';
+    if (startA !== startB) return startA.localeCompare(startB);
+    return (a.summary || '').localeCompare(b.summary || '', 'pt-BR');
+  });
 }

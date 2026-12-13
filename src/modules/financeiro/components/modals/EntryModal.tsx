@@ -4,16 +4,20 @@ import {
   Calendar,
   Check,
   ClipboardPaste,
+  Database,
   FileUp,
   HardDrive,
   Loader2,
   Sparkles,
+  Table2,
   Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-react';
+import { GoogleCalendarSelector } from '../../../../components/GoogleCalendarSelector';
 import { MissingGeminiKeyNotice } from '../../../../components/MissingGeminiKeyNotice';
+import { useGoogleWorkspace } from '../../../../context/GoogleWorkspaceContext';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
 import {
   isGeminiKeyConfigError,
@@ -24,11 +28,14 @@ import {
   downloadGoogleDriveFile,
   GoogleWorkspaceApiError,
   GoogleWorkspaceAuthExpiredError,
-  listGoogleCalendarEvents,
+  listGoogleEventsAcrossCalendars,
   openGoogleDrivePicker,
 } from '../../../../services/googleWorkspaceApi';
-import { buildCalendarDateRange } from '../../../../utils/googleWorkspace';
-import { useFinance } from '../../context/FinanceContext';
+import {
+  buildCalendarDateRange,
+  resolveSelectedCalendarIds,
+} from '../../../../utils/googleWorkspace';
+import { useFinance, type BatchImportProgress } from '../../context/FinanceContext';
 import type { Modality, Transaction } from '../../types/finance';
 import type { ParsedBackupPayload } from '../../utils/exporters';
 import {
@@ -36,6 +43,7 @@ import {
   parseDriveFinanceBuffer,
 } from '../../services/googleFinanceWorkspace';
 import { DriveBackupPreviewModal } from './DriveBackupPreviewModal';
+import { TabularImportPanel } from './TabularImportPanel';
 import { FinanceTipsStrip } from '../FinanceTipCard';
 import {
   allCatsOf,
@@ -51,12 +59,18 @@ import {
   buildTxFromParsed,
   decodeBuf,
   extractPdfLines,
-  parseCsvGeneric,
   parseFormat,
   parseOFX,
   parseSantanderPDF,
   type ParsedRow,
 } from '../../utils/parsers';
+import {
+  isSpreadsheetFilename,
+  normalizeCanonicalBankHint,
+  parseTabularFileBuffer,
+  parseTabularPastedText,
+  type TabularSource,
+} from '../../utils/tabularImport';
 
 export interface EntryModalInitialDraft {
   prompt?: string;
@@ -91,6 +105,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     configs,
     partnerLink,
     addTransactions,
+    addTransactionsBatch,
     shareTransactionWithPartner,
     applyBackupPayload,
     isGoogleConnected,
@@ -99,6 +114,13 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     handleGoogleAuthExpired,
     showToast,
   } = useFinance();
+
+  const {
+    googleCalendars,
+    googleCalendarsLoaded,
+    selectedCalendarIds,
+    loadGoogleCalendars,
+  } = useGoogleWorkspace();
   const navigate = useNavigate();
   const geminiKey = useGeminiKeyStatus(user.uid);
 
@@ -131,7 +153,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     navigate('/financeiro/configuracoes?tab=geral&focus=ia');
   };
 
-  // Tab 2: File Import (PDF Santander, OFX, CSV)
+  // Tab 2: File Import (Excel/XLSX, CSV, OFX, PDF Santander)
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fileBusy, setFileBusy] = useState(false);
   const [fileStatus, setFileStatus] = useState('');
@@ -139,11 +161,17 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   const [fileKind, setFileKind] = useState('');
   const [fileBank, setFileBank] = useState('');
   const [fileInvert, setFileInvert] = useState(false);
+  const [fileTabularSource, setFileTabularSource] = useState<TabularSource | null>(null);
+  const [batchImporting, setBatchImporting] = useState(false);
+  const [simpleBatchProgress, setSimpleBatchProgress] = useState<BatchImportProgress | null>(null);
 
-  // Tab 3: Paste Extract
+  // Tab 3: Paste Extract (Free Tabular Mapping OR Bank Format)
   const formats = configs.formatos.formats;
+  const [pasteMode, setPasteMode] = useState<'tabular' | 'format'>('tabular');
   const [pasteFormatId, setPasteFormatId] = useState<number>(formats[0]?.id || 1);
   const [pasteText, setPasteText] = useState('');
+  const [pasteTabularSource, setPasteTabularSource] = useState<TabularSource | null>(null);
+  const [pasteTabularError, setPasteTabularError] = useState('');
 
   const allCats = useMemo(() => allCatsOf(configs.categorias), [configs.categorias]);
   const existingKeys = useMemo(() => new Set(allTransactions.map(dupId)), [allTransactions]);
@@ -268,10 +296,20 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   };
 
   // --- File Import ---
+  const resetFileState = () => {
+    setFileRows([]);
+    setFileTabularSource(null);
+    setFileStatus('');
+    setSimpleBatchProgress(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const processFile = async (file: File) => {
     setFileBusy(true);
     setFileStatus(`Lendo ${file.name}...`);
     setFileRows([]);
+    setFileTabularSource(null);
+    setSimpleBatchProgress(null);
     try {
       const buf = await file.arrayBuffer();
       const lower = file.name.toLowerCase();
@@ -280,30 +318,29 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         const res = parseSantanderPDF(lines, file.name);
         setFileRows(res.rows);
         setFileKind(res.kind);
-        setFileBank(res.bank);
+        setFileBank(normalizeCanonicalBankHint(res.bank) || res.bank);
         setFileStatus(
           res.rows.length
             ? `${res.rows.length} lançamento(s) detectado(s) em ${res.kind}.`
             : 'Nenhum lançamento encontrado neste PDF.'
         );
+      } else if (isSpreadsheetFilename(file.name, file.type)) {
+        const tabular = await parseTabularFileBuffer(buf, file.name, file.type);
+        setFileTabularSource(tabular);
+        setFileStatus('');
       } else {
         const text = decodeBuf(buf);
         if (lower.endsWith('.ofx') || /<OFX>/i.test(text)) {
           const res = parseOFX(text);
+          const inferred = bankFromOrg(res.org, file.name);
           setFileRows(res.rows);
           setFileKind('OFX');
-          setFileBank(bankFromOrg(res.org, file.name));
+          setFileBank(normalizeCanonicalBankHint(inferred) || inferred);
           setFileStatus(`${res.rows.length} lançamento(s) detectado(s) no OFX.`);
         } else {
-          const res = parseCsvGeneric(text);
-          setFileRows(res.rows);
-          setFileKind('CSV');
-          setFileBank(bankFromOrg('', file.name));
-          setFileStatus(
-            res.rows.length
-              ? `${res.rows.length} lançamento(s) detectado(s) no CSV.`
-              : 'Não foi possível identificar as colunas Data, Descrição e Valor neste CSV.'
-          );
+          const tabular = await parseTabularFileBuffer(buf, file.name, file.type);
+          setFileTabularSource(tabular);
+          setFileStatus('');
         }
       }
     } catch (err) {
@@ -328,6 +365,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
     setFileBusy(true);
     setFileStatus('Abrindo seletor do Google Drive...');
+    setFileRows([]);
+    setFileTabularSource(null);
+    setSimpleBatchProgress(null);
     try {
       const picked = await openGoogleDrivePicker(activeToken, {
         multiselect: false,
@@ -335,6 +375,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         mimeTypes: [
           'text/csv',
           'application/vnd.google-apps.spreadsheet',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.ms-excel',
           'application/pdf',
           'application/json',
           'application/x-ofx',
@@ -364,9 +406,17 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         setDriveBackupPreview({ fileName: parsed.fileName, parsed: parsed.parsed });
         return;
       }
+      if (parsed.kind === 'tabular') {
+        setFileTabularSource({
+          ...parsed.tabular,
+          fileKind: `${parsed.tabular.fileKind} · Drive`,
+        });
+        setFileStatus('');
+        return;
+      }
       setFileRows(parsed.rows);
       setFileKind(`${parsed.fileKind} · Drive`);
-      setFileBank(parsed.bank);
+      setFileBank(normalizeCanonicalBankHint(parsed.bank) || parsed.bank);
       setFileStatus(
         parsed.rows.length
           ? `${parsed.rows.length} lançamento(s) detectado(s) em ${parsed.fileName}.`
@@ -404,11 +454,38 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     setCalendarFetching(true);
     setAiError('');
     try {
+      const calendars = googleCalendarsLoaded ? googleCalendars : await loadGoogleCalendars();
+      const effectiveIds = googleCalendarsLoaded
+        ? selectedCalendarIds
+        : resolveSelectedCalendarIds(
+            calendars,
+            selectedCalendarIds.length > 0 ? selectedCalendarIds : null
+          );
+      const selectedCals = calendars.filter((c) => effectiveIds.includes(c.id));
+
+      if (calendars.length > 0 && selectedCals.length === 0) {
+        setAiError('Selecione ao menos uma agenda do Google Calendar para buscar eventos.');
+        return;
+      }
+
       const { timeMin, timeMax } = buildCalendarDateRange(isoOffset(0), 30, 15);
-      const events = await listGoogleCalendarEvents(token, timeMin, timeMax, 60);
+      const { events, failedCalendars } = await listGoogleEventsAcrossCalendars(token, {
+        calendars: selectedCals,
+        timeMin,
+        timeMax,
+        maxResultsPerCalendar: 60,
+      });
       const candidates = extractMonetaryEventsFromCalendar(events);
       if (!candidates.length) {
-        showToast('Nenhum evento com valor em R$ encontrado nos últimos 30 dias.');
+        if (failedCalendars.length > 0) {
+          setAiError(
+            `Não foi possível ler: ${failedCalendars.map((f) => f.summary).join(', ')}.`
+          );
+        } else {
+          showToast(
+            'Nenhum evento com valor em R$ encontrado nos últimos 30 dias nas agendas marcadas.'
+          );
+        }
         return;
       }
       const mapped: AiPreviewItem[] = candidates.map((c, idx) => ({
@@ -421,7 +498,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         mod: '',
       }));
       setAiPreview((prev) => [...prev, ...mapped]);
-      showToast(`${mapped.length} evento(s) com valor carregado(s) para revisão.`);
+      showToast(
+        `${mapped.length} evento(s) com valor carregado(s) de ${selectedCals.length || 1} agenda(s).`
+      );
     } catch (err) {
       if (err instanceof GoogleWorkspaceAuthExpiredError) {
         handleGoogleAuthExpired();
@@ -454,21 +533,46 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     return { mapped, dupCount, newCount: mapped.length - dupCount };
   }, [fileRows, fileBank, fileInvert, configs, existingKeys]);
 
-  const handleConfirmFile = () => {
+  const handleConfirmFile = async () => {
     const newOnes = filePreviewMeta.mapped.filter((x) => !x.isDup).map((x) => x.tx);
     if (!newOnes.length) {
       showToast('Todos os lançamentos deste arquivo já existem no painel.');
       return;
     }
-    const created = addTransactions(newOnes);
-    showToast(`${created.length} lançamento(s) importado(s) de ${fileKind}.`);
-    onClose();
+    setBatchImporting(true);
+    try {
+      const res = await addTransactionsBatch(newOnes, setSimpleBatchProgress);
+      showToast(
+        res.syncedToCloud
+          ? `${res.created.length} lançamento(s) importado(s) de ${fileKind}.`
+          : `${res.created.length} lançamento(s) salvos localmente (IndexedDB).`
+      );
+      onClose();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao importar lançamentos.');
+    } finally {
+      setBatchImporting(false);
+    }
   };
 
   // --- Paste Import ---
   const selectedFormat = formats.find((f) => f.id === pasteFormatId) || formats[0];
 
-  const handleConfirmPaste = () => {
+  const handleLoadPastedTabular = () => {
+    setPasteTabularError('');
+    if (!pasteText.trim()) {
+      setPasteTabularError('Cole os dados da planilha ou CSV antes de carregar as colunas.');
+      return;
+    }
+    try {
+      const parsed = parseTabularPastedText(pasteText);
+      setPasteTabularSource(parsed);
+    } catch (err) {
+      setPasteTabularError(err instanceof Error ? err.message : 'Erro ao ler texto colado.');
+    }
+  };
+
+  const handleConfirmPaste = async () => {
     if (!selectedFormat || !pasteText.trim()) {
       showToast('Cole os dados do extrato antes de importar.');
       return;
@@ -491,46 +595,86 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         showToast('Todos os lançamentos colados já constam no extrato.');
         return;
       }
-      const created = addTransactions(unique);
+      setBatchImporting(true);
+      const res = await addTransactionsBatch(unique, setSimpleBatchProgress);
       showToast(
-        `${created.length} lançamento(s) importado(s) (${selectedFormat.name})${skipped ? ` · ${skipped} linha(s) ignorada(s)` : ''}.`
+        `${res.created.length} lançamento(s) importado(s) (${selectedFormat.name})${skipped ? ` · ${skipped} linha(s) ignorada(s)` : ''}.`
       );
       onClose();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao interpretar extrato.');
+    } finally {
+      setBatchImporting(false);
     }
   };
+
+  const isTabularWide =
+    (tab === 'file' && Boolean(fileTabularSource)) ||
+    (tab === 'paste' && pasteMode === 'tabular' && Boolean(pasteTabularSource));
+
+  const simpleProgressPct =
+    simpleBatchProgress && simpleBatchProgress.total > 0
+      ? Math.min(
+          100,
+          Math.round((simpleBatchProgress.processed / simpleBatchProgress.total) * 100)
+        )
+      : 15;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
-      onClick={onClose}
+      onClick={() => {
+        if (!batchImporting) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Novo lançamento"
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
+        className={`flex max-h-[92vh] w-full flex-col rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)] ${
+          isTabularWide ? 'max-w-4xl' : 'max-w-2xl'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-2">
           <h3 className="!m-0 !bg-none !p-0 text-lg font-semibold">Novo lançamento</h3>
-          <button type="button" onClick={onClose} className="icon-square-btn" aria-label="Fechar">
+          <button
+            type="button"
+            disabled={batchImporting}
+            onClick={onClose}
+            className="icon-square-btn"
+            aria-label="Fechar"
+          >
             <X size={18} />
           </button>
         </div>
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="seg">
-            <button type="button" aria-pressed={tab === 'ai'} onClick={() => setTab('ai')}>
+            <button
+              type="button"
+              disabled={batchImporting}
+              aria-pressed={tab === 'ai'}
+              onClick={() => setTab('ai')}
+            >
               <Sparkles size={13} />
               <span>Lançamento Rápido (IA)</span>
             </button>
-            <button type="button" aria-pressed={tab === 'file'} onClick={() => setTab('file')}>
+            <button
+              type="button"
+              disabled={batchImporting}
+              aria-pressed={tab === 'file'}
+              onClick={() => setTab('file')}
+            >
               <FileUp size={13} />
-              <span>Arquivo (.pdf, .ofx, .csv)</span>
+              <span>Arquivo (.xlsx, .csv, .ofx, .pdf)</span>
             </button>
-            <button type="button" aria-pressed={tab === 'paste'} onClick={() => setTab('paste')}>
+            <button
+              type="button"
+              disabled={batchImporting}
+              aria-pressed={tab === 'paste'}
+              onClick={() => setTab('paste')}
+            >
               <ClipboardPaste size={13} />
               <span>Colar Extrato</span>
             </button>
@@ -593,6 +737,13 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {isGoogleConnected && (
+                <GoogleCalendarSelector
+                  compact
+                  title="Agendas consultadas ao buscar eventos (R$)"
+                />
+              )}
 
               {!geminiKey.configured && !aiError && (
                 <MissingGeminiKeyNotice
@@ -705,51 +856,59 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
           {tab === 'file' && (
             <div className="space-y-3">
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const f = e.dataTransfer.files[0];
-                  if (f) void processFile(f);
-                }}
-                className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[var(--radius-lg)] border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-6 text-center hover:border-[var(--accent)]"
-              >
-                <Upload size={22} className="text-[var(--accent)]" />
-                <div className="text-sm font-semibold">
-                  Selecione ou solte um PDF (Santander), OFX ou CSV
-                </div>
-                <div className="text-xs text-[var(--muted)]">
-                  Detecção automática de duplicados e classificação inteligente por regras
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.ofx,.csv,.txt"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void processFile(f);
-                  }}
-                />
-              </div>
+              {!fileTabularSource && (
+                <>
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const f = e.dataTransfer.files[0];
+                      if (f) void processFile(f);
+                    }}
+                    className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[var(--radius-lg)] border-2 border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] p-6 text-center hover:border-[var(--accent)]"
+                  >
+                    <Upload size={22} className="text-[var(--accent)]" />
+                    <div className="text-sm font-semibold">
+                      Selecione ou solte Excel (.xlsx / .xls), CSV, OFX ou PDF
+                    </div>
+                    <div className="text-xs text-[var(--muted)]">
+                      Mapeamento livre de colunas, normalização de bancos, regras automáticas e lote
+                      otimizado para +1.400 lançamentos
+                    </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.ods,.csv,.ofx,.pdf,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void processFile(f);
+                      }}
+                    />
+                  </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5">
-                <div className="text-xs text-[var(--muted)]">
-                  Importe CSV, OFX, PDF, Planilhas Google ou Backup JSON direto do seu Google Drive.
-                </div>
-                <button
-                  type="button"
-                  disabled={fileBusy || googleAuthLoading}
-                  onClick={() => void handleImportFromDrive()}
-                  className="btn btn-secondary btn--sm shrink-0"
-                >
-                  <HardDrive size={14} className="text-[var(--accent)]" />
-                  <span>
-                    {isGoogleConnected ? 'Importar do Google Drive' : 'Conectar e escolher do Drive'}
-                  </span>
-                </button>
-              </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5">
+                    <div className="text-xs text-[var(--muted)]">
+                      Importe Excel, CSV, OFX, PDF, Planilhas Google ou Backup JSON direto do seu
+                      Google Drive.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={fileBusy || googleAuthLoading || batchImporting}
+                      onClick={() => void handleImportFromDrive()}
+                      className="btn btn-secondary btn--sm shrink-0"
+                    >
+                      <HardDrive size={14} className="text-[var(--accent)]" />
+                      <span>
+                        {isGoogleConnected
+                          ? 'Importar do Google Drive'
+                          : 'Conectar e escolher do Drive'}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              )}
 
               {fileBusy && (
                 <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
@@ -764,7 +923,24 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 </div>
               )}
 
-              {fileRows.length > 0 && (
+              {fileTabularSource && (
+                <TabularImportPanel
+                  source={fileTabularSource}
+                  existingKeys={existingKeys}
+                  onReset={resetFileState}
+                  onImportingChange={setBatchImporting}
+                  onCompleted={({ importedCount, syncedToCloud }) => {
+                    showToast(
+                      syncedToCloud
+                        ? `${importedCount.toLocaleString('pt-BR')} lançamento(s) importado(s) e sincronizados.`
+                        : `${importedCount.toLocaleString('pt-BR')} lançamento(s) salvos no dispositivo (IndexedDB).`
+                    );
+                    onClose();
+                  }}
+                />
+              )}
+
+              {!fileTabularSource && fileRows.length > 0 && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="text-xs font-medium text-[var(--muted)]">
@@ -772,6 +948,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       <input
                         type="text"
                         value={fileBank}
+                        disabled={batchImporting}
                         onChange={(e) => setFileBank(e.target.value)}
                         className="pf-input mt-1 w-full"
                       />
@@ -780,6 +957,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       <input
                         type="checkbox"
                         checked={fileInvert}
+                        disabled={batchImporting}
                         onChange={(e) => setFileInvert(e.target.checked)}
                         className="h-4 w-4 accent-[var(--accent)]"
                       />
@@ -798,14 +976,42 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     </span>
                     <button
                       type="button"
-                      disabled={filePreviewMeta.newCount === 0}
-                      onClick={handleConfirmFile}
+                      disabled={filePreviewMeta.newCount === 0 || batchImporting}
+                      onClick={() => void handleConfirmFile()}
                       className="btn btn-primary"
                     >
-                      <Check size={14} />
-                      <span>Importar {filePreviewMeta.newCount} novo(s)</span>
+                      {batchImporting ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Check size={14} />
+                      )}
+                      <span>
+                        {batchImporting
+                          ? 'Importando...'
+                          : `Importar ${filePreviewMeta.newCount} novo(s)`}
+                      </span>
                     </button>
                   </div>
+
+                  {batchImporting && simpleBatchProgress && (
+                    <div className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--accent)]/30 bg-[var(--surface-subtle)] p-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Database size={13} className="text-[var(--accent)]" />
+                          <span>{simpleBatchProgress.label}</span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] font-semibold text-[var(--accent)] tabular-nums">
+                          {simpleProgressPct}%
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--border)]">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
+                          style={{ width: `${simpleProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div className="max-h-52 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border)]">
                     <table className="pf-table w-full">
@@ -854,44 +1060,149 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="text-xs font-medium text-[var(--muted)]">
-                  Formato do Banco
-                  <select
-                    value={pasteFormatId}
-                    onChange={(e) => setPasteFormatId(Number(e.target.value))}
-                    className="pf-select mt-1 w-full"
-                  >
-                    {formats.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} ({f.mode})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flex items-end text-xs text-[var(--muted)] pb-2">
-                  Configurável em Configurações → Bancos
-                </div>
-              </div>
-
-              <textarea
-                value={pasteText}
-                onChange={(e) => setPasteText(e.target.value)}
-                placeholder="Cole aqui as linhas do extrato ou CSV..."
-                className="pf-textarea min-h-[150px]"
-              />
-
-              <div className="flex justify-end gap-2">
+              <div className="seg">
                 <button
                   type="button"
-                  onClick={handleConfirmPaste}
-                  disabled={!pasteText.trim()}
-                  className="btn btn-primary"
+                  disabled={batchImporting}
+                  aria-pressed={pasteMode === 'tabular'}
+                  onClick={() => setPasteMode('tabular')}
                 >
-                  <Check size={14} />
-                  <span>Processar e adicionar</span>
+                  <Table2 size={13} />
+                  <span>Planilha / CSV (Mapear colunas)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={batchImporting}
+                  aria-pressed={pasteMode === 'format'}
+                  onClick={() => {
+                    setPasteMode('format');
+                    setPasteTabularSource(null);
+                  }}
+                >
+                  <ClipboardPaste size={13} />
+                  <span>Extrato de banco (BB / Amazon / Regras)</span>
                 </button>
               </div>
+
+              {pasteMode === 'tabular' ? (
+                pasteTabularSource ? (
+                  <TabularImportPanel
+                    source={pasteTabularSource}
+                    existingKeys={existingKeys}
+                    onReset={() => setPasteTabularSource(null)}
+                    onImportingChange={setBatchImporting}
+                    onCompleted={({ importedCount, syncedToCloud }) => {
+                      showToast(
+                        syncedToCloud
+                          ? `${importedCount.toLocaleString('pt-BR')} lançamento(s) importado(s) e sincronizados.`
+                          : `${importedCount.toLocaleString('pt-BR')} lançamento(s) salvos no dispositivo (IndexedDB).`
+                      );
+                      onClose();
+                    }}
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    <p className="text-xs text-[var(--muted)]">
+                      Copie linhas diretamente do Excel, Google Planilhas ou CSV (separadas por
+                      tabulação, ponto e vírgula ou vírgula) para mapear colunas livremente.
+                    </p>
+                    <textarea
+                      value={pasteText}
+                      onChange={(e) => {
+                        setPasteText(e.target.value);
+                        if (pasteTabularError) setPasteTabularError('');
+                      }}
+                      placeholder="Cole aqui a tabela copiada do Excel/Planilhas ou CSV..."
+                      className="pf-textarea min-h-[160px]"
+                    />
+                    {pasteTabularError && (
+                      <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)]">
+                        {pasteTabularError}
+                      </div>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleLoadPastedTabular}
+                        disabled={!pasteText.trim()}
+                        className="btn btn-primary"
+                      >
+                        <Table2 size={14} />
+                        <span>Carregar na grade de colunas</span>
+                      </button>
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="text-xs font-medium text-[var(--muted)]">
+                      Formato do Banco
+                      <select
+                        value={pasteFormatId}
+                        disabled={batchImporting}
+                        onChange={(e) => setPasteFormatId(Number(e.target.value))}
+                        className="pf-select mt-1 w-full"
+                      >
+                        {formats.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name} ({f.mode})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="flex items-end pb-2 text-xs text-[var(--muted)]">
+                      Configurável em Configurações → Bancos
+                    </div>
+                  </div>
+
+                  <textarea
+                    value={pasteText}
+                    disabled={batchImporting}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    placeholder="Cole aqui as linhas do extrato ou CSV..."
+                    className="pf-textarea min-h-[150px]"
+                  />
+
+                  {batchImporting && simpleBatchProgress && (
+                    <div className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--accent)]/30 bg-[var(--surface-subtle)] p-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Database size={13} className="text-[var(--accent)]" />
+                          <span>{simpleBatchProgress.label}</span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] font-semibold text-[var(--accent)] tabular-nums">
+                          {simpleProgressPct}%
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--border)]">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
+                          style={{ width: `${simpleProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleConfirmPaste()}
+                      disabled={!pasteText.trim() || batchImporting}
+                      className="btn btn-primary"
+                    >
+                      {batchImporting ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Check size={14} />
+                      )}
+                      <span>
+                        {batchImporting ? 'Importando...' : 'Processar e adicionar'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

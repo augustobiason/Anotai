@@ -28,6 +28,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { GoogleCalendarSelector } from '../../../../components/GoogleCalendarSelector';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
 import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
 import {
@@ -1655,6 +1656,11 @@ export const SettingsView: React.FC = () => {
                 {workspaceError}
               </div>
             )}
+
+            <GoogleCalendarSelector
+              title="Agendas sincronizadas (Google Calendar)"
+              description="Marque as agendas da sua conta que o Financeiro deve consultar ao importar eventos com valores (R$)."
+            />
 
             <div className="flex flex-wrap gap-2">
               <button

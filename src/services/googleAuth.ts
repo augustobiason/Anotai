@@ -8,10 +8,12 @@ import { auth } from '../lib/firebase';
 
 /**
  * Minimum least-privilege Google Workspace scopes provisioned for Anotaí & Financeiro.
- * Note: Google Picker requires drive.file + drive.metadata.readonly; drive.readonly enables
- * downloading bank statements/spreadsheets selected via Picker directly in the browser.
+ * Note: calendar.readonly enables CalendarList.list and reading all user calendars, while
+ * calendar.events enables creating/updating/deleting events; Google Picker requires
+ * drive.file + drive.metadata.readonly; drive.readonly enables downloading selected files.
  */
 export const SCOPES = [
+  'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/drive.metadata.readonly',
