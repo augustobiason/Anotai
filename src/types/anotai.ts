@@ -402,6 +402,7 @@ export type DashboardBlockId =
   | 'captura'
   | 'resumo'
   | 'alertas'
+  | 'financas'
   | 'hoje'
   | 'entrada_projetos'
   | 'objetivos'
@@ -834,6 +835,10 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     title: 'Alertas moderados',
     description: 'Lembretes discretos e configuráveis sem urgência artificial.',
   },
+  financas: {
+    title: 'Resumo financeiro',
+    description: 'Indicador consolidado do mês vindo do módulo Financeiro.',
+  },
   hoje: {
     title: 'Hoje e hábitos',
     description: 'Compromissos fixos, atividades flexíveis e registro gentil de hábitos.',
@@ -864,6 +869,7 @@ export const DEFAULT_DASHBOARD_CONFIG: DashboardBlockConfig[] = [
   { id: 'captura', visible: true },
   { id: 'resumo', visible: true },
   { id: 'alertas', visible: true },
+  { id: 'financas', visible: true },
   { id: 'hoje', visible: true },
   { id: 'entrada_projetos', visible: true },
   { id: 'objetivos', visible: true },

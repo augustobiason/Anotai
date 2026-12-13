@@ -62,6 +62,14 @@ import {
 } from '../utils/domain';
 import { generateLocalRadarSignals } from '../utils/aiPrivacy';
 import {
+  buildFinanceRadarCandidates,
+  getFinanceMonthSummaryFromData,
+  loadFinanceBridgeSnapshot,
+  resolveCurrentFinanceMonthKey,
+  type FinanceBridgeSnapshot,
+  type FinanceMonthBridgeSummary,
+} from '../services/financeBridge';
+import {
   changeVaultPassword,
   decryptSensitivePayload,
   encryptSensitivePayload,
@@ -79,16 +87,9 @@ import {
   type CustomMergeInput,
 } from '../utils/conflicts';
 import { createId } from '../utils/format';
-import {
-  clearWorkspaceAccessToken,
-  getWorkspaceAccessToken,
-  googleWorkspaceSignIn,
-  googleWorkspaceSignOut,
-  initGoogleWorkspaceAuth,
-  type GoogleWorkspaceUserInfo,
-} from '../services/googleAuth';
+import { type GoogleWorkspaceUserInfo } from '../services/googleAuth';
+import { useGoogleWorkspace } from './GoogleWorkspaceContext';
 import { useAuth } from './AuthContext';
-import { formatUnauthorizedDomainMessage } from '../lib/firebase';
 import {
   canAccessModule,
   getDefaultModuleForRole,
@@ -99,6 +100,12 @@ import {
   stripAppBase,
   toAppPath,
 } from '../utils/rbac';
+import {
+  getAllTipsForModule,
+  TIPS_CHANGED_EVENT,
+  TIPS_DISMISSED_STORAGE_KEY,
+  TIPS_MODE_STORAGE_KEY,
+} from '../utils/tips';
 
 export type VaultModalMode =
   | 'setup'
@@ -365,6 +372,13 @@ interface AnotaiContextValue {
   resolvedTheme: 'light' | 'dark';
   setTheme: (pref: ThemePreference) => void;
   toggleTheme: () => void;
+  showTips: boolean;
+  setShowTips: (enabled: boolean) => void;
+  toggleShowTips: () => boolean;
+  dismissedTipIds: string[];
+  dismissTip: (tipId: string) => void;
+  restoreModuleTips: (module: ModuleId) => void;
+  restoreAllTips: () => void;
   areas: LifeArea[];
   objectives: Objective[];
   projects: Project[];
@@ -389,6 +403,9 @@ interface AnotaiContextValue {
   assistantInitialProjectId: string | null;
   openAiAssistant: (opts?: { prompt?: string; projectId?: string | null }) => void;
   closeAiAssistant: () => void;
+  settingsFocusSection: 'ia' | null;
+  clearSettingsFocusSection: () => void;
+  openAiSettings: () => void;
   addRadarItems: (
     items: Array<Omit<RadarItem, 'id' | 'createdAt' | 'updatedAt'>>
   ) => Promise<RadarItem[]>;
@@ -420,6 +437,10 @@ interface AnotaiContextValue {
   ) => Promise<number>;
   deleteFinanceSnapshot: (id: string) => Promise<void>;
   updateFinanceHookConfig: (patch: Partial<FinanceHookConfig>) => Promise<void>;
+  financeBridgeSnapshot: FinanceBridgeSnapshot | null;
+  currentFinanceMonthKey: string;
+  getMonthlyFinanceBridgeSummary: (monthKey: string) => FinanceMonthBridgeSummary | null;
+  refreshFinanceBridge: () => Promise<FinanceBridgeSnapshot | null>;
   googleUser: GoogleWorkspaceUserInfo | null;
   googleRememberedEmail: string | null;
   isGoogleConnected: boolean;
@@ -557,6 +578,23 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const [theme, setThemeState] = useState<ThemePreference>(readStoredTheme);
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(getSystemTheme);
+  const [showTips, setShowTipsState] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(TIPS_MODE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [dismissedTipIds, setDismissedTipIdsState] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(TIPS_DISMISSED_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [areas, setAreas] = useState<LifeArea[]>([]);
   const [objectives, setObjectives] = useState<Objective[]>([]);
@@ -577,13 +615,23 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [financeHookConfig, setFinanceHookConfig] = useState<FinanceHookConfig>({
     ...DEFAULT_FINANCE_HOOK_CONFIG,
   });
+  const [financeBridgeSnapshot, setFinanceBridgeSnapshot] = useState<FinanceBridgeSnapshot | null>(
+    null
+  );
   const [aiAutonomyLevel, setAiAutonomyLevelState] = useState<AiAutonomyLevel>(2);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantInitialPrompt, setAssistantInitialPrompt] = useState('');
   const [assistantInitialProjectId, setAssistantInitialProjectId] = useState<string | null>(null);
-  const [googleUser, setGoogleUser] = useState<GoogleWorkspaceUserInfo | null>(null);
-  const [googleRememberedEmail, setGoogleRememberedEmail] = useState<string | null>(null);
-  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'ia' | null>(null);
+  const {
+    googleUser,
+    googleRememberedEmail,
+    isGoogleConnected,
+    googleAuthLoading,
+    connectWorkspace,
+    disconnectWorkspace,
+    markWorkspaceAuthExpired,
+  } = useGoogleWorkspace();
   const [syncQueue, setSyncQueue] = useState<SyncQueueItem[]>([]);
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
@@ -637,6 +685,74 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const syncTipsFromStorage = () => {
+      try {
+        setShowTipsState(window.localStorage.getItem(TIPS_MODE_STORAGE_KEY) === 'true');
+        const raw = window.localStorage.getItem(TIPS_DISMISSED_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        setDismissedTipIdsState(
+          Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+        );
+      } catch {
+        // ignore storage errors
+      }
+    };
+    window.addEventListener(TIPS_CHANGED_EVENT, syncTipsFromStorage);
+    window.addEventListener('storage', syncTipsFromStorage);
+    return () => {
+      window.removeEventListener(TIPS_CHANGED_EVENT, syncTipsFromStorage);
+      window.removeEventListener('storage', syncTipsFromStorage);
+    };
+  }, []);
+
+  const setShowTips = useCallback((next: boolean) => {
+    setShowTipsState(next);
+    try {
+      window.localStorage.setItem(TIPS_MODE_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(new Event(TIPS_CHANGED_EVENT));
+  }, []);
+
+  const toggleShowTips = useCallback((): boolean => {
+    const next = !showTips;
+    setShowTips(next);
+    return next;
+  }, [showTips, setShowTips]);
+
+  const setDismissedTipIdsAndBroadcast = useCallback((next: string[]) => {
+    setDismissedTipIdsState(next);
+    try {
+      window.localStorage.setItem(TIPS_DISMISSED_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(new Event(TIPS_CHANGED_EVENT));
+  }, []);
+
+  const dismissTip = useCallback(
+    (tipId: string) => {
+      if (dismissedTipIds.includes(tipId)) return;
+      setDismissedTipIdsAndBroadcast([...dismissedTipIds, tipId]);
+    },
+    [dismissedTipIds, setDismissedTipIdsAndBroadcast]
+  );
+
+  const restoreModuleTips = useCallback(
+    (module: ModuleId) => {
+      const moduleIds = new Set(getAllTipsForModule(module).map((t) => t.id));
+      const next = dismissedTipIds.filter((id) => !moduleIds.has(id));
+      setDismissedTipIdsAndBroadcast(next);
+    },
+    [dismissedTipIds, setDismissedTipIdsAndBroadcast]
+  );
+
+  const restoreAllTips = useCallback(() => {
+    setDismissedTipIdsAndBroadcast([]);
+  }, [setDismissedTipIdsAndBroadcast]);
+
+  useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
@@ -683,6 +799,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setReviews([]);
     setFinanceSnapshots([]);
     setFinanceHookConfig({ ...DEFAULT_FINANCE_HOOK_CONFIG });
+    setFinanceBridgeSnapshot(null);
     setAiAutonomyLevelState(2);
     setSyncQueue([]);
     setConflicts([]);
@@ -697,6 +814,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setCaptureOpen(false);
     setCaptureDefaults(null);
     setAssistantOpen(false);
+    setSettingsFocusSection(null);
   }, []);
 
   // Load UID-isolated IndexedDB when user is authenticated; wipe state + close DB handle on signOut
@@ -754,13 +872,53 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setDeviceId(data.deviceId);
       setDeviceLabel(data.deviceLabel);
       setStorageEngine(data.storageEngine);
+      if (userProfile?.role === 'admin') {
+        const finSnap = await loadFinanceBridgeSnapshot(user.uid, isTestMode);
+        if (active) {
+          setFinanceBridgeSnapshot(finSnap);
+        }
+      } else {
+        setFinanceBridgeSnapshot(null);
+      }
       setIsLoading(false);
     });
 
     return () => {
       active = false;
     };
-  }, [authReady, isTestMode, profileReady, user, resetInMemoryState]);
+  }, [authReady, isTestMode, profileReady, user, userProfile?.role, resetInMemoryState]);
+
+  const refreshFinanceBridge = useCallback(async (): Promise<FinanceBridgeSnapshot | null> => {
+    if (!user || userProfile?.role !== 'admin') {
+      setFinanceBridgeSnapshot(null);
+      return null;
+    }
+    const snap = await loadFinanceBridgeSnapshot(user.uid, isTestMode);
+    setFinanceBridgeSnapshot(snap);
+    return snap;
+  }, [user, userProfile?.role, isTestMode]);
+
+  const prevModuleRef = useRef<ModuleId>(activeModule);
+  useEffect(() => {
+    const prev = prevModuleRef.current;
+    prevModuleRef.current = activeModule;
+    if (prev === 'financeiro' && activeModule !== 'financeiro' && userProfile?.role === 'admin') {
+      void refreshFinanceBridge();
+    }
+  }, [activeModule, userProfile?.role, refreshFinanceBridge]);
+
+  const currentFinanceMonthKey = useMemo(
+    () => resolveCurrentFinanceMonthKey(financeBridgeSnapshot),
+    [financeBridgeSnapshot]
+  );
+
+  const getMonthlyFinanceBridgeSummary = useCallback(
+    (monthKey: string): FinanceMonthBridgeSummary | null => {
+      if (userProfile?.role !== 'admin') return null;
+      return getFinanceMonthSummaryFromData(financeBridgeSnapshot, monthKey);
+    },
+    [userProfile?.role, financeBridgeSnapshot]
+  );
 
   // Synchronize activeModule & browser URL pathname according to user RBAC profile
   useEffect(() => {
@@ -798,68 +956,31 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('popstate', syncFromLocation);
   }, [authReady, user, profileReady, userProfile]);
 
-  // Optional Google Workspace Auth observer (OAuth access token stays strictly in JS memory)
-  useEffect(() => {
-    const unsubscribe = initGoogleWorkspaceAuth(
-      (user) => {
-        setGoogleUser(user);
-        setGoogleRememberedEmail(user.email || null);
-      },
-      (rememberedEmail) => {
-        setGoogleUser(null);
-        setGoogleRememberedEmail(rememberedEmail ?? null);
-      }
-    );
-    return unsubscribe;
-  }, []);
-
-  const isGoogleConnected = Boolean(googleUser && getWorkspaceAccessToken());
-
   const connectGoogleWorkspace = useCallback(async (): Promise<boolean> => {
     if (!isOnline) {
       notify('Sem conexão com a internet para autenticar com o Google.', 'alert');
       return false;
     }
-    setGoogleAuthLoading(true);
-    try {
-      const { user } = await googleWorkspaceSignIn();
-      setGoogleUser(user);
-      setGoogleRememberedEmail(user.email || null);
-      notify(`Conta Google conectada (${user.email || user.displayName}).`, 'ok');
-      return true;
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        notify('Conexão com o Google cancelada.', 'neutral');
-      } else if (code === 'auth/popup-blocked') {
-        notify('O navegador bloqueou a janela do Google. Permita pop-ups e tente novamente.', 'alert');
-      } else if (code === 'auth/unauthorized-domain') {
-        notify(formatUnauthorizedDomainMessage(), 'alert');
-      } else {
-        const message =
-          err instanceof Error && err.message
-            ? err.message
-            : 'Não foi possível conectar à conta Google.';
-        notify(message, 'alert');
-      }
-      return false;
-    } finally {
-      setGoogleAuthLoading(false);
+    const res = await connectWorkspace();
+    if (res.ok && res.message) {
+      notify(res.message, 'ok');
+    } else if (res.cancelled) {
+      notify('Conexão com o Google cancelada.', 'neutral');
+    } else if (res.message) {
+      notify(res.message, 'alert');
     }
-  }, [isOnline, notify]);
+    return res.ok;
+  }, [isOnline, connectWorkspace, notify]);
 
   const disconnectGoogleWorkspace = useCallback(async (): Promise<void> => {
-    await googleWorkspaceSignOut();
-    setGoogleUser(null);
-    setGoogleRememberedEmail(null);
+    await disconnectWorkspace();
     notify('Conta Google desconectada. Seus vínculos locais permanecem salvos.', 'neutral');
-  }, [notify]);
+  }, [disconnectWorkspace, notify]);
 
   const handleGoogleAuthExpired = useCallback(() => {
-    clearWorkspaceAccessToken();
-    setGoogleUser(null);
+    markWorkspaceAuthExpired();
     notify('Sessão Google expirada. Reconecte para continuar.', 'alert');
-  }, [notify]);
+  }, [markWorkspaceAuthExpired, notify]);
 
   const openVaultModal = useCallback((mode: Exclude<VaultModalMode, null>) => {
     setVaultModalMode(mode);
@@ -2254,6 +2375,28 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setAssistantOpen(false);
   }, []);
 
+  const clearSettingsFocusSection = useCallback(() => {
+    setSettingsFocusSection(null);
+  }, []);
+
+  const openAiSettings = useCallback(() => {
+    setAssistantOpen(false);
+    setSearchOpen(false);
+    setOpenRecordId(null);
+    setCaptureOpen(false);
+    if (userProfile && !canAccessModule(userProfile, 'configuracoes')) {
+      if (typeof window !== 'undefined') {
+        const targetPath = toAppPath('/financeiro/configuracoes?tab=geral&focus=ia');
+        window.history.pushState({}, '', targetPath);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
+      navigateToModule(getDefaultModuleForRole(userProfile.role));
+      return;
+    }
+    setSettingsFocusSection('ia');
+    navigateToModule('configuracoes');
+  }, [userProfile, navigateToModule]);
+
   const addRadarItems = useCallback(
     async (
       items: Array<Omit<RadarItem, 'id' | 'createdAt' | 'updatedAt'>>
@@ -2387,20 +2530,31 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   );
 
   const runLocalRadarScan = useCallback(async (): Promise<number> => {
-    const generated = generateLocalRadarSignals({
+    const baseGenerated = generateLocalRadarSignals({
       records,
       projects,
       objectives,
       areas,
       existingRadarItems: radarItems,
     });
+    const finSnap =
+      userProfile?.role === 'admin'
+        ? financeBridgeSnapshot ?? (await refreshFinanceBridge())
+        : null;
+    const financeGenerated = finSnap
+      ? buildFinanceRadarCandidates({
+          snapshot: finSnap,
+          existingRadarItems: [...baseGenerated, ...radarItems],
+        })
+      : [];
+    const generated = [...baseGenerated, ...financeGenerated];
     if (generated.length === 0) return 0;
     await localRepo.saveRadarItemsBatch(generated);
     setRadarItems((prev) =>
       [...generated, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     );
     return generated.length;
-  }, [records, projects, objectives, areas, radarItems]);
+  }, [records, projects, objectives, areas, radarItems, userProfile?.role, financeBridgeSnapshot, refreshFinanceBridge]);
 
   const openReviewsTab = useCallback(
     (tab: 'semanal' | 'mensal' | 'historico' | 'financas') => {
@@ -3443,6 +3597,13 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       resolvedTheme,
       setTheme,
       toggleTheme,
+      showTips,
+      setShowTips,
+      toggleShowTips,
+      dismissedTipIds,
+      dismissTip,
+      restoreModuleTips,
+      restoreAllTips,
       areas,
       objectives,
       projects,
@@ -3465,6 +3626,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       assistantInitialProjectId,
       openAiAssistant,
       closeAiAssistant,
+      settingsFocusSection,
+      clearSettingsFocusSection,
+      openAiSettings,
       addRadarItems,
       updateRadarItemStatus,
       convertRadarItemToRecord,
@@ -3481,6 +3645,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       importFinanceSnapshots,
       deleteFinanceSnapshot,
       updateFinanceHookConfig,
+      financeBridgeSnapshot,
+      currentFinanceMonthKey,
+      getMonthlyFinanceBridgeSummary,
+      refreshFinanceBridge,
       googleUser,
       googleRememberedEmail,
       isGoogleConnected,
@@ -3581,6 +3749,13 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       resolvedTheme,
       setTheme,
       toggleTheme,
+      showTips,
+      setShowTips,
+      toggleShowTips,
+      dismissedTipIds,
+      dismissTip,
+      restoreModuleTips,
+      restoreAllTips,
       areas,
       objectives,
       projects,
@@ -3603,6 +3778,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       assistantInitialProjectId,
       openAiAssistant,
       closeAiAssistant,
+      settingsFocusSection,
+      clearSettingsFocusSection,
+      openAiSettings,
       addRadarItems,
       updateRadarItemStatus,
       convertRadarItemToRecord,
@@ -3619,6 +3797,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       importFinanceSnapshots,
       deleteFinanceSnapshot,
       updateFinanceHookConfig,
+      financeBridgeSnapshot,
+      currentFinanceMonthKey,
+      getMonthlyFinanceBridgeSummary,
+      refreshFinanceBridge,
       googleUser,
       googleRememberedEmail,
       isGoogleConnected,

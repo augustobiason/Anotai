@@ -29,6 +29,20 @@ test('getVisibleTipsForModule excludes dismissed tip IDs cleanly', () => {
   assert.ok(!visible.some((t) => t.id === allInicio[0].id));
 });
 
+test('financeiro tips enforce admin vs finance_only isolation', () => {
+  const adminTips = getAllTipsForModule('financeiro', 'admin');
+  const financeOnlyTips = getAllTipsForModule('financeiro', 'finance_only');
+
+  assert.equal(adminTips.length, 4);
+  assert.ok(adminTips.some((t) => t.id === 'financeiro-fechamento-revisoes'));
+
+  assert.equal(financeOnlyTips.length, 3);
+  assert.ok(!financeOnlyTips.some((t) => t.id === 'financeiro-fechamento-revisoes'));
+  assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-escopo'));
+  assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-lancamento-contas'));
+  assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-regras-tags'));
+});
+
 test('stepTipIndex wraps cleanly forward, backward, and on empty lists', () => {
   assert.equal(stepTipIndex(0, 0, 1), 0);
   assert.equal(stepTipIndex(0, 3, 1), 1);

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
 import { useFinance } from '../../context/FinanceContext';
 import type { EconomyProfileId } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
+import { CalendarBillingSyncModal } from '../modals/CalendarBillingSyncModal';
 import {
   ECON_PROFILES,
   apMatch,
@@ -34,6 +36,7 @@ export const InsightsView: React.FC = () => {
 
   const [subTab, setSubTab] = useState<'gargalos' | 'economia' | 'radar'>('gargalos');
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const [calendarSyncOpen, setCalendarSyncOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -137,6 +140,17 @@ export const InsightsView: React.FC = () => {
   const restoreIgnoredSubs = () => {
     updateConfig('assinaturas', { ...configs.assinaturas, ignored: [] });
     showToast('Itens ignorados do radar restaurados.');
+  };
+
+  const updateSubDueDay = (k: string, rawVal: string) => {
+    const parsed = Number(rawVal);
+    const nextDueDays = { ...(configs.assinaturas.dueDays ?? {}) };
+    if (!rawVal.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+      delete nextDueDays[k];
+    } else {
+      nextDueDays[k] = Math.max(1, Math.min(31, Math.round(parsed)));
+    }
+    updateConfig('assinaturas', { ...configs.assinaturas, dueDays: nextDueDays });
   };
 
   return (
@@ -328,7 +342,7 @@ export const InsightsView: React.FC = () => {
                                   });
                                 }}
                                 aria-label={`Porcentagem de corte para ${p.name}`}
-                                className="pf-input w-14 !py-0.5 !px-1.5 !text-xs font-mono-tabular tabular-nums"
+                                className="pf-input w-16 !py-1 !px-2 lg:!py-0.5 lg:!px-1.5 lg:!text-xs font-mono-tabular tabular-nums"
                               />
                             </div>
                           </div>
@@ -393,16 +407,26 @@ export const InsightsView: React.FC = () => {
                 <strong>{brl(sum(subs.map((s) => s.habit)))}/mês</strong>
               </p>
             </div>
-            {configs.assinaturas.ignored.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={restoreIgnoredSubs}
-                className="btn btn-secondary btn--sm"
+                onClick={() => setCalendarSyncOpen(true)}
+                className="btn btn-primary btn--sm"
               >
-                <RotateCcw size={13} />
-                <span>Restaurar ocultas ({configs.assinaturas.ignored.length})</span>
+                <Calendar size={13} />
+                <span>Enviar vencimentos ao Calendar</span>
               </button>
-            )}
+              {configs.assinaturas.ignored.length > 0 && (
+                <button
+                  type="button"
+                  onClick={restoreIgnoredSubs}
+                  className="btn btn-secondary btn--sm"
+                >
+                  <RotateCcw size={13} />
+                  <span>Restaurar ocultas ({configs.assinaturas.ignored.length})</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {subs.length === 0 ? (
@@ -417,7 +441,7 @@ export const InsightsView: React.FC = () => {
                   <thead>
                     <tr>
                       <th>Serviço / Conta</th>
-                      <th style={{ width: 90 }}>Dia típico</th>
+                      <th style={{ width: 112 }}>Venc. (dia)</th>
                       <th style={{ width: 170 }}>
                         Status ({subs[0] ? mname(subs[0].ref) : ''})
                       </th>
@@ -429,10 +453,25 @@ export const InsightsView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {subs.map((s) => (
+                    {subs.map((s) => {
+                      const effectiveDay = configs.assinaturas.dueDays?.[s.k] ?? s.day;
+                      return (
                       <tr key={s.k}>
                         <td className="font-medium">{s.name}</td>
-                        <td className="font-mono-tabular tabular-nums">Dia {s.day}</td>
+                        <td className="font-mono-tabular tabular-nums">
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs text-[var(--muted)]">Dia</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={31}
+                              value={effectiveDay}
+                              onChange={(e) => updateSubDueDay(s.k, e.target.value)}
+                              aria-label={`Dia de vencimento de ${s.name}`}
+                              className="pf-input w-14 !py-0.5 !px-1.5 text-xs font-mono-tabular tabular-nums"
+                            />
+                          </div>
+                        </td>
                         <td>
                           {s.paid ? (
                             <span className="bdg on tabular-nums">
@@ -466,18 +505,20 @@ export const InsightsView: React.FC = () => {
                           </button>
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
 
               <div className="space-y-2 md:hidden">
-                {subs.map((s) => (
+                {subs.map((s) => {
+                  const effectiveDay = configs.assinaturas.dueDays?.[s.k] ?? s.day;
+                  return (
                   <div key={s.k} className="card !p-3 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-sm">{s.name}</div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="text-[var(--muted)] tabular-nums">Dia {s.day}</span>
+                        <span className="text-[var(--muted)] tabular-nums">Dia {effectiveDay}</span>
                         <span className={`bdg ${s.paid ? 'on' : 'warn'}`}>
                           {s.paid ? `Pago ${dmy(s.paidDay)}` : 'Aguardando'}
                         </span>
@@ -497,11 +538,18 @@ export const InsightsView: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                ))}
+                );})}
               </div>
             </>
           )}
         </div>
+      )}
+
+      {calendarSyncOpen && (
+        <CalendarBillingSyncModal
+          initialYm={ap.mode === 'month' ? ap.ym : undefined}
+          onClose={() => setCalendarSyncOpen(false)}
+        />
       )}
     </div>
   );

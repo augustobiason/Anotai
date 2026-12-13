@@ -114,3 +114,27 @@ export function consumePendingSharePayload(): ShareTargetPayload | null {
     return null;
   }
 }
+
+const PENDING_QUICK_EXPENSE_KEY = 'anotai_pending_quick_expense';
+export const QUICK_EXPENSE_EVENT = 'anotai:quick-expense';
+
+export function stashPendingQuickExpense(payloadJson: unknown): void {
+  try {
+    window.sessionStorage.setItem(PENDING_QUICK_EXPENSE_KEY, JSON.stringify(payloadJson));
+    window.dispatchEvent(new CustomEvent(QUICK_EXPENSE_EVENT));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+export function consumePendingQuickExpense<T>(): T | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_QUICK_EXPENSE_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(PENDING_QUICK_EXPENSE_KEY);
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+

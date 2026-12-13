@@ -1,28 +1,62 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowUp,
+  Calendar,
   Check,
   Copy,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
   FlaskConical,
+  HardDrive,
+  KeyRound,
+  Loader2,
   LogIn,
   LogOut,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
   Unlink,
   Upload,
   Users,
   X,
 } from 'lucide-react';
+import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
+import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
+import {
+  downloadGoogleDriveFile,
+  GoogleWorkspaceApiError,
+  GoogleWorkspaceAuthExpiredError,
+  openGoogleDrivePicker,
+  type DriveFileSummary,
+} from '../../../../services/googleWorkspaceApi';
+import { sanitizeExternalUrl } from '../../../../utils/googleWorkspace';
 import { useFinance } from '../../context/FinanceContext';
 import type { BankFormat, CustomRule, Modality, ThemePreference, TxKind } from '../../types/finance';
 import { CategoryIcon } from '../CategoryIcon';
+import { FinanceTipsStrip } from '../FinanceTipCard';
+import { CalendarBillingSyncModal } from '../modals/CalendarBillingSyncModal';
 import { CategoryPickerModal } from '../modals/CategoryPickerModal';
-import { exportBackupJson, parseBackupFile } from '../../utils/exporters';
+import { DriveBackupPreviewModal } from '../modals/DriveBackupPreviewModal';
+import {
+  exportBackupJson,
+  parseBackupFile,
+  parseBackupText,
+  type ParsedBackupPayload,
+} from '../../utils/exporters';
+import {
+  FINANCE_DRIVE_FOLDER_NAME,
+  listFinanceDriveFolderFiles,
+  uploadFinanceBackupToDrive,
+  uploadFinanceReportToDrive,
+} from '../../services/googleFinanceWorkspace';
 import {
   MODS,
   allCatsOf,
@@ -44,6 +78,11 @@ export const SettingsView: React.FC = () => {
     dbName,
     theme,
     setTheme,
+    showTips,
+    toggleShowTips,
+    visibleFinanceTips,
+    allFinanceTipsCount,
+    restoreFinanceTips,
     allTransactions,
     configs,
     updateConfig,
@@ -55,14 +94,62 @@ export const SettingsView: React.FC = () => {
     syncNow,
     signOut,
     connectGoogleAccount,
+    applyBackupPayload,
+    googleUser,
+    googleRememberedEmail,
+    isGoogleConnected,
+    googleAuthLoading,
+    connectGoogleWorkspace,
+    disconnectGoogleWorkspace,
+    handleGoogleAuthExpired,
     previewRoleOverride,
     setPreviewRoleOverride,
     switchTestMode,
     showToast,
   } = useFinance();
 
-  const [subTab, setSubTab] = useState<'cats' | 'rules' | 'banks' | 'geral'>('cats');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const [subTab, setSubTab] = useState<'cats' | 'rules' | 'banks' | 'geral'>(
+    initialTab === 'geral' || initialTab === 'rules' || initialTab === 'banks' || initialTab === 'cats'
+      ? initialTab
+      : 'cats'
+  );
   const [pickerCat, setPickerCat] = useState<{ group: 'out' | 'inn' | 'neu'; name: string } | null>(null);
+
+  const geminiKey = useGeminiKeyStatus(user.uid);
+  const [geminiDraft, setGeminiDraft] = useState(geminiKey.deviceKey);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+
+  useEffect(() => {
+    setGeminiDraft(geminiKey.deviceKey);
+  }, [geminiKey.deviceKey]);
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    const focusParam = searchParams.get('focus');
+    if (
+      tabParam === 'geral' ||
+      tabParam === 'rules' ||
+      tabParam === 'banks' ||
+      tabParam === 'cats'
+    ) {
+      setSubTab(tabParam);
+    } else if (focusParam === 'ia') {
+      setSubTab('geral');
+    }
+    if (focusParam === 'ia') {
+      const timer = window.setTimeout(() => {
+        document.getElementById('finance-settings-ia')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+        (document.getElementById('finance-gemini-api-key-input') as HTMLInputElement | null)?.focus();
+        setSearchParams({ tab: 'geral' }, { replace: true });
+      }, 90);
+      return () => window.clearTimeout(timer);
+    }
+  }, [searchParams, setSearchParams]);
 
   // Category creation state
   const [newCatName, setNewCatName] = useState('');
@@ -90,6 +177,18 @@ export const SettingsView: React.FC = () => {
   // Partner link state
   const [partnerInput, setPartnerInput] = useState(partnerLink?.partnerEmail || '');
   const [linkingPartner, setLinkingPartner] = useState(false);
+
+  // Google Workspace (Drive & Calendar) state
+  const [driveBusy, setDriveBusy] = useState<string | null>(null);
+  const [driveFolderFiles, setDriveFolderFiles] = useState<DriveFileSummary[]>([]);
+  const [driveFolderUrl, setDriveFolderUrl] = useState<string | undefined>(undefined);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const [pendingBackupPreview, setPendingBackupPreview] = useState<{
+    fileName: string;
+    sourceLabel: string;
+    parsed: ParsedBackupPayload;
+  } | null>(null);
+  const [calendarSyncModalOpen, setCalendarSyncModalOpen] = useState(false);
 
   const backupInputRef = useRef<HTMLInputElement>(null);
 
@@ -413,23 +512,176 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  // --- Backup restore ---
+  // --- Backup restore (with explicit confirmation preview modal) ---
   const handleRestoreBackup = async (file: File) => {
     try {
       const parsed = await parseBackupFile(file);
-      replaceTransactions(parsed.rows);
-      if (parsed.configs.categorias) updateConfig('categorias', parsed.configs.categorias);
-      if (parsed.configs.regras) updateConfig('regras', parsed.configs.regras);
-      if (parsed.configs.formatos) updateConfig('formatos', parsed.configs.formatos);
-      if (parsed.configs.metas) updateConfig('metas', parsed.configs.metas);
-      if (parsed.configs.assinaturas) updateConfig('assinaturas', parsed.configs.assinaturas);
-      if (parsed.configs.auditoria) updateConfig('auditoria', parsed.configs.auditoria);
-      if (parsed.configs.interface) updateConfig('interface', parsed.configs.interface);
-      if (parsed.configs.economia) updateConfig('economia', parsed.configs.economia);
-      if (parsed.theme) setTheme(parsed.theme);
-      showToast(`Backup restaurado com ${parsed.rows.length} lançamento(s).`);
+      setPendingBackupPreview({
+        fileName: file.name,
+        sourceLabel: 'Arquivo JSON local',
+        parsed,
+      });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao restaurar backup JSON.');
+      showToast(err instanceof Error ? err.message : 'Erro ao ler backup JSON.');
+    } finally {
+      if (backupInputRef.current) backupInputRef.current.value = '';
+    }
+  };
+
+  // --- Google Drive Backup / Export / Restore ---
+  const requireDriveToken = async (): Promise<string | null> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setWorkspaceError('Sem conexão com a internet para acessar o Google Drive.');
+      return null;
+    }
+    let token = getWorkspaceAccessToken();
+    if (!token || !isGoogleConnected) {
+      const ok = await connectGoogleWorkspace();
+      if (!ok) return null;
+      token = getWorkspaceAccessToken();
+    }
+    setWorkspaceError('');
+    return token;
+  };
+
+  const handleDriveErr = (err: unknown, fallback: string) => {
+    if (err instanceof GoogleWorkspaceAuthExpiredError) {
+      handleGoogleAuthExpired();
+      setWorkspaceError(err.message);
+    } else {
+      const msg =
+        err instanceof GoogleWorkspaceApiError || err instanceof Error ? err.message : fallback;
+      setWorkspaceError(msg);
+      showToast(msg);
+    }
+  };
+
+  const handleBackupToDrive = async () => {
+    const token = await requireDriveToken();
+    if (!token) return;
+    setDriveBusy('backup');
+    try {
+      const { folder, file, uploadedAt } = await uploadFinanceBackupToDrive(token, {
+        rows: allTransactions,
+        configs,
+        theme,
+        knownFolderId: configs.interface.workspaceMeta?.driveFolderId,
+      });
+      if (folder.webViewLink) setDriveFolderUrl(sanitizeExternalUrl(folder.webViewLink));
+      updateConfig('interface', {
+        ...configs.interface,
+        workspaceMeta: {
+          ...(configs.interface.workspaceMeta ?? {}),
+          driveFolderId: folder.id,
+          driveFolderName: folder.name || FINANCE_DRIVE_FOLDER_NAME,
+          lastDriveBackupAt: uploadedAt,
+          lastDriveBackupFileId: file.id,
+          lastDriveBackupName: file.name,
+        },
+      });
+      setDriveFolderFiles((prev) => [file, ...prev.filter((f) => f.id !== file.id)].slice(0, 12));
+      showToast(`Backup salvo em "${FINANCE_DRIVE_FOLDER_NAME}" no Google Drive.`);
+    } catch (err) {
+      handleDriveErr(err, 'Não foi possível salvar o backup no Google Drive.');
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
+  const handleExportReportToDrive = async (format: 'csv' | 'xlsx') => {
+    if (!allTransactions.length) {
+      showToast('Não há lançamentos para exportar ao Drive.');
+      return;
+    }
+    const token = await requireDriveToken();
+    if (!token) return;
+    setDriveBusy(`report-${format}`);
+    try {
+      const { folder, file } = await uploadFinanceReportToDrive(token, {
+        rows: allTransactions,
+        format,
+        knownFolderId: configs.interface.workspaceMeta?.driveFolderId,
+      });
+      if (folder.webViewLink) setDriveFolderUrl(sanitizeExternalUrl(folder.webViewLink));
+      updateConfig('interface', {
+        ...configs.interface,
+        workspaceMeta: {
+          ...(configs.interface.workspaceMeta ?? {}),
+          driveFolderId: folder.id,
+          driveFolderName: folder.name || FINANCE_DRIVE_FOLDER_NAME,
+        },
+      });
+      setDriveFolderFiles((prev) => [file, ...prev.filter((f) => f.id !== file.id)].slice(0, 12));
+      showToast(`Relatório ${format.toUpperCase()} salvo no Google Drive (${file.name}).`);
+    } catch (err) {
+      handleDriveErr(err, `Não foi possível enviar o relatório ${format.toUpperCase()}.`);
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
+  const handleLoadDriveBackupsList = async () => {
+    const token = await requireDriveToken();
+    if (!token) return;
+    setDriveBusy('list');
+    try {
+      const { folder, files } = await listFinanceDriveFolderFiles(
+        token,
+        configs.interface.workspaceMeta?.driveFolderId
+      );
+      if (folder.webViewLink) setDriveFolderUrl(sanitizeExternalUrl(folder.webViewLink));
+      setDriveFolderFiles(files);
+      updateConfig('interface', {
+        ...configs.interface,
+        workspaceMeta: {
+          ...(configs.interface.workspaceMeta ?? {}),
+          driveFolderId: folder.id,
+          driveFolderName: folder.name || FINANCE_DRIVE_FOLDER_NAME,
+        },
+      });
+    } catch (err) {
+      handleDriveErr(err, 'Não foi possível listar a pasta no Google Drive.');
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
+  const handleRestoreFromDriveFile = async (file: { id: string; name: string; mimeType: string }) => {
+    const token = await requireDriveToken();
+    if (!token) return;
+    setDriveBusy(`restore-${file.id}`);
+    try {
+      const downloaded = await downloadGoogleDriveFile(token, file.id, file.mimeType, file.name);
+      const text = new TextDecoder('utf-8').decode(downloaded.buffer);
+      const parsed = parseBackupText(text);
+      setPendingBackupPreview({
+        fileName: downloaded.resolvedName,
+        sourceLabel: 'Google Drive',
+        parsed,
+      });
+    } catch (err) {
+      handleDriveErr(err, 'Não foi possível abrir este arquivo JSON do Drive.');
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
+  const handlePickDriveBackup = async () => {
+    const token = await requireDriveToken();
+    if (!token) return;
+    setDriveBusy('picker');
+    try {
+      const picked = await openGoogleDrivePicker(token, {
+        multiselect: false,
+        selectFolders: false,
+        mimeTypes: ['application/json', 'text/plain'],
+      });
+      if (!picked.length) return;
+      await handleRestoreFromDriveFile(picked[0]);
+    } catch (err) {
+      handleDriveErr(err, 'Não foi possível selecionar o arquivo no Google Drive.');
+    } finally {
+      setDriveBusy(null);
     }
   };
 
@@ -720,6 +972,8 @@ export const SettingsView: React.FC = () => {
               ))}
             </div>
           </div>
+
+          <FinanceTipsStrip tipIds={['financeiro-regras-tags']} />
         </div>
       )}
 
@@ -796,6 +1050,8 @@ export const SettingsView: React.FC = () => {
                         <div className="truncate font-semibold text-sm">{f.name}</div>
                         <div className="text-xs text-[var(--muted)] tabular-nums">
                           Modo: {f.mode}
+                          {f.closingDay ? ` · Fecha dia ${f.closingDay}` : ''}
+                          {f.dueDay ? ` · Vence dia ${f.dueDay}` : ''}
                           {stats
                             ? ` · ${stats.n} lançamentos (${dmy(stats.min)} – ${dmy(stats.max)})`
                             : ' · Sem lançamentos ainda'}
@@ -922,7 +1178,49 @@ export const SettingsView: React.FC = () => {
                           ))}
                         </select>
                       </label>
-                      <label className="flex items-center gap-2 pt-5 text-xs font-medium text-[var(--foreground)] cursor-pointer">
+                      <label className="text-xs font-medium text-[var(--muted)]">
+                        Dia fechamento (opcional)
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          value={bankDraft.closingDay ?? ''}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            setBankDraft({
+                              ...bankDraft,
+                              closingDay:
+                                e.target.value.trim() && Number.isFinite(n)
+                                  ? Math.max(1, Math.min(31, Math.round(n)))
+                                  : undefined,
+                            });
+                          }}
+                          placeholder="Ex: 5"
+                          className="pf-input mt-1 w-full font-mono-tabular tabular-nums"
+                        />
+                      </label>
+                      <label className="text-xs font-medium text-[var(--muted)]">
+                        Dia vencimento (opcional)
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          value={bankDraft.dueDay ?? ''}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            setBankDraft({
+                              ...bankDraft,
+                              dueDay:
+                                e.target.value.trim() && Number.isFinite(n)
+                                  ? Math.max(1, Math.min(31, Math.round(n)))
+                                  : undefined,
+                            });
+                          }}
+                          placeholder="Ex: 12"
+                          className="pf-input mt-1 w-full font-mono-tabular tabular-nums"
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 pt-5 text-xs font-medium text-[var(--foreground)] cursor-pointer sm:col-span-2">
                         <input
                           type="checkbox"
                           checked={bankDraft.inv}
@@ -1024,6 +1322,131 @@ export const SettingsView: React.FC = () => {
                 ))}
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+              <div>
+                <div className="text-sm font-medium">Modo de dicas</div>
+                <div className="text-xs text-[var(--muted)]">
+                  Sincronizado com o Anotaí · orientações contextuais discretas no painel
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {allFinanceTipsCount > visibleFinanceTips.length && (
+                  <button
+                    type="button"
+                    onClick={restoreFinanceTips}
+                    className="btn btn-secondary btn--sm"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Reexibir dicas</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleShowTips}
+                  aria-pressed={showTips}
+                  className="btn btn-secondary btn--sm"
+                >
+                  {showTips ? 'Ativado' : 'Ativar dicas'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Chave da API Gemini (Client-Side) */}
+          <div id="finance-settings-ia" className="card space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound size={16} className="text-[var(--accent)]" />
+                <h3 className="!m-0 !text-base">Inteligência Artificial (Chave da API Gemini)</h3>
+              </div>
+              <span
+                className={`font-mono-tabular text-xs font-medium ${
+                  geminiKey.configured ? 'text-[var(--status-ok)]' : 'text-[var(--muted)]'
+                }`}
+              >
+                {geminiKey.source === 'device'
+                  ? `Ativa (${geminiKey.maskedKey})`
+                  : geminiKey.source === 'env'
+                    ? 'Ativa (ambiente)'
+                    : 'Não configurada'}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--muted)]">
+              Usada no Lançamento Rápido com IA e no Assistente Financeiro diretamente do seu navegador. Fica salva apenas neste dispositivo para a sua conta{role === 'admin' ? ', sincronizada com Configurações → IA do Anotaí' : ''}.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = geminiDraft.trim();
+                if (!trimmed) {
+                  geminiKey.removeKey();
+                  showToast('Chave da API Gemini removida deste dispositivo.');
+                  return;
+                }
+                geminiKey.saveKey(trimmed);
+                showToast('Chave da API Gemini salva localmente neste dispositivo.');
+              }}
+              className="flex flex-col gap-2 sm:flex-row sm:items-center"
+            >
+              <div className="relative min-w-0 flex-1">
+                <label htmlFor="finance-gemini-api-key-input" className="sr-only">
+                  Chave da API Gemini
+                </label>
+                <input
+                  id="finance-gemini-api-key-input"
+                  type={showGeminiKey ? 'text' : 'password'}
+                  value={geminiDraft}
+                  onChange={(e) => setGeminiDraft(e.target.value)}
+                  placeholder="Cole sua chave do Google AI Studio (AIza...)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="pf-input w-full pr-10 font-mono-tabular"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGeminiKey((v) => !v)}
+                  aria-label={showGeminiKey ? 'Ocultar chave da API' : 'Mostrar chave da API'}
+                  className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] md:right-1.5 md:h-8 md:w-8"
+                >
+                  {showGeminiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
+                  className="btn btn-primary btn--sm"
+                >
+                  <span>Salvar chave</span>
+                </button>
+                {geminiKey.deviceKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      geminiKey.removeKey();
+                      setGeminiDraft('');
+                      showToast('Chave da API Gemini removida deste dispositivo.');
+                    }}
+                    className="btn btn-secondary btn--sm"
+                  >
+                    <span>Remover chave</span>
+                  </button>
+                )}
+              </div>
+            </form>
+            <p className="text-[11px] text-[var(--muted)]">
+              Obtenha sua chave em{' '}
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+              >
+                Google AI Studio
+              </a>
+              .
+            </p>
           </div>
 
           {/* Conta & Armazenamento Local-First */}
@@ -1170,9 +1593,198 @@ export const SettingsView: React.FC = () => {
             )}
           </div>
 
+          {/* Google Workspace (Drive & Calendar) */}
+          <div className="card space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HardDrive size={16} className="text-[var(--accent)]" />
+                <div>
+                  <h3 className="!m-0 !text-base">Google Workspace (Drive e Agenda)</h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    Conecte sua própria conta Google para salvar backups em &ldquo;{FINANCE_DRIVE_FOLDER_NAME}&rdquo;, importar extratos ou sincronizar vencimentos no Calendar.
+                  </p>
+                </div>
+              </div>
+              {isGoogleConnected && googleUser ? (
+                <button
+                  type="button"
+                  onClick={() => void disconnectGoogleWorkspace()}
+                  className="btn btn-secondary btn--sm"
+                >
+                  <LogOut size={13} />
+                  <span>Desconectar Google</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={googleAuthLoading}
+                  onClick={() => void connectGoogleWorkspace()}
+                  className="btn btn-primary btn--sm"
+                >
+                  {googleAuthLoading ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}
+                  <span>{googleRememberedEmail ? 'Reconectar Google' : 'Conectar Google'}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs">
+              {isGoogleConnected && googleUser ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--status-ok)]">
+                  <ShieldCheck size={14} />
+                  <span>
+                    Conectado como {googleUser.email || googleUser.displayName} · token somente em memória
+                  </span>
+                </span>
+              ) : (
+                <span className="text-[var(--muted)]">
+                  {googleRememberedEmail
+                    ? `Sessão pausada (${googleRememberedEmail}) · reconecte quando precisar ler ou enviar ao Drive/Agenda.`
+                    : 'Nenhuma conta Google conectada nesta aba.'}
+                </span>
+              )}
+              {configs.interface.workspaceMeta?.lastDriveBackupAt && (
+                <span className="font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
+                  Último backup Drive:{' '}
+                  {dmy(configs.interface.workspaceMeta.lastDriveBackupAt.slice(0, 10))}
+                </span>
+              )}
+            </div>
+
+            {workspaceError && (
+              <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)]">
+                {workspaceError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={driveBusy !== null}
+                onClick={() => void handleBackupToDrive()}
+                className="btn btn-secondary btn--sm"
+              >
+                {driveBusy === 'backup' ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                <span>Salvar Backup JSON no Drive</span>
+              </button>
+              <button
+                type="button"
+                disabled={driveBusy !== null}
+                onClick={() => void handleExportReportToDrive('xlsx')}
+                className="btn btn-secondary btn--sm"
+              >
+                {driveBusy === 'report-xlsx' ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <FileSpreadsheet size={14} />
+                )}
+                <span>Enviar Excel (.xlsx) ao Drive</span>
+              </button>
+              <button
+                type="button"
+                disabled={driveBusy !== null}
+                onClick={() => void handleExportReportToDrive('csv')}
+                className="btn btn-secondary btn--sm"
+              >
+                <Download size={14} />
+                <span>Enviar CSV ao Drive</span>
+              </button>
+              <button
+                type="button"
+                disabled={driveBusy !== null}
+                onClick={() => void handlePickDriveBackup()}
+                className="btn btn-secondary btn--sm"
+              >
+                <HardDrive size={14} />
+                <span>Restaurar Backup do Drive</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarSyncModalOpen(true)}
+                className="btn btn-secondary btn--sm"
+              >
+                <Calendar size={14} />
+                <span>Sincronizar vencimentos no Calendar</span>
+              </button>
+              <button
+                type="button"
+                disabled={driveBusy !== null}
+                onClick={() => void handleLoadDriveBackupsList()}
+                className="btn btn-secondary btn--sm"
+              >
+                <RefreshCw size={13} className={driveBusy === 'list' ? 'animate-spin' : ''} />
+                <span>Listar backups da pasta</span>
+              </button>
+            </div>
+
+            {driveFolderFiles.length > 0 && (
+              <div className="space-y-1.5 border-t border-[var(--border)] pt-2.5">
+                <div className="flex items-center justify-between text-xs font-medium text-[var(--muted)]">
+                  <span>Arquivos recentes em &ldquo;{FINANCE_DRIVE_FOLDER_NAME}&rdquo;</span>
+                  {driveFolderUrl && (
+                    <a
+                      href={driveFolderUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline"
+                    >
+                      <span>Abrir pasta</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  {driveFolderFiles.map((df) => {
+                    const isJson =
+                      df.name.toLowerCase().endsWith('.json') ||
+                      df.mimeType === 'application/json';
+                    const safeLink = sanitizeExternalUrl(df.webViewLink);
+                    return (
+                      <div
+                        key={df.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{df.name}</div>
+                          {df.modifiedTime && (
+                            <div className="font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
+                              Modificado em {dmy(df.modifiedTime.slice(0, 10))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isJson && (
+                            <button
+                              type="button"
+                              disabled={driveBusy === `restore-${df.id}`}
+                              onClick={() => void handleRestoreFromDriveFile(df)}
+                              className="btn btn-secondary btn--xs"
+                            >
+                              {driveBusy === `restore-${df.id}` ? 'Abrindo...' : 'Pré-visualizar'}
+                            </button>
+                          )}
+                          {safeLink && (
+                            <a
+                              href={safeLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="icon-square-btn icon-square-btn--xs"
+                              aria-label={`Abrir ${df.name} no Google Drive`}
+                            >
+                              <ExternalLink size={13} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Backup e Manutenção */}
           <div className="card space-y-3">
-            <h3 className="!m-0 !text-base">Backup e Manutenção</h3>
+            <h3 className="!m-0 !text-base">Backup Local e Manutenção</h3>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -1238,6 +1850,29 @@ export const SettingsView: React.FC = () => {
           }
           onClose={() => setPickerCat(null)}
         />
+      )}
+
+      {pendingBackupPreview && (
+        <DriveBackupPreviewModal
+          fileName={pendingBackupPreview.fileName}
+          sourceLabel={pendingBackupPreview.sourceLabel}
+          parsed={pendingBackupPreview.parsed}
+          existingTransactions={allTransactions}
+          onApply={(mode) => {
+            const res = applyBackupPayload(pendingBackupPreview.parsed, mode);
+            setPendingBackupPreview(null);
+            showToast(
+              mode === 'merge'
+                ? `${res.addedCount} lançamento(s) novo(s) mesclado(s).`
+                : `Backup restaurado com ${res.totalCount} lançamento(s).`
+            );
+          }}
+          onClose={() => setPendingBackupPreview(null)}
+        />
+      )}
+
+      {calendarSyncModalOpen && (
+        <CalendarBillingSyncModal onClose={() => setCalendarSyncModalOpen(false)} />
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { GoogleWorkspaceProvider } from './context/GoogleWorkspaceContext';
 import { AnotaiProvider, useAnotai } from './context/AnotaiContext';
 import { CloudSyncProvider } from './context/CloudSyncContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -27,10 +28,16 @@ import { ReviewsView } from './components/views/ReviewsView';
 import { FinanceiroView } from './components/views/FinanceiroView';
 import {
   buildRecordInputFromShare,
+  consumePendingQuickExpense,
   consumePendingSharePayload,
   parseShareTargetUrl,
+  stashPendingQuickExpense,
   stashPendingSharePayload,
 } from './utils/shareTarget';
+import {
+  parseQuickExpenseParams,
+  type PendingQuickExpense,
+} from './modules/financeiro/utils/quickGastoParser';
 import { getRouterBasename, stripAppBase, toAppPath, canAccessModule } from './utils/rbac';
 
 function AnotaiShell() {
@@ -38,8 +45,14 @@ function AnotaiShell() {
     useAuth();
   const { activeModule, setActiveModule, isLoading, createRecord, notify } = useAnotai();
 
-  // Capture incoming Web Share Target params immediately and normalize browser URL
+  // Capture incoming Web Share Target & ?gasto= quick-expense params immediately and normalize browser URL
   useEffect(() => {
+    const quickExpense = parseQuickExpenseParams(window.location.search);
+    if (quickExpense) {
+      stashPendingQuickExpense(quickExpense);
+      window.history.replaceState({}, '', toAppPath('/financeiro'));
+      return;
+    }
     const parsed = parseShareTargetUrl(
       stripAppBase(window.location.pathname),
       window.location.search
@@ -55,6 +68,20 @@ function AnotaiShell() {
 
   useEffect(() => {
     if (!hasWorkspaceAccess || isLoading || !userProfile) return;
+
+    // Route ?gasto= quick expense to Financeiro for any authorized Financeiro user (admin or finance_only)
+    if (canAccessModule(userProfile, 'financeiro')) {
+      const pendingExpense = window.sessionStorage.getItem('anotai_pending_quick_expense');
+      if (pendingExpense) {
+        if (activeModule !== 'financeiro') {
+          setActiveModule('financeiro');
+        }
+        return;
+      }
+    } else {
+      consumePendingQuickExpense<PendingQuickExpense>();
+    }
+
     if (!canAccessModule(userProfile, 'entrada')) {
       // Discard any pending share payload if signed-in account cannot access personal Inbox
       consumePendingSharePayload();
@@ -71,7 +98,7 @@ function AnotaiShell() {
       .catch(() => {
         notify('Não foi possível salvar o compartilhamento recebido.', 'alert');
       });
-  }, [hasWorkspaceAccess, isLoading, userProfile, createRecord, setActiveModule, notify]);
+  }, [hasWorkspaceAccess, isLoading, userProfile, activeModule, createRecord, setActiveModule, notify]);
 
   if (!authReady || (Boolean(user) && !profileReady)) {
     return (
@@ -169,11 +196,13 @@ export default function App() {
     <ErrorBoundary>
       <BrowserRouter basename={routerBasename || undefined}>
         <AuthProvider>
-          <AnotaiProvider>
-            <CloudSyncProvider>
-              <AnotaiShell />
-            </CloudSyncProvider>
-          </AnotaiProvider>
+          <GoogleWorkspaceProvider>
+            <AnotaiProvider>
+              <CloudSyncProvider>
+                <AnotaiShell />
+              </CloudSyncProvider>
+            </AnotaiProvider>
+          </GoogleWorkspaceProvider>
         </AuthProvider>
       </BrowserRouter>
     </ErrorBoundary>

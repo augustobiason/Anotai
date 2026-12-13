@@ -92,7 +92,7 @@ export const BudgetsView: React.FC = () => {
 
   return (
     <div className="space-y-2.5 sm:space-y-4">
-      <div className="card !p-2.5 sm:!p-5 flex flex-col gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-3">
+      <div className="card !p-3.5 sm:!p-5 flex flex-col gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-3">
         <div className="min-w-0">
           <h2 className="!m-0 !pb-0.5 text-sm font-semibold leading-tight sm:text-lg">
             Metas de Orçamento
@@ -115,7 +115,7 @@ export const BudgetsView: React.FC = () => {
       {/* Add / Update Budget Form */}
       <form
         onSubmit={handleAddOrUpdate}
-        className="card !p-2.5 sm:!p-5 grid grid-cols-2 gap-1.5 sm:grid-cols-12 sm:items-end sm:gap-3"
+        className="card !p-3.5 sm:!p-5 grid grid-cols-2 gap-1.5 sm:grid-cols-12 sm:items-end sm:gap-3"
       >
         <label className="col-span-2 min-w-0 text-[10px] font-medium text-[var(--muted)] sm:col-span-5 sm:text-xs">
           Categoria de saída

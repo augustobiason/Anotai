@@ -1,6 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import { Bot, Loader2, Send, Trash2 } from 'lucide-react';
+import { MissingGeminiKeyNotice } from '../../../../components/MissingGeminiKeyNotice';
+import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
+import {
+  isGeminiKeyConfigError,
+  requestFinanceChatAi,
+} from '../../../../services/aiClient';
 import { useFinance } from '../../context/FinanceContext';
 import type { ChatMessage } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
@@ -14,14 +20,28 @@ const QUICK_PROMPTS = [
 ];
 
 export const AssistantView: React.FC = () => {
-  const { allTransactions, configs, isTestMode } = useFinance();
+  const { user, allTransactions, configs, isTestMode } = useFinance();
   const { ap } = useOutletContext<FinanceOutletContext>();
+  const navigate = useNavigate();
+  const geminiKey = useGeminiKeyStatus(user.uid);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [missingKey, setMissingKey] = useState(false);
   const listEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (geminiKey.configured) {
+      setMissingKey(false);
+      setError('');
+    }
+  }, [geminiKey.configured]);
+
+  const openFinanceAiSettings = () => {
+    navigate('/financeiro/configuracoes?tab=geral&focus=ia');
+  };
 
   const ignoreNeutral = configs.interface.ignoreNeutral !== false;
   const shownRows = useMemo(
@@ -36,12 +56,21 @@ export const AssistantView: React.FC = () => {
     const prompt = (textOverride ?? input).trim();
     if (!prompt || loading) return;
 
+    if (!geminiKey.configured) {
+      setMissingKey(true);
+      setError(
+        'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave nas Configurações para usar o Assistente Financeiro.'
+      );
+      return;
+    }
+
     const nextUserMsg: ChatMessage = { role: 'user', text: prompt };
     const nextHistory = [...messages, nextUserMsg];
     setMessages(nextHistory);
     if (!textOverride) setInput('');
     setLoading(true);
     setError('');
+    setMissingKey(false);
 
     try {
       const financialContext = buildFinancialContext({
@@ -55,20 +84,15 @@ export const AssistantView: React.FC = () => {
         isTestMode,
       });
 
-      const res = await fetch('/api/gemini/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          financialContext,
-          history: nextHistory.slice(-12),
-        }),
+      const res = await requestFinanceChatAi({
+        financialContext,
+        history: nextHistory.slice(-12),
       });
-      const json = (await res.json()) as { text?: string; error?: string };
-      if (!res.ok) throw new Error(json.error || 'Erro ao consultar assistente de IA.');
-      setMessages([...nextHistory, { role: 'model', text: json.text || '' }]);
+      setMessages([...nextHistory, { role: 'model', text: res.text || '' }]);
       setTimeout(() => listEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro de conexão com o assistente.');
+      setMissingKey(isGeminiKeyConfigError(err));
+      setError(err instanceof Error ? err.message : 'Erro de conexão com a API do Gemini.');
     } finally {
       setLoading(false);
     }
@@ -112,6 +136,12 @@ export const AssistantView: React.FC = () => {
             <p className="text-sm text-[var(--muted)]">
               Faça perguntas sobre seus gastos, metas, assinaturas ou peça planos práticos de economia com base no período selecionado.
             </p>
+            {!geminiKey.configured && !error && (
+              <MissingGeminiKeyNotice
+                message="Para conversar com o Assistente Financeiro diretamente do navegador, cadastre sua chave da API Gemini nas Configurações."
+                onConfigure={openFinanceAiSettings}
+              />
+            )}
             <div className="flex flex-wrap gap-2">
               {QUICK_PROMPTS.map((q) => (
                 <button
@@ -156,11 +186,18 @@ export const AssistantView: React.FC = () => {
             <span>Analisando seus dados financeiros...</span>
           </div>
         )}
-        {error && (
-          <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)] break-words">
-            {error}
-          </div>
-        )}
+        {error &&
+          (missingKey ? (
+            <MissingGeminiKeyNotice
+              message={error}
+              onConfigure={openFinanceAiSettings}
+              compact
+            />
+          ) : (
+            <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)] break-words">
+              {error}
+            </div>
+          ))}
         <div ref={listEndRef} />
       </div>
 

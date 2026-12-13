@@ -1,8 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { auth, FIREBASE_CONFIGURED } from '../../../lib/firebase';
 import { useAuth } from '../../../context/AuthContext';
+import { useGoogleWorkspace } from '../../../context/GoogleWorkspaceContext';
 import { useAnotai as useHostAnotai } from '../../../context/AnotaiContext';
+import type { GoogleWorkspaceUserInfo } from '../../../services/googleAuth';
 import { SANDBOX_TEST_UID } from '../../../utils/rbac';
+import {
+  getAllTipsForModule,
+  getVisibleTipsForModule,
+  type ContextualTip,
+} from '../../../utils/tips';
+import type { ParsedBackupPayload } from '../utils/exporters';
 import type {
   ConfigKey,
   ConfigStoreMap,
@@ -34,7 +42,7 @@ import {
   testFinanceFirestoreConnection,
   upsertPunctualShareRef,
 } from '../services/firestoreSync';
-import { nowHM } from '../utils/format';
+import { dupId, nowHM } from '../utils/format';
 import { migrateRow } from '../utils/financeRules';
 
 interface FinanceContextValue {
@@ -45,11 +53,19 @@ interface FinanceContextValue {
   ready: boolean;
   dbName: string;
 
-  // Theme (unified with host Anotaí)
+  // Theme & Tips Mode (unified with host Anotaí)
   theme: ThemePreference;
   isDark: boolean;
   setTheme: (pref: ThemePreference) => void;
   toggleTheme: () => void;
+  showTips: boolean;
+  setShowTips: (enabled: boolean) => void;
+  toggleShowTips: () => void;
+  dismissedTipIds: string[];
+  visibleFinanceTips: ContextualTip[];
+  allFinanceTipsCount: number;
+  dismissTip: (tipId: string) => void;
+  restoreFinanceTips: () => void;
 
   // Partner & Punctual Sharing
   partnerLink: PartnerLink | null;
@@ -91,6 +107,17 @@ interface FinanceContextValue {
   navigateToAnotai: () => void;
   signOut: () => Promise<void>;
   connectGoogleAccount: () => Promise<void>;
+  applyBackupPayload: (
+    parsed: ParsedBackupPayload,
+    mode: 'replace' | 'merge'
+  ) => { addedCount: number; totalCount: number };
+  googleUser: GoogleWorkspaceUserInfo | null;
+  googleRememberedEmail: string | null;
+  isGoogleConnected: boolean;
+  googleAuthLoading: boolean;
+  connectGoogleWorkspace: () => Promise<boolean>;
+  disconnectGoogleWorkspace: () => Promise<void>;
+  handleGoogleAuthExpired: () => void;
   previewRoleOverride: UserRole | null;
   setPreviewRoleOverride: (role: UserRole | null) => void;
   switchTestMode: (nextTestMode: boolean) => void;
@@ -115,11 +142,26 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     signOutAccount,
   } = useAuth();
   const {
+    googleUser,
+    googleRememberedEmail,
+    isGoogleConnected,
+    googleAuthLoading,
+    connectWorkspace,
+    disconnectWorkspace,
+    markWorkspaceAuthExpired,
+  } = useGoogleWorkspace();
+  const {
     theme: hostTheme,
     resolvedTheme,
     setTheme: setHostTheme,
     toggleTheme: toggleHostTheme,
     setActiveModule,
+    showTips,
+    setShowTips,
+    toggleShowTips: toggleHostTips,
+    dismissedTipIds,
+    dismissTip,
+    restoreModuleTips,
   } = useHostAnotai();
 
   const effectiveUser: FinanceUser = useMemo(() => {
@@ -732,6 +774,58 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     await signInWithGoogle();
   }, [signInWithGoogle]);
 
+  const connectGoogleWorkspace = useCallback(async (): Promise<boolean> => {
+    const res = await connectWorkspace();
+    if (res.ok && res.message) {
+      showToast(res.message);
+    } else if (res.message && !res.cancelled) {
+      showToast(res.message);
+    }
+    return res.ok;
+  }, [connectWorkspace, showToast]);
+
+  const disconnectGoogleWorkspace = useCallback(async (): Promise<void> => {
+    await disconnectWorkspace();
+    showToast('Conta Google desconectada deste navegador.');
+  }, [disconnectWorkspace, showToast]);
+
+  const handleGoogleAuthExpired = useCallback(() => {
+    markWorkspaceAuthExpired();
+    showToast('Sessão Google expirada. Reconecte sua conta para continuar.');
+  }, [markWorkspaceAuthExpired, showToast]);
+
+  const applyBackupPayload = useCallback(
+    (parsed: ParsedBackupPayload, mode: 'replace' | 'merge') => {
+      if (mode === 'merge') {
+        const existingKeys = new Set(allTransactions.map(dupId));
+        const toAdd = parsed.rows
+          .filter((r) => !existingKeys.has(dupId(r)))
+          .map(({ id: _id, ...rest }) => rest);
+        const created = toAdd.length > 0 ? addTransactions(toAdd) : [];
+        return {
+          addedCount: created.length,
+          totalCount: parsed.rows.length,
+        };
+      }
+
+      replaceTransactions(parsed.rows);
+      if (parsed.configs.categorias) updateConfig('categorias', parsed.configs.categorias);
+      if (parsed.configs.regras) updateConfig('regras', parsed.configs.regras);
+      if (parsed.configs.formatos) updateConfig('formatos', parsed.configs.formatos);
+      if (parsed.configs.metas) updateConfig('metas', parsed.configs.metas);
+      if (parsed.configs.assinaturas) updateConfig('assinaturas', parsed.configs.assinaturas);
+      if (parsed.configs.auditoria) updateConfig('auditoria', parsed.configs.auditoria);
+      if (parsed.configs.interface) updateConfig('interface', parsed.configs.interface);
+      if (parsed.configs.economia) updateConfig('economia', parsed.configs.economia);
+      if (parsed.theme) setTheme(parsed.theme);
+      return {
+        addedCount: parsed.rows.length,
+        totalCount: parsed.rows.length,
+      };
+    },
+    [allTransactions, addTransactions, replaceTransactions, updateConfig, setTheme]
+  );
+
   const switchTestMode = useCallback(
     (nextTestMode: boolean) => {
       if (realRole !== 'admin') return;
@@ -743,6 +837,30 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     [realRole, enterTestMode, exitTestMode]
   );
+
+  const visibleFinanceTips = useMemo(
+    () => getVisibleTipsForModule('financeiro', dismissedTipIds, role),
+    [dismissedTipIds, role]
+  );
+
+  const allFinanceTipsCount = useMemo(
+    () => getAllTipsForModule('financeiro', role).length,
+    [role]
+  );
+
+  const toggleShowTips = useCallback(() => {
+    const next = toggleHostTips();
+    showToast(
+      next
+        ? 'Modo de dicas ativado em todo o Anotaí.'
+        : 'Modo de dicas desativado.'
+    );
+  }, [toggleHostTips, showToast]);
+
+  const restoreFinanceTips = useCallback(() => {
+    restoreModuleTips('financeiro');
+    showToast('Dicas do Financeiro restauradas.');
+  }, [restoreModuleTips, showToast]);
 
   const dbName =
     storeRef.current?.name || (isTestMode ? 'anotai_sandbox_db' : `anotai_local_${effectiveUser.uid}`);
@@ -760,6 +878,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isDark,
         setTheme,
         toggleTheme: toggleHostTheme,
+        showTips,
+        setShowTips,
+        toggleShowTips,
+        dismissedTipIds,
+        visibleFinanceTips,
+        allFinanceTipsCount,
+        dismissTip,
+        restoreFinanceTips,
         partnerLink,
         incomingShares,
         savePartnerLink,
@@ -784,6 +910,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         navigateToAnotai,
         signOut,
         connectGoogleAccount,
+        applyBackupPayload,
+        googleUser,
+        googleRememberedEmail,
+        isGoogleConnected,
+        googleAuthLoading,
+        connectGoogleWorkspace,
+        disconnectGoogleWorkspace,
+        handleGoogleAuthExpired,
         previewRoleOverride,
         setPreviewRoleOverride,
         switchTestMode,

@@ -23,13 +23,16 @@ import {
   Square,
   Tag,
   Target,
+  Wallet,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
-import type { DashboardBlockId, RecordAttachment } from '../../types/anotai';
+import type { DashboardBlockId, FinanceQualitativeStatus, RecordAttachment } from '../../types/anotai';
 import {
   DASHBOARD_BLOCK_LABELS,
   EPISTEMIC_LABELS,
+  FINANCE_STATUS_LABELS,
   OBJECTIVE_HORIZON_LABELS,
   PROJECT_MODE_LABELS,
   PROJECT_STATUS_LABELS,
@@ -85,8 +88,31 @@ export function HomeView() {
     openProjectWorkspace,
     openAreaDetail,
     setOpenRecordId,
+    financeHookConfig,
+    updateFinanceHookConfig,
+    currentFinanceMonthKey,
+    getMonthlyFinanceBridgeSummary,
     notify,
   } = useAnotai();
+  const { isAdmin } = useAuth();
+
+  const currentFinanceSummary = useMemo(
+    () => (isAdmin ? getMonthlyFinanceBridgeSummary(currentFinanceMonthKey) : null),
+    [isAdmin, getMonthlyFinanceBridgeSummary, currentFinanceMonthKey]
+  );
+
+  const fmtBrlCompact = (val: number) =>
+    new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+      maximumFractionDigits: 0,
+    }).format(val);
+
+  const financeToneClass = (status: FinanceQualitativeStatus) => {
+    if (status === 'folga') return 'text-[var(--status-ok)]';
+    if (status === 'atencao') return 'text-[var(--status-alert)]';
+    return 'text-[var(--foreground)]';
+  };
 
   const todayYmd = useMemo(() => toYmd(), []);
   const [quickText, setQuickText] = useState('');
@@ -908,6 +934,113 @@ export function HomeView() {
         );
       }
 
+      case 'financas': {
+        if (!isAdmin || !currentFinanceSummary || currentFinanceSummary.txCount === 0) {
+          return null;
+        }
+        const showR$ = financeHookConfig.showMonetaryValues;
+        return (
+          <section
+            key={id}
+            aria-label="Resumo financeiro do mês"
+            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                <h2 className="font-display text-base font-semibold">
+                  Resumo financeiro · {currentFinanceSummary.monthKey}
+                </h2>
+                <span
+                  className={`text-xs font-semibold ${financeToneClass(
+                    currentFinanceSummary.qualitativeStatus
+                  )}`}
+                >
+                  · {FINANCE_STATUS_LABELS[currentFinanceSummary.qualitativeStatus]}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateFinanceHookConfig({ showMonetaryValues: !showR$ })
+                  }
+                  aria-label={showR$ ? 'Ocultar valores em reais' : 'Exibir valores em reais'}
+                  className="inline-flex items-center gap-1 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                >
+                  {showR$ ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                  <span>{showR$ ? 'Ocultar R$' : 'Mostrar R$'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('financeiro')}
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  Abrir Financeiro
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-4 border-t border-[var(--border)] pt-3 sm:grid-cols-4">
+              <div>
+                <p className="text-[11px] text-[var(--muted)]">Entradas</p>
+                <p className="font-mono-tabular mt-0.5 text-sm font-medium text-[var(--foreground)]">
+                  {showR$ ? fmtBrlCompact(currentFinanceSummary.incomeTotal) : 'R$ ••••'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[var(--muted)]">Saídas</p>
+                <p className="font-mono-tabular mt-0.5 text-sm font-medium text-[var(--foreground)]">
+                  {showR$ ? fmtBrlCompact(currentFinanceSummary.expenseTotal) : 'R$ ••••'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[var(--muted)]">Saldo</p>
+                <p
+                  className={`font-mono-tabular mt-0.5 text-sm font-medium ${
+                    currentFinanceSummary.netTotal < 0
+                      ? 'text-[var(--status-alert)]'
+                      : 'text-[var(--status-ok)]'
+                  }`}
+                >
+                  {showR$ ? fmtBrlCompact(currentFinanceSummary.netTotal) : 'R$ ••••'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[var(--muted)]">Taxa de poupança</p>
+                <p className="font-mono-tabular mt-0.5 text-sm font-medium text-[var(--foreground)]">
+                  {currentFinanceSummary.savingsRatePct !== null
+                    ? `${currentFinanceSummary.savingsRatePct}%`
+                    : '—'}
+                </p>
+              </div>
+            </div>
+
+            {(currentFinanceSummary.budgetsExceeded.length > 0 ||
+              currentFinanceSummary.upcomingDues.length > 0) && (
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--border)] pt-2.5 text-xs text-[var(--muted)]">
+                {currentFinanceSummary.budgetsExceeded.length > 0 && (
+                  <span className="text-[var(--status-alert)]">
+                    Teto excedido:{' '}
+                    {currentFinanceSummary.budgetsExceeded
+                      .slice(0, 2)
+                      .map((b) => b.cat)
+                      .join(', ')}
+                  </span>
+                )}
+                {currentFinanceSummary.upcomingDues.length > 0 && (
+                  <span>
+                    Próximo vencimento: {currentFinanceSummary.upcomingDues[0].label} (dia{' '}
+                    {currentFinanceSummary.upcomingDues[0].day})
+                  </span>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      }
+
       case 'hoje': {
         const todayItems = [...routine.fixedToday, ...routine.flexibleToday];
         return (
@@ -1457,7 +1590,9 @@ export function HomeView() {
             </div>
 
             <ul className="min-h-0 flex-1 divide-y divide-[var(--border)] overflow-y-auto px-6 py-1">
-              {dashboardConfig.map((block, idx) => {
+              {dashboardConfig
+                .filter((b) => isAdmin || b.id !== 'financas')
+                .map((block, idx, visibleConfigList) => {
                 const info = DASHBOARD_BLOCK_LABELS[block.id];
                 return (
                   <li
@@ -1488,7 +1623,7 @@ export function HomeView() {
                       </button>
                       <button
                         type="button"
-                        disabled={idx === dashboardConfig.length - 1}
+                        disabled={idx === visibleConfigList.length - 1}
                         onClick={() => void reorderDashboardBlock(block.id, 'down')}
                         aria-label={`Mover "${info.title}" para baixo`}
                         className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"

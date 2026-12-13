@@ -142,8 +142,7 @@ export function makeXlsx(aoa: XlsxCell[][]): Blob {
   ]);
 }
 
-export function exportCsv(rows: Transaction[]): string {
-  if (!rows.length) return 'Não há lançamentos para exportar.';
+export function buildCsvBlob(rows: Transaction[]): Blob {
   const q = (x: unknown) => `"${safeCsvCell(x).replace(/"/g, '""')}"`;
   const lines = [HDR.map(q).join(';')].concat(
     rows.map((r) =>
@@ -158,15 +157,16 @@ export function exportCsv(rows: Transaction[]): string {
       ].join(';')
     )
   );
-  downloadBlob(
-    `lancamentos-${stamp()}.csv`,
-    new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
-  );
+  return new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+}
+
+export function exportCsv(rows: Transaction[]): string {
+  if (!rows.length) return 'Não há lançamentos para exportar.';
+  downloadBlob(`lancamentos-${stamp()}.csv`, buildCsvBlob(rows));
   return `CSV gerado com ${rows.length} lançamento(s).`;
 }
 
-export function exportXlsx(rows: Transaction[]): string {
-  if (!rows.length) return 'Não há lançamentos para exportar.';
+export function buildXlsxBlob(rows: Transaction[]): Blob {
   const ser = (d: string) => {
     const [y, m, dd] = d.split('-').map(Number);
     return Math.round(Date.UTC(y, m - 1, dd) / 86400000) + 25569;
@@ -183,7 +183,12 @@ export function exportXlsx(rows: Transaction[]): string {
       ...tail(r),
     ]),
   ];
-  downloadBlob(`lancamentos-${stamp()}.xlsx`, makeXlsx(aoa));
+  return makeXlsx(aoa);
+}
+
+export function exportXlsx(rows: Transaction[]): string {
+  if (!rows.length) return 'Não há lançamentos para exportar.';
+  downloadBlob(`lancamentos-${stamp()}.xlsx`, buildXlsxBlob(rows));
   return `Excel gerado com ${rows.length} lançamento(s).`;
 }
 
@@ -212,11 +217,11 @@ export async function copyTsv(rows: Transaction[]): Promise<string> {
   }
 }
 
-export function exportBackupJson(
+export function buildBackupJsonString(
   rows: Transaction[],
   configs: ConfigStoreMap,
   theme: ThemePreference
-): void {
+): string {
   const payload = {
     app: 'Painel Financeiro',
     version: 3,
@@ -234,18 +239,29 @@ export function exportBackupJson(
       economia: configs.economia,
     },
   };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function exportBackupJson(
+  rows: Transaction[],
+  configs: ConfigStoreMap,
+  theme: ThemePreference
+): void {
+  const json = buildBackupJsonString(rows, configs, theme);
   downloadBlob(
     `painel-financeiro-backup-${stamp()}.json`,
-    new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    new Blob([json], { type: 'application/json' })
   );
 }
 
-export async function parseBackupFile(file: File): Promise<{
+export interface ParsedBackupPayload {
   rows: Transaction[];
   configs: Partial<ConfigStoreMap>;
   theme?: ThemePreference;
-}> {
-  const text = await file.text();
+  exportedAt?: string;
+}
+
+export function parseBackupText(text: string): ParsedBackupPayload {
   const obj = JSON.parse(text);
   const d = obj && obj.data ? obj.data : obj;
   if (!d || !Array.isArray(d.lancamentos)) {
@@ -294,5 +310,11 @@ export async function parseBackupFile(file: File): Promise<{
     rows,
     configs,
     theme: obj.theme === 'light' || obj.theme === 'dark' || obj.theme === 'auto' ? obj.theme : undefined,
+    exportedAt: typeof obj?.exportedAt === 'string' ? obj.exportedAt : undefined,
   };
+}
+
+export async function parseBackupFile(file: File): Promise<ParsedBackupPayload> {
+  const text = await file.text();
+  return parseBackupText(text);
 }

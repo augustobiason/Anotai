@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import type { FinanceOutletContext } from '../Shell';
+import { FinanceTipsRestoreNotice, FinanceTipsStrip } from '../FinanceTipCard';
 import { OutrasModal } from '../modals/OutrasModal';
 import {
   apMatch,
@@ -43,7 +44,7 @@ const SvgPieCard: React.FC<{
   const restSum = sum(rest.map((r) => r.value));
   const slices: Array<PieSlice & { isRest?: boolean }> =
     rest.length > 1
-      ? [...top5, { label: `Outras (${rest.length})`, value: restSum, color: '#94A3B8', isRest: true }]
+      ? [...top5, { label: `Outras (${rest.length})`, value: restSum, color: 'var(--muted-soft)', isRest: true }]
       : sorted;
 
   const r = 64;
@@ -359,6 +360,15 @@ export const OverviewView: React.FC = () => {
             </button>
           </div>
         </div>
+
+        <FinanceTipsStrip
+          tipIds={[
+            'financeiro-escopo',
+            'financeiro-lancamento-contas',
+            'financeiro-fechamento-revisoes',
+          ]}
+        />
+        <FinanceTipsRestoreNotice />
       </div>
     );
   }
@@ -512,6 +522,14 @@ export const OverviewView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <FinanceTipsStrip
+        tipIds={[
+          'financeiro-escopo',
+          'financeiro-lancamento-contas',
+          'financeiro-fechamento-revisoes',
+        ]}
+      />
 
       {/* Interactive Pie Charts */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -671,6 +689,8 @@ export const OverviewView: React.FC = () => {
           </div>
         )}
       </div>
+
+      <FinanceTipsRestoreNotice />
 
       {outrasModal && (
         <OutrasModal

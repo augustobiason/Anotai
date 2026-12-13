@@ -91,7 +91,7 @@ export function FeaturedEditorModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6"
+        className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 pb-safe"
       >
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] pb-3">
           <div>

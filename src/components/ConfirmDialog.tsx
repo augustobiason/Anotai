@@ -42,7 +42,7 @@ export function ConfirmDialog({
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-[var(--foreground)]"
+        className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 pb-safe text-[var(--foreground)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">

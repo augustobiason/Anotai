@@ -44,13 +44,8 @@ import {
   type FeaturedEntryRef,
 } from '../utils/featured';
 import { canAccessModule } from '../utils/rbac';
-import { getAllTipsForModule } from '../utils/tips';
 import { AreaIcon } from './AreaIcon';
-import {
-  ContextualTipsPopup,
-  TIPS_DISMISSED_STORAGE_KEY,
-  TIPS_MODE_STORAGE_KEY,
-} from './ContextualTipsPopup';
+import { ContextualTipsPopup } from './ContextualTipsPopup';
 import { FeaturedEditorModal } from './FeaturedEditorModal';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -120,6 +115,12 @@ export function Layout({ children }: LayoutProps) {
     isOnline,
     resolvedTheme,
     toggleTheme,
+    showTips: tipsEnabled,
+    setShowTips,
+    toggleShowTips,
+    dismissedTipIds,
+    dismissTip: handleDismissTip,
+    restoreModuleTips: handleRestoreModuleTips,
     setSearchOpen,
     openQuickCapture,
     openProjectWorkspace,
@@ -175,82 +176,14 @@ export function Layout({ children }: LayoutProps) {
     }
   };
 
-  // Guided contextual tips mode (persisted locally & synchronized with SettingsView)
-  const [tipsEnabled, setTipsEnabled] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(TIPS_MODE_STORAGE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  const [dismissedTipIds, setDismissedTipIds] = useState<string[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(TIPS_DISMISSED_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
-    } catch {
-      return [];
-    }
-  });
-
-  useEffect(() => {
-    const syncTipsFromStorage = () => {
-      try {
-        setTipsEnabled(window.localStorage.getItem(TIPS_MODE_STORAGE_KEY) === 'true');
-        const raw = window.localStorage.getItem(TIPS_DISMISSED_STORAGE_KEY);
-        const parsed = raw ? JSON.parse(raw) : [];
-        setDismissedTipIds(
-          Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
-        );
-      } catch {
-        // Ignore storage errors
-      }
-    };
-    window.addEventListener('anotai-tips-changed', syncTipsFromStorage);
-    return () => window.removeEventListener('anotai-tips-changed', syncTipsFromStorage);
-  }, []);
-
-  const setAndBroadcastTipsEnabled = (next: boolean) => {
-    setTipsEnabled(next);
-    try {
-      window.localStorage.setItem(TIPS_MODE_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore
-    }
-    window.dispatchEvent(new Event('anotai-tips-changed'));
-  };
-
-  const setAndBroadcastDismissedTips = (next: string[]) => {
-    setDismissedTipIds(next);
-    try {
-      window.localStorage.setItem(TIPS_DISMISSED_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore
-    }
-    window.dispatchEvent(new Event('anotai-tips-changed'));
-  };
-
   const handleToggleTipsMode = () => {
-    const next = !tipsEnabled;
-    setAndBroadcastTipsEnabled(next);
+    const next = toggleShowTips();
     notify(
       next
         ? 'Modo de dicas ativado. Pequenos avisos acompanham cada página.'
         : 'Modo de dicas desativado.',
       'neutral'
     );
-  };
-
-  const handleDismissTip = (tipId: string) => {
-    if (dismissedTipIds.includes(tipId)) return;
-    setAndBroadcastDismissedTips([...dismissedTipIds, tipId]);
-  };
-
-  const handleRestoreModuleTips = (module: ModuleId) => {
-    const idsToRestore = new Set(getAllTipsForModule(module).map((t) => t.id));
-    setAndBroadcastDismissedTips(dismissedTipIds.filter((id) => !idsToRestore.has(id)));
   };
 
   useEffect(() => {
@@ -343,7 +276,7 @@ export function Layout({ children }: LayoutProps) {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-12 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-12 pb-safe pt-6 sm:px-6 lg:px-8 lg:pt-8">
           {children}
         </main>
 
@@ -1192,7 +1125,7 @@ export function Layout({ children }: LayoutProps) {
         onDismissTip={handleDismissTip}
         onRestoreModuleTips={handleRestoreModuleTips}
         onDisableMode={() => {
-          setAndBroadcastTipsEnabled(false);
+          setShowTips(false);
           notify('Modo de dicas desativado.', 'neutral');
         }}
         onNavigateModule={(mod) => setActiveModule(mod)}

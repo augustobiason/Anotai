@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { consumePendingQuickExpense, QUICK_EXPENSE_EVENT } from '../../utils/shareTarget';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FinanceProvider, useFinance } from './context/FinanceContext';
 import { Shell } from './components/Shell';
-import { EntryModal } from './components/modals/EntryModal';
+import { EntryModal, type EntryModalInitialDraft } from './components/modals/EntryModal';
+import {
+  buildQuickExpenseDraft,
+  type PendingQuickExpense,
+} from './utils/quickGastoParser';
 import { OverviewView } from './components/views/OverviewView';
 import { TransactionsView } from './components/views/TransactionsView';
 import { BudgetsView } from './components/views/BudgetsView';
@@ -13,8 +18,22 @@ import { AssistantView } from './components/views/AssistantView';
 import { SettingsView } from './components/views/SettingsView';
 
 const FinanceiroRoutes: React.FC = () => {
-  const { ready } = useFinance();
+  const { ready, configs } = useFinance();
   const [entryModalTab, setEntryModalTab] = useState<'ai' | 'file' | 'paste' | null>(null);
+  const [entryInitialDraft, setEntryInitialDraft] = useState<EntryModalInitialDraft | null>(null);
+
+  useEffect(() => {
+    if (!ready) return;
+    const consumeQuickExpense = () => {
+      const pending = consumePendingQuickExpense<PendingQuickExpense>();
+      if (!pending) return;
+      setEntryInitialDraft(buildQuickExpenseDraft(pending, configs));
+      setEntryModalTab('ai');
+    };
+    consumeQuickExpense();
+    window.addEventListener(QUICK_EXPENSE_EVENT, consumeQuickExpense);
+    return () => window.removeEventListener(QUICK_EXPENSE_EVENT, consumeQuickExpense);
+  }, [ready, configs]);
 
   if (!ready) {
     return (
@@ -29,7 +48,14 @@ const FinanceiroRoutes: React.FC = () => {
       <Routes>
         <Route
           path="/financeiro"
-          element={<Shell onOpenEntryModal={(tab = 'ai') => setEntryModalTab(tab)} />}
+          element={
+            <Shell
+              onOpenEntryModal={(tab = 'ai') => {
+                setEntryInitialDraft(null);
+                setEntryModalTab(tab);
+              }}
+            />
+          }
         >
           <Route index element={<OverviewView />} />
           <Route path="lancamentos" element={<TransactionsView />} />
@@ -43,7 +69,14 @@ const FinanceiroRoutes: React.FC = () => {
       </Routes>
 
       {entryModalTab && (
-        <EntryModal initialTab={entryModalTab} onClose={() => setEntryModalTab(null)} />
+        <EntryModal
+          initialTab={entryModalTab}
+          initialDraft={entryInitialDraft}
+          onClose={() => {
+            setEntryModalTab(null);
+            setEntryInitialDraft(null);
+          }}
+        />
       )}
     </>
   );

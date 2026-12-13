@@ -7,13 +7,15 @@ import {
 import { auth } from '../lib/firebase';
 
 /**
- * Minimum least-privilege Google Workspace scopes provisioned for Anotaí Etapa 4.
- * Note: Google Picker requires both drive.file and drive.metadata.readonly together.
+ * Minimum least-privilege Google Workspace scopes provisioned for Anotaí & Financeiro.
+ * Note: Google Picker requires drive.file + drive.metadata.readonly; drive.readonly enables
+ * downloading bank statements/spreadsheets selected via Picker directly in the browser.
  */
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/drive.metadata.readonly',
+  'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/gmail.readonly',
 ] as const;
 
@@ -25,12 +27,17 @@ let isSigningIn = false;
  */
 let cachedAccessToken: string | null = null;
 
-function buildProvider(): GoogleAuthProvider {
+function buildProvider(loginHint?: string | null): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
   for (const scope of SCOPES) {
     provider.addScope(scope);
   }
-  provider.setCustomParameters({ prompt: 'select_account' });
+  const params: Record<string, string> = { prompt: 'select_account' };
+  const cleanHint = (loginHint ?? auth.currentUser?.email ?? '').trim();
+  if (cleanHint) {
+    params.login_hint = cleanHint;
+  }
+  provider.setCustomParameters(params);
   return provider;
 }
 
@@ -76,11 +83,11 @@ export function initGoogleWorkspaceAuth(
 /**
  * Must be triggered by an explicit user click (popup sign-in).
  */
-export async function googleWorkspaceSignIn(): Promise<{
+export async function googleWorkspaceSignIn(loginHint?: string | null): Promise<{
   user: GoogleWorkspaceUserInfo;
   accessToken: string;
 }> {
-  const provider = buildProvider();
+  const provider = buildProvider(loginHint);
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);

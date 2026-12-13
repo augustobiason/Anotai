@@ -13,10 +13,11 @@ import {
   getAllTipsForModule,
   getVisibleTipsForModule,
   stepTipIndex,
+  TIPS_DISMISSED_STORAGE_KEY,
+  TIPS_MODE_STORAGE_KEY,
 } from '../utils/tips';
 
-export const TIPS_MODE_STORAGE_KEY = 'anotai_tips_mode_v1';
-export const TIPS_DISMISSED_STORAGE_KEY = 'anotai_tips_dismissed_v1';
+export { TIPS_MODE_STORAGE_KEY, TIPS_DISMISSED_STORAGE_KEY };
 
 interface ContextualTipsPopupProps {
   enabled: boolean;

@@ -14,8 +14,14 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useAnotai } from '../context/AnotaiContext';
-import { requestAiAssist, type AiChatTurn } from '../services/aiClient';
+import { useGeminiKeyStatus } from '../hooks/useGeminiKeyStatus';
+import {
+  isGeminiKeyConfigError,
+  requestAiAssist,
+  type AiChatTurn,
+} from '../services/aiClient';
 import type {
   AiAssistStructuredResponse,
   AiAutonomyLevel,
@@ -36,6 +42,7 @@ import {
 } from '../utils/aiPrivacy';
 import { createId } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MissingGeminiKeyNotice } from './MissingGeminiKeyNotice';
 
 interface AssistantMessage {
   id: string;
@@ -43,6 +50,7 @@ interface AssistantMessage {
   text: string;
   structured?: AiAssistStructuredResponse;
   error?: string;
+  missingKey?: boolean;
 }
 
 const STARTER_PROMPTS = [
@@ -66,8 +74,11 @@ export function AiAssistantDrawer() {
     isOnline,
     createRecord,
     setOpenRecordId,
+    openAiSettings,
     notify,
   } = useAnotai();
+  const { user } = useAuth();
+  const geminiKey = useGeminiKeyStatus(user?.uid);
 
   const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
   const [scopeDropdownOpen, setScopeDropdownOpen] = useState(false);
@@ -194,6 +205,21 @@ export function AiAssistantDrawer() {
     setMessages((prev) => [...prev, userMsg]);
     setPrompt('');
 
+    if (!geminiKey.configured) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: createId('msg'),
+          role: 'assistant',
+          text: '',
+          error:
+            'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave em Configurações → IA para conversar com o assistente.',
+          missingKey: true,
+        },
+      ]);
+      return;
+    }
+
     if (!isOnline) {
       setMessages((prev) => [
         ...prev,
@@ -257,7 +283,8 @@ export function AiAssistantDrawer() {
           error:
             err instanceof Error
               ? err.message
-              : 'Não foi possível obter resposta do servidor de IA.',
+              : 'Não foi possível obter resposta da API do Gemini.',
+          missingKey: isGeminiKeyConfigError(err),
         },
       ]);
     } finally {
@@ -304,7 +331,7 @@ export function AiAssistantDrawer() {
         onClick={closeAiAssistant}
       >
         <aside
-          className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+          className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--foreground)]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
@@ -597,6 +624,10 @@ export function AiAssistantDrawer() {
                   </p>
                 </div>
 
+                {!geminiKey.configured && (
+                  <MissingGeminiKeyNotice onConfigure={openAiSettings} />
+                )}
+
                 <div className="space-y-2 border-t border-[var(--border)] pt-4">
                   <p className="text-xs font-medium text-[var(--muted)]">Sugestões de início</p>
                   <ul className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
@@ -632,6 +663,16 @@ export function AiAssistantDrawer() {
                   }
 
                   if (msg.error) {
+                    if (msg.missingKey) {
+                      return (
+                        <MissingGeminiKeyNotice
+                          key={msg.id}
+                          message={msg.error}
+                          onConfigure={openAiSettings}
+                          compact
+                        />
+                      );
+                    }
                     return (
                       <div
                         key={msg.id}
@@ -874,7 +915,7 @@ export function AiAssistantDrawer() {
       <ConfirmDialog
         open={confirmRestrictedOpen}
         title="Permitir registros Restritos nesta conversa?"
-        description={`Os registros abaixo serão incluídos no contexto desta sessão do assistente. Itens Sensíveis continuam bloqueados no aparelho e no servidor.\n\n${partition.pendingRestricted
+        description={`Os registros abaixo serão incluídos no contexto desta sessão do assistente. Itens Sensíveis continuam bloqueados neste dispositivo e nunca são enviados à IA.\n\n${partition.pendingRestricted
           .slice(0, 8)
           .map((r) => `• ${r.title}`)
           .join('\n')}${

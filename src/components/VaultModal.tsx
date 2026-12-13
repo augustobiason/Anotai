@@ -240,7 +240,7 @@ export function VaultModal() {
       }}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--foreground)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

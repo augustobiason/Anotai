@@ -23,6 +23,7 @@ import { useFinance } from '../../context/FinanceContext';
 import type { Modality, Transaction, TxKind } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
 import { CategoryIcon } from '../CategoryIcon';
+import { FinanceTipsStrip } from '../FinanceTipCard';
 import { TxEditModal } from '../modals/TxEditModal';
 import { computeIrrData, isExcludedRow } from '../../utils/analytics';
 import { copyTsv, exportCsv, exportXlsx } from '../../utils/exporters';
@@ -742,7 +743,7 @@ export const TransactionsView: React.FC = () => {
           <select
             value={bulkCat}
             onChange={(e) => setBulkCat(e.target.value)}
-            className="pf-select !py-1 !text-xs"
+            className="pf-select !py-1 lg:!text-xs"
             aria-label="Definir categoria em lote"
           >
             <option value="">Categoria...</option>
@@ -755,7 +756,7 @@ export const TransactionsView: React.FC = () => {
           <select
             value={bulkBank}
             onChange={(e) => setBulkBank(e.target.value)}
-            className="pf-select !py-1 !text-xs"
+            className="pf-select !py-1 lg:!text-xs"
             aria-label="Definir banco em lote"
           >
             <option value="">Banco...</option>
@@ -768,7 +769,7 @@ export const TransactionsView: React.FC = () => {
           <select
             value={bulkMod}
             onChange={(e) => setBulkMod(e.target.value as '' | Modality)}
-            className="pf-select !py-1 !text-xs"
+            className="pf-select !py-1 lg:!text-xs"
             aria-label="Definir modalidade em lote"
           >
             <option value="">Modalidade...</option>
@@ -783,7 +784,7 @@ export const TransactionsView: React.FC = () => {
             value={bulkTag}
             onChange={(e) => setBulkTag(e.target.value)}
             placeholder="+ #tag"
-            className="pf-input w-24 !py-1 !text-xs"
+            className="pf-input w-24 !py-1 lg:!text-xs"
           />
           <button type="button" onClick={handleBulkApply} className="btn btn-primary btn--sm">
             Aplicar
@@ -817,7 +818,7 @@ export const TransactionsView: React.FC = () => {
             <select
               value={bulkCat}
               onChange={(e) => handleMobileImmediateCategory(e.target.value)}
-              className="pf-select min-w-0 flex-1 !py-1 !text-xs"
+              className="pf-select min-w-0 flex-1 !py-1"
               aria-label="Definir categoria em lote"
             >
               <option value="">Categoria...</option>
@@ -1029,7 +1030,7 @@ export const TransactionsView: React.FC = () => {
                               if (e.key === 'Enter') commitInlineEdit(r);
                               else if (e.key === 'Escape') setInlineEditId(null);
                             }}
-                            className="pf-input w-full !py-0.5 !text-xs"
+                            className="pf-input w-full !py-0.5 lg:!text-xs"
                             aria-label="Editar descrição inline"
                           />
                         ) : (
@@ -1174,7 +1175,7 @@ export const TransactionsView: React.FC = () => {
                 )}
 
                 <div
-                  className={`card !p-3 select-none transition-colors ${r.ign ? 'opacity-60' : ''} ${
+                  className={`card !p-3.5 select-none transition-colors ${r.ign ? 'opacity-60' : ''} ${
                     isSelected ? 'border-[var(--accent)] bg-[var(--accent-soft)]/35' : ''
                   }`}
                   onPointerDown={(e) => startLongPress(r.id, e)}
@@ -1280,6 +1281,14 @@ export const TransactionsView: React.FC = () => {
           })
         )}
       </div>
+
+      <FinanceTipsStrip
+        tipIds={[
+          'financeiro-lancamento-contas',
+          'financeiro-regras-tags',
+          'financeiro-escopo',
+        ]}
+      />
 
       {editingTx && <TxEditModal tx={editingTx} onClose={() => setEditingTx(null)} />}
     </div>

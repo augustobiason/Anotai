@@ -13,8 +13,10 @@ import {
   Target,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useAnotai } from '../context/AnotaiContext';
-import { requestAiSemanticSearch } from '../services/aiClient';
+import { useGeminiKeyStatus } from '../hooks/useGeminiKeyStatus';
+import { isGeminiKeyConfigError, requestAiSemanticSearch } from '../services/aiClient';
 import type { AiSearchMatch } from '../types/anotai';
 import { EPISTEMIC_LABELS, RECORD_TYPE_LABELS } from '../types/anotai';
 import {
@@ -24,6 +26,7 @@ import {
 import { filterRecords, normalizeText } from '../utils/domain';
 import { AreaIcon } from './AreaIcon';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MissingGeminiKeyNotice } from './MissingGeminiKeyNotice';
 import { formatShortDate } from '../utils/format';
 
 const TIER_LABELS: Record<AiSearchMatch['tier'], string> = {
@@ -46,7 +49,10 @@ export function GlobalSearchModal() {
     openAreaDetail,
     openProjectWorkspace,
     setOpenRecordId,
+    openAiSettings,
   } = useAnotai();
+  const { user } = useAuth();
+  const geminiKey = useGeminiKeyStatus(user?.uid);
 
   const [mode, setMode] = useState<'textual' | 'contextual'>('textual');
   const [query, setQuery] = useState('');
@@ -56,10 +62,18 @@ export function GlobalSearchModal() {
   const [aiSearchedQuery, setAiSearchedQuery] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
+  const [aiMissingKey, setAiMissingKey] = useState(false);
   const [allowedRestrictedIds, setAllowedRestrictedIds] = useState<string[]>([]);
   const [confirmRestrictedOpen, setConfirmRestrictedOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (geminiKey.configured) {
+      setAiMissingKey(false);
+      setAiError('');
+    }
+  }, [geminiKey.configured]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -67,6 +81,7 @@ export function GlobalSearchModal() {
     setAiMatches(null);
     setAiSearchedQuery('');
     setAiError('');
+    setAiMissingKey(false);
     window.setTimeout(() => inputRef.current?.focus(), 30);
   }, [searchOpen]);
 
@@ -155,6 +170,15 @@ export function GlobalSearchModal() {
     const clean = query.trim();
     if (clean.length < 3 || aiLoading) return;
     setAiError('');
+    setAiMissingKey(false);
+    if (!geminiKey.configured) {
+      setAiMatches(null);
+      setAiMissingKey(true);
+      setAiError(
+        'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave em Configurações → IA para usar a busca contextual.'
+      );
+      return;
+    }
     if (!isOnline) {
       setAiError(
         'Sem conexão com a internet. Alterne para "Textual (local)" para buscar offline.'
@@ -179,6 +203,7 @@ export function GlobalSearchModal() {
       setAiSearchedQuery(clean);
     } catch (err) {
       setAiMatches(null);
+      setAiMissingKey(isGeminiKeyConfigError(err));
       setAiError(
         err instanceof Error ? err.message : 'Falha ao executar busca contextual com IA.'
       );
@@ -199,7 +224,7 @@ export function GlobalSearchModal() {
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-3 pt-12 backdrop-blur-[2px] sm:pt-20"
+        className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-3 pb-safe pt-12 backdrop-blur-[2px] sm:pt-20"
         role="dialog"
         aria-modal="true"
         aria-label="Busca global no Anotaí"
@@ -345,24 +370,35 @@ export function GlobalSearchModal() {
 
           <div className="max-h-[60vh] overflow-y-auto p-2">
             {mode === 'contextual' ? (
-              <div className="p-2">
-                {aiError && (
-                  <div
-                    role="alert"
-                    className="mb-3 flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-3.5 py-2.5 text-xs"
-                  >
-                    <AlertCircle
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-alert)]"
-                      strokeWidth={1.75}
-                    />
-                    <span className="text-[var(--foreground)]">{aiError}</span>
-                  </div>
+              <div className="space-y-3 p-2">
+                {!geminiKey.configured && !aiError && (
+                  <MissingGeminiKeyNotice onConfigure={openAiSettings} compact />
                 )}
+
+                {aiError &&
+                  (aiMissingKey ? (
+                    <MissingGeminiKeyNotice
+                      message={aiError}
+                      onConfigure={openAiSettings}
+                      compact
+                    />
+                  ) : (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-3.5 py-2.5 text-xs"
+                    >
+                      <AlertCircle
+                        className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-alert)]"
+                        strokeWidth={1.75}
+                      />
+                      <span className="text-[var(--foreground)]">{aiError}</span>
+                    </div>
+                  ))}
 
                 {aiLoading ? (
                   <div className="flex items-center justify-center gap-2 py-10 text-xs text-[var(--muted)]">
                     <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                    <span>Calculando proximidade semântica no servidor...</span>
+                    <span>Calculando proximidade semântica com Gemini...</span>
                   </div>
                 ) : aiMatches === null ? (
                   <div className="px-4 py-10 text-center text-xs leading-relaxed text-[var(--muted)]">

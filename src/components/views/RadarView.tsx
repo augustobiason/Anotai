@@ -16,8 +16,10 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
-import { requestAiRadarSuggestions } from '../../services/aiClient';
+import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
+import { isGeminiKeyConfigError, requestAiRadarSuggestions } from '../../services/aiClient';
 import type {
   RadarItem,
   RadarItemStatus,
@@ -36,6 +38,7 @@ import {
 } from '../../utils/aiPrivacy';
 import { formatShortDate } from '../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { MissingGeminiKeyNotice } from '../MissingGeminiKeyNotice';
 
 type ConvertibleType = Exclude<RecordType, 'entrada' | 'compromisso'>;
 
@@ -78,8 +81,11 @@ export function RadarView() {
     setOpenRecordId,
     openProjectWorkspace,
     openAiAssistant,
+    openAiSettings,
     notify,
   } = useAnotai();
+  const { user } = useAuth();
+  const geminiKey = useGeminiKeyStatus(user?.uid);
 
   const [activeTab, setActiveTab] = useState<RadarItemStatus>('pendente');
   const [allowedRestrictedIds, setAllowedRestrictedIds] = useState<string[]>([]);
@@ -88,6 +94,14 @@ export function RadarView() {
   const [loadingAi, setLoadingAi] = useState(false);
   const [scanningLocal, setScanningLocal] = useState(false);
   const [aiError, setAiError] = useState('');
+  const [aiMissingKey, setAiMissingKey] = useState(false);
+
+  useEffect(() => {
+    if (geminiKey.configured) {
+      setAiMissingKey(false);
+      setAiError('');
+    }
+  }, [geminiKey.configured]);
 
   const [targetTypeById, setTargetTypeById] = useState<Record<string, ConvertibleType>>({});
   const [convertTarget, setConvertTarget] = useState<{
@@ -173,6 +187,7 @@ export function RadarView() {
   const handleLocalScan = async () => {
     setScanningLocal(true);
     setAiError('');
+    setAiMissingKey(false);
     try {
       const added = await runLocalRadarScan();
       if (added > 0) {
@@ -191,6 +206,14 @@ export function RadarView() {
 
   const handleGenerateAiRadar = async () => {
     setAiError('');
+    setAiMissingKey(false);
+    if (!geminiKey.configured) {
+      setAiMissingKey(true);
+      setAiError(
+        'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave em Configurações → IA para gerar sugestões.'
+      );
+      return;
+    }
     if (!isOnline) {
       setAiError(
         'Sem conexão com a internet. Use "Verificar sinais locais" para atualizar o Radar offline.'
@@ -262,6 +285,7 @@ export function RadarView() {
         notify('A IA não encontrou sugestões inéditas em relação ao seu Radar atual.', 'neutral');
       }
     } catch (err) {
+      setAiMissingKey(isGeminiKeyConfigError(err));
       setAiError(
         err instanceof Error
           ? err.message
@@ -444,24 +468,27 @@ export function RadarView() {
         </div>
       </div>
 
-      {/* Honest error message (never mocks AI) */}
-      {aiError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--foreground)]"
-        >
-          <AlertCircle
-            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-alert)]"
-            strokeWidth={1.75}
-          />
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-[var(--status-alert)]">
-              Não foi possível consultar o serviço de IA
-            </p>
-            <p className="mt-0.5 text-[var(--foreground)]">{aiError}</p>
+      {/* Honest error message or missing key UX (never mocks AI) */}
+      {aiError &&
+        (aiMissingKey ? (
+          <MissingGeminiKeyNotice message={aiError} onConfigure={openAiSettings} />
+        ) : (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--foreground)]"
+          >
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-alert)]"
+              strokeWidth={1.75}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-[var(--status-alert)]">
+                Não foi possível consultar a API do Gemini
+              </p>
+              <p className="mt-0.5 text-[var(--foreground)]">{aiError}</p>
+            </div>
           </div>
-        </div>
-      )}
+        ))}
 
       {/* Underline status tabs (scroll-safe on narrow mobile viewports) */}
       <div className="-mx-4 overflow-x-auto border-b border-[var(--border)] px-4 sm:mx-0 sm:px-0">
@@ -742,7 +769,7 @@ export function RadarView() {
       <ConfirmDialog
         open={confirmRestrictedOpen}
         title="Incluir registros marcados como Restrito?"
-        description={`Você autoriza enviar os seguintes registros Restritos ao servidor de IA apenas nesta sessão do Radar? Itens Sensíveis continuam bloqueados.\n\n${privacyPartition.pendingRestricted
+        description={`Você autoriza enviar os seguintes registros Restritos à API do Gemini apenas nesta sessão do Radar? Itens Sensíveis continuam bloqueados.\n\n${privacyPartition.pendingRestricted
           .slice(0, 8)
           .map((r) => `• ${r.title}`)
           .join('\n')}${

@@ -9,6 +9,8 @@ import {
   Copy,
   Database,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   GitCompareArrows,
   KeyRound,
@@ -31,10 +33,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import {
-  TIPS_DISMISSED_STORAGE_KEY,
-  TIPS_MODE_STORAGE_KEY,
-} from '../ContextualTipsPopup';
+import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
 import { CONTEXTUAL_TIPS } from '../../utils/tips';
 import { useAuth } from '../../context/AuthContext';
 import { useAnotai, type MergeBackupSummary } from '../../context/AnotaiContext';
@@ -144,6 +143,8 @@ export function SettingsView() {
     aiAutonomyLevel,
     setAiAutonomyLevel,
     openAiAssistant,
+    settingsFocusSection,
+    clearSettingsFocusSection,
     isGoogleConnected,
     googleUser,
     openIntegrations,
@@ -204,6 +205,26 @@ export function SettingsView() {
   const [copiedSql, setCopiedSql] = useState(false);
   const [importError, setImportError] = useState('');
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+  const geminiKey = useGeminiKeyStatus(user?.uid);
+  const [geminiDraft, setGeminiDraft] = useState(geminiKey.deviceKey);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+
+  useEffect(() => {
+    setGeminiDraft(geminiKey.deviceKey);
+  }, [geminiKey.deviceKey]);
+
+  useEffect(() => {
+    if (settingsFocusSection !== 'ia') return;
+    const timer = window.setTimeout(() => {
+      const sectionEl = document.getElementById('settings-ia');
+      sectionEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const inputEl = document.getElementById('gemini-api-key-input') as HTMLInputElement | null;
+      inputEl?.focus();
+      clearSettingsFocusSection();
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [settingsFocusSection, clearSettingsFocusSection]);
 
   const sensitiveCount = useMemo(
     () => records.filter((r) => r.privacyLevel === 'sensivel').length,
@@ -442,8 +463,8 @@ export function SettingsView() {
         </div>
       </section>
 
-      {/* Assistente de IA e autonomia (Etapa 5 — camada complementar) */}
-      <section className="space-y-4 border-t border-[var(--border)] pt-6">
+      {/* Assistente de IA e autonomia (Etapa 5 — camada complementar client-side) */}
+      <section id="settings-ia" className="space-y-4 border-t border-[var(--border)] pt-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <MessageSquareText
@@ -453,9 +474,10 @@ export function SettingsView() {
             <div>
               <h2 className="font-display text-lg font-semibold">Assistente de IA e autonomia</h2>
               <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
-                Camada complementar no servidor. Registros marcados como <strong>Sensível</strong>{' '}
-                são bloqueados no aparelho e no servidor; itens <strong>Restrito</strong> e
-                qualquer criação ou conversão exigem sua confirmação explícita.
+                Execução direta do navegador para a API oficial do Google Gemini com sua chave
+                local. Registros marcados como <strong>Sensível</strong> são bloqueados no
+                dispositivo e nunca são enviados; itens <strong>Restrito</strong> e qualquer
+                criação ou conversão exigem sua confirmação explícita.
               </p>
             </div>
           </div>
@@ -467,6 +489,116 @@ export function SettingsView() {
             <span>Abrir assistente</span>
             <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
+        </div>
+
+        {/* Chave da API Gemini local (client-side) */}
+        <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <KeyRound
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]"
+                strokeWidth={1.75}
+              />
+              <div>
+                <p className="text-sm font-medium text-[var(--foreground)]">
+                  Chave da API Gemini (este dispositivo)
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
+                  Armazenada localmente apenas neste navegador para a sua conta (nunca é enviada ao
+                  Firestore nem incluída em backups JSON).
+                </p>
+              </div>
+            </div>
+            <span
+              className={`font-mono-tabular text-xs font-medium ${
+                geminiKey.configured ? 'text-[var(--status-ok)]' : 'text-[var(--muted)]'
+              }`}
+            >
+              {geminiKey.source === 'device'
+                ? `Ativa (${geminiKey.maskedKey})`
+                : geminiKey.source === 'env'
+                  ? 'Ativa (ambiente)'
+                  : 'Não configurada'}
+            </span>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = geminiDraft.trim();
+              if (!trimmed) {
+                geminiKey.removeKey();
+                notify('Chave da API Gemini removida deste dispositivo.', 'neutral');
+                return;
+              }
+              geminiKey.saveKey(trimmed);
+              notify('Chave da API Gemini salva localmente neste dispositivo.', 'ok');
+            }}
+            className="flex flex-col gap-2 sm:flex-row sm:items-center"
+          >
+            <div className="relative min-w-0 flex-1">
+              <label htmlFor="gemini-api-key-input" className="sr-only">
+                Chave da API Gemini
+              </label>
+              <input
+                id="gemini-api-key-input"
+                type={showGeminiKey ? 'text' : 'password'}
+                value={geminiDraft}
+                onChange={(e) => setGeminiDraft(e.target.value)}
+                placeholder="Cole sua chave do Google AI Studio (AIza...)"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] py-2 pl-3 pr-10 font-mono-tabular text-base text-[var(--foreground)] placeholder:font-sans placeholder:text-[var(--muted-soft)] sm:text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowGeminiKey((v) => !v)}
+                aria-label={showGeminiKey ? 'Ocultar chave da API' : 'Mostrar chave da API'}
+                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+              >
+                {showGeminiKey ? (
+                  <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+              </button>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
+                className="inline-flex min-h-[38px] items-center justify-center rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45"
+              >
+                Salvar chave
+              </button>
+              {geminiKey.deviceKey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    geminiKey.removeKey();
+                    setGeminiDraft('');
+                    notify('Chave da API Gemini removida deste dispositivo.', 'neutral');
+                  }}
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                >
+                  Remover chave
+                </button>
+              )}
+            </div>
+          </form>
+
+          <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+            Gere uma chave gratuita ou vinculada ao seu projeto em{' '}
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+            >
+              Google AI Studio
+            </a>
+            . A mesma chave funciona automaticamente no Anotaí e no módulo Financeiro.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1567,48 +1699,11 @@ function TipsModeSettingsSection({
 }: {
   notify: (text: string, tone?: 'neutral' | 'ok' | 'alert') => void;
 }) {
-  const [enabled, setEnabled] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(TIPS_MODE_STORAGE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  const [dismissedCount, setDismissedCount] = useState<number>(() => {
-    try {
-      const raw = window.localStorage.getItem(TIPS_DISMISSED_STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.length : 0;
-    } catch {
-      return 0;
-    }
-  });
-
-  useEffect(() => {
-    const sync = () => {
-      try {
-        setEnabled(window.localStorage.getItem(TIPS_MODE_STORAGE_KEY) === 'true');
-        const raw = window.localStorage.getItem(TIPS_DISMISSED_STORAGE_KEY);
-        const parsed = raw ? JSON.parse(raw) : [];
-        setDismissedCount(Array.isArray(parsed) ? parsed.length : 0);
-      } catch {
-        // Ignore storage errors
-      }
-    };
-    window.addEventListener('anotai-tips-changed', sync);
-    return () => window.removeEventListener('anotai-tips-changed', sync);
-  }, []);
+  const { showTips: enabled, toggleShowTips, dismissedTipIds, restoreAllTips } = useAnotai();
+  const dismissedCount = dismissedTipIds.length;
 
   const handleToggle = () => {
-    const next = !enabled;
-    setEnabled(next);
-    try {
-      window.localStorage.setItem(TIPS_MODE_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore
-    }
-    window.dispatchEvent(new Event('anotai-tips-changed'));
+    const next = toggleShowTips();
     notify(
       next
         ? 'Modo de dicas ativado em todas as páginas.'
@@ -1618,13 +1713,7 @@ function TipsModeSettingsSection({
   };
 
   const handleResetAll = () => {
-    setDismissedCount(0);
-    try {
-      window.localStorage.setItem(TIPS_DISMISSED_STORAGE_KEY, '[]');
-    } catch {
-      // Ignore
-    }
-    window.dispatchEvent(new Event('anotai-tips-changed'));
+    restoreAllTips();
     notify('Todas as dicas foram restauradas.', 'ok');
   };
 

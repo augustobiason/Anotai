@@ -1,6 +1,11 @@
-import type { ModuleId } from '../types/anotai';
+import type { ModuleId, UserRole } from '../types/anotai';
 
 export type TipKind = 'dica' | 'atencao';
+export type TipRoleScope = 'all' | 'admin';
+
+export const TIPS_MODE_STORAGE_KEY = 'anotai_tips_mode_v1';
+export const TIPS_DISMISSED_STORAGE_KEY = 'anotai_tips_dismissed_v1';
+export const TIPS_CHANGED_EVENT = 'anotai-tips-changed';
 
 export interface ContextualTip {
   id: string;
@@ -10,6 +15,7 @@ export interface ContextualTip {
   body: string;
   actionLabel?: string;
   targetModule?: ModuleId;
+  roleScope?: TipRoleScope;
 }
 
 export const ALL_MODULE_IDS: ModuleId[] = [
@@ -23,6 +29,7 @@ export const ALL_MODULE_IDS: ModuleId[] = [
   'integracoes',
   'radar',
   'revisoes',
+  'financeiro',
   'configuracoes',
 ];
 
@@ -205,6 +212,37 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     body: 'Registre somente indicadores resumidos do mês (status, taxa de poupança ou reserva). Valores monetários ficam ocultos por padrão nas exportações em Markdown.',
   },
 
+  // Financeiro
+  {
+    id: 'financeiro-escopo',
+    module: 'financeiro',
+    kind: 'dica',
+    title: 'Escopo: Individual vs. Compartilhado',
+    body: 'Lançamentos marcados como Compartilhado (ex.: cartão dividido ou contas da casa) ficam visíveis para ambos os membros vinculados; lançamentos Individuais permanecem restritos exclusivamente à sua conta.',
+  },
+  {
+    id: 'financeiro-lancamento-contas',
+    module: 'financeiro',
+    kind: 'dica',
+    title: 'Lançamento rápido e contas',
+    body: 'Registre entradas, saídas ou investimentos em Novo lançamento e selecione a conta ou cartão correto (ex.: BB, Santander, Nubank Compartilhado ou VR/VA) para manter o saldo real atualizado.',
+  },
+  {
+    id: 'financeiro-regras-tags',
+    module: 'financeiro',
+    kind: 'dica',
+    title: 'Regras automáticas e tags',
+    body: 'Configure regras por palavra-chave para categorizar ou adicionar #tags automaticamente a lançamentos recorrentes e reaplicar em todo o extrato quando precisar.',
+  },
+  {
+    id: 'financeiro-fechamento-revisoes',
+    module: 'financeiro',
+    kind: 'dica',
+    roleScope: 'admin',
+    title: 'Fechamento e Revisões do Anotaí',
+    body: 'Os dados consolidados neste painel alimentam automaticamente o resumo financeiro nas Revisões semanais e mensais do Anotaí, mantendo seus fechamentos sincronizados.',
+  },
+
   // Configurações
   {
     id: 'config-cofre',
@@ -222,18 +260,26 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
   },
 ];
 
+function isTipAllowedForRole(tip: ContextualTip, role: UserRole): boolean {
+  if (tip.roleScope === 'admin' && role !== 'admin') return false;
+  return true;
+}
+
 /** Returns the tips for a module that have not been dismissed by the user. */
 export function getVisibleTipsForModule(
   module: ModuleId,
-  dismissedIds: ReadonlySet<string> | string[]
+  dismissedIds: ReadonlySet<string> | string[],
+  role: UserRole = 'admin'
 ): ContextualTip[] {
   const dismissed = dismissedIds instanceof Set ? dismissedIds : new Set(dismissedIds);
-  return CONTEXTUAL_TIPS.filter((tip) => tip.module === module && !dismissed.has(tip.id));
+  return CONTEXTUAL_TIPS.filter(
+    (tip) => tip.module === module && isTipAllowedForRole(tip, role) && !dismissed.has(tip.id)
+  );
 }
 
 /** Returns all tips authored for a given module regardless of dismissal. */
-export function getAllTipsForModule(module: ModuleId): ContextualTip[] {
-  return CONTEXTUAL_TIPS.filter((tip) => tip.module === module);
+export function getAllTipsForModule(module: ModuleId, role: UserRole = 'admin'): ContextualTip[] {
+  return CONTEXTUAL_TIPS.filter((tip) => tip.module === module && isTipAllowedForRole(tip, role));
 }
 
 /** Steps safely forward/backward through a list of tips without out-of-range indexes. */

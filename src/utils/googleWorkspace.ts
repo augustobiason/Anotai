@@ -385,6 +385,9 @@ export interface CalendarEventWritePayload {
   description?: string;
   start: { date?: string; dateTime?: string; timeZone?: string };
   end: { date?: string; dateTime?: string; timeZone?: string };
+  extendedProperties?: {
+    private?: Record<string, string>;
+  };
 }
 
 /**

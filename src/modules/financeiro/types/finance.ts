@@ -111,6 +111,8 @@ export interface BankFormat {
   dec: 'auto' | ',' | '.';
   mod: Modality;
   color: string;
+  closingDay?: number;
+  dueDay?: number;
 }
 
 export interface BudgetConfig {
@@ -122,10 +124,27 @@ export interface SubsConfig {
   v: number;
   marked: string[];
   ignored: string[];
+  dueDays?: Record<string, number>;
 }
 
 export interface AuditConfig {
   dismissed: string[];
+}
+
+export interface FinanceCalendarSyncRef {
+  eventId: string;
+  syncedAt: string;
+  ym: string;
+  title?: string;
+}
+
+export interface FinanceWorkspaceMeta {
+  driveFolderId?: string;
+  driveFolderName?: string;
+  lastDriveBackupAt?: string;
+  lastDriveBackupFileId?: string;
+  lastDriveBackupName?: string;
+  calendarEvents?: Record<string, FinanceCalendarSyncRef>;
 }
 
 export interface InterfaceConfig {
@@ -135,6 +154,7 @@ export interface InterfaceConfig {
   hideCols?: string[];
   colWidths?: Record<string, number>;
   ignoreNeutral?: boolean;
+  workspaceMeta?: FinanceWorkspaceMeta;
 }
 
 export interface EconomyConfig {

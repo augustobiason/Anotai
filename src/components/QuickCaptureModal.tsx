@@ -214,7 +214,7 @@ export function QuickCaptureModal() {
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-[var(--foreground)] sm:rounded-xl sm:p-6"
+        className="w-full max-w-xl rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe text-[var(--foreground)] sm:rounded-xl sm:p-6"
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] pb-3">

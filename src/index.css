@@ -360,7 +360,7 @@
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), color 150ms cubic-bezier(0.16, 1, 0.3, 1), opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .btn--sm {
@@ -622,7 +622,7 @@
   height: 100%;
   border-radius: var(--radius-sm);
   background: var(--status-ok);
-  transition: width 0.3s;
+  transition: width 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .bar > i.warn { background: var(--status-warn); }
@@ -693,6 +693,21 @@
   height: var(--mobile-nav-h);
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
+}
+
+@media (max-width: 767px) {
+  .icon-square-btn,
+  .icon-square-btn--sm,
+  .icon-square-btn--xs {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .btn--sm,
+  .btn--xs,
+  .seg button {
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 1024px) {

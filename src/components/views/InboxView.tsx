@@ -13,8 +13,10 @@ import {
   Tag,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
-import { requestAiTriage } from '../../services/aiClient';
+import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
+import { isGeminiKeyConfigError, requestAiTriage } from '../../services/aiClient';
 import type {
   AiTriageSuggestion,
   KnowledgeRecord,
@@ -40,6 +42,7 @@ import {
 } from '../../utils/domain';
 import { createId, formatBytes, formatDateTime } from '../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { MissingGeminiKeyNotice } from '../MissingGeminiKeyNotice';
 
 const PROMOTE_TARGETS: Array<{ type: RecordType; label: string }> = [
   { type: 'nota', label: 'Nota' },
@@ -61,8 +64,11 @@ export function InboxView() {
     updateRecord,
     archiveRecord,
     setOpenRecordId,
+    openAiSettings,
     notify,
   } = useAnotai();
+  const { user } = useAuth();
+  const geminiKey = useGeminiKeyStatus(user?.uid);
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -100,7 +106,15 @@ export function InboxView() {
   const [aiLoadingId, setAiLoadingId] = useState<string | null>(null);
   const [aiSuggestions, setAiSuggestions] = useState<Record<string, AiTriageSuggestion>>({});
   const [aiErrors, setAiErrors] = useState<Record<string, string>>({});
+  const [aiMissingKeyIds, setAiMissingKeyIds] = useState<Record<string, boolean>>({});
   const [restrictedConfirmItem, setRestrictedConfirmItem] = useState<KnowledgeRecord | null>(null);
+
+  useEffect(() => {
+    if (geminiKey.configured) {
+      setAiMissingKeyIds({});
+      setAiErrors({});
+    }
+  }, [geminiKey.configured]);
 
   const detectedUrl = useMemo(() => {
     if (sourceUrl.trim()) return '';
@@ -255,6 +269,20 @@ export function InboxView() {
       delete next[item.id];
       return next;
     });
+    setAiMissingKeyIds((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    if (!geminiKey.configured) {
+      setAiMissingKeyIds((prev) => ({ ...prev, [item.id]: true }));
+      setAiErrors((prev) => ({
+        ...prev,
+        [item.id]:
+          'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave em Configurações → IA para receber sugestões de triagem.',
+      }));
+      return;
+    }
     if (!isOnline) {
       setAiErrors((prev) => ({
         ...prev,
@@ -280,6 +308,9 @@ export function InboxView() {
       });
       setAiSuggestions((prev) => ({ ...prev, [item.id]: suggestion }));
     } catch (err) {
+      if (isGeminiKeyConfigError(err)) {
+        setAiMissingKeyIds((prev) => ({ ...prev, [item.id]: true }));
+      }
       setAiErrors((prev) => ({
         ...prev,
         [item.id]:
@@ -803,18 +834,25 @@ export function InboxView() {
                           ))}
                         </div>
 
-                        {aiErrors[item.id] && (
-                          <div
-                            role="alert"
-                            className="flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--foreground)]"
-                          >
-                            <AlertCircle
-                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-alert)]"
-                              strokeWidth={1.75}
+                        {aiErrors[item.id] &&
+                          (aiMissingKeyIds[item.id] ? (
+                            <MissingGeminiKeyNotice
+                              message={aiErrors[item.id]}
+                              onConfigure={openAiSettings}
+                              compact
                             />
-                            <span>{aiErrors[item.id]}</span>
-                          </div>
-                        )}
+                          ) : (
+                            <div
+                              role="alert"
+                              className="flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--foreground)]"
+                            >
+                              <AlertCircle
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-alert)]"
+                                strokeWidth={1.75}
+                              />
+                              <span>{aiErrors[item.id]}</span>
+                            </div>
+                          ))}
 
                         {aiSuggestions[item.id] && (() => {
                           const sug = aiSuggestions[item.id];
@@ -892,7 +930,7 @@ export function InboxView() {
         title="Enviar item Restrito para sugestão de triagem?"
         description={
           restrictedConfirmItem
-            ? `"${restrictedConfirmItem.title}" está marcado como Restrito. Confirma enviar o título e texto deste registro ao servidor de IA apenas para gerar uma sugestão de classificação?`
+            ? `"${restrictedConfirmItem.title}" está marcado como Restrito. Confirma enviar o título e texto deste registro à API do Gemini apenas para gerar uma sugestão de classificação?`
             : ''
         }
         confirmLabel="Confirmar e sugerir"

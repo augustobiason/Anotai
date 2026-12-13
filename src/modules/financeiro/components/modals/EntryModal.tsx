@@ -1,8 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
+  Calendar,
   Check,
   ClipboardPaste,
   FileUp,
+  HardDrive,
   Loader2,
   Sparkles,
   Trash2,
@@ -10,8 +13,30 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { MissingGeminiKeyNotice } from '../../../../components/MissingGeminiKeyNotice';
+import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
+import {
+  isGeminiKeyConfigError,
+  requestFinanceQuickEntryAi,
+} from '../../../../services/aiClient';
+import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
+import {
+  downloadGoogleDriveFile,
+  GoogleWorkspaceApiError,
+  GoogleWorkspaceAuthExpiredError,
+  listGoogleCalendarEvents,
+  openGoogleDrivePicker,
+} from '../../../../services/googleWorkspaceApi';
+import { buildCalendarDateRange } from '../../../../utils/googleWorkspace';
 import { useFinance } from '../../context/FinanceContext';
 import type { Modality, Transaction } from '../../types/finance';
+import type { ParsedBackupPayload } from '../../utils/exporters';
+import {
+  extractMonetaryEventsFromCalendar,
+  parseDriveFinanceBuffer,
+} from '../../services/googleFinanceWorkspace';
+import { DriveBackupPreviewModal } from './DriveBackupPreviewModal';
+import { FinanceTipsStrip } from '../FinanceTipCard';
 import {
   allCatsOf,
   applyRule,
@@ -33,8 +58,14 @@ import {
   type ParsedRow,
 } from '../../utils/parsers';
 
+export interface EntryModalInitialDraft {
+  prompt?: string;
+  previewItem?: Omit<AiPreviewItem, 'id'>;
+}
+
 interface EntryModalProps {
   initialTab?: 'ai' | 'file' | 'paste';
+  initialDraft?: EntryModalInitialDraft | null;
   onClose: () => void;
 }
 
@@ -49,24 +80,56 @@ interface AiPreviewItem {
   splitAmbos?: boolean;
 }
 
-export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClose }) => {
+export const EntryModal: React.FC<EntryModalProps> = ({
+  initialTab = 'ai',
+  initialDraft = null,
+  onClose,
+}) => {
   const {
+    user,
     allTransactions,
     configs,
     partnerLink,
     addTransactions,
     shareTransactionWithPartner,
+    applyBackupPayload,
+    isGoogleConnected,
+    googleAuthLoading,
+    connectGoogleWorkspace,
+    handleGoogleAuthExpired,
     showToast,
   } = useFinance();
+  const navigate = useNavigate();
+  const geminiKey = useGeminiKeyStatus(user.uid);
 
   const [tab, setTab] = useState<'ai' | 'file' | 'paste'>(initialTab);
   const [aiSharePartner, setAiSharePartner] = useState(false);
 
-  // Tab 1: AI Quick Entry
-  const [aiPrompt, setAiPrompt] = useState('');
+  // Tab 1: AI Quick Entry (+ Calendar import)
+  const [aiPrompt, setAiPrompt] = useState(initialDraft?.prompt ?? '');
   const [aiLoading, setAiLoading] = useState(false);
+  const [calendarFetching, setCalendarFetching] = useState(false);
   const [aiError, setAiError] = useState('');
-  const [aiPreview, setAiPreview] = useState<AiPreviewItem[]>([]);
+  const [aiMissingKey, setAiMissingKey] = useState(false);
+  const [aiPreview, setAiPreview] = useState<AiPreviewItem[]>(() =>
+    initialDraft?.previewItem ? [{ ...initialDraft.previewItem, id: Date.now() }] : []
+  );
+  const [driveBackupPreview, setDriveBackupPreview] = useState<{
+    fileName: string;
+    parsed: ParsedBackupPayload;
+  } | null>(null);
+
+  useEffect(() => {
+    if (geminiKey.configured) {
+      setAiMissingKey(false);
+      setAiError('');
+    }
+  }, [geminiKey.configured]);
+
+  const openFinanceAiSettings = () => {
+    onClose();
+    navigate('/financeiro/configuracoes?tab=geral&focus=ia');
+  };
 
   // Tab 2: File Import (PDF Santander, OFX, CSV)
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -101,39 +164,28 @@ export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClo
   const handleAiParse = async () => {
     const text = aiPrompt.trim();
     if (!text) return;
-    setAiLoading(true);
     setAiError('');
+    setAiMissingKey(false);
+    if (!geminiKey.configured) {
+      setAiMissingKey(true);
+      setAiError(
+        'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave nas Configurações para usar o Lançamento Rápido com IA.'
+      );
+      return;
+    }
+    setAiLoading(true);
     try {
       const knownBanks = configs.formatos.formats.map((f) => f.name);
-      const res = await fetch('/api/gemini/quick-entry', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text,
-          today: isoOffset(0),
-          yesterday: isoOffset(-1),
-          banks: knownBanks,
-          catsOut: configs.categorias.out,
-          catsIn: configs.categorias.inn,
-          catsNeutral: configs.categorias.neu,
-        }),
+      const result = await requestFinanceQuickEntryAi({
+        text,
+        today: isoOffset(0),
+        yesterday: isoOffset(-1),
+        banks: knownBanks,
+        catsOut: configs.categorias.out,
+        catsIn: configs.categorias.inn,
+        catsNeutral: configs.categorias.neu,
       });
-      const json = (await res.json()) as {
-        items?: Array<{
-          date?: string;
-          desc?: string;
-          cat?: string;
-          val?: number;
-          amount?: number;
-          tipo?: 'out' | 'in' | 'neutral';
-          bank?: string;
-          mod?: string;
-          splitAmbos?: boolean;
-        }>;
-        error?: string;
-      };
-      if (!res.ok) throw new Error(json.error || 'Erro ao interpretar texto com IA.');
-      const items = Array.isArray(json.items) ? json.items : [];
+      const items = Array.isArray(result.items) ? result.items : [];
       if (!items.length) {
         setAiError(
           'Nenhum lançamento identificado. Tente informar descrição e valor (ex: "Uber 32,50 no Nubank").'
@@ -172,8 +224,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClo
       }
       setAiPreview(mapped);
     } catch (err) {
+      setAiMissingKey(isGeminiKeyConfigError(err));
       setAiError(
-        err instanceof Error ? err.message : 'Falha na comunicação com o servidor Gemini.'
+        err instanceof Error ? err.message : 'Falha na comunicação com a API do Gemini.'
       );
     } finally {
       setAiLoading(false);
@@ -257,6 +310,131 @@ export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClo
       setFileStatus(err instanceof Error ? err.message : 'Erro ao processar arquivo.');
     } finally {
       setFileBusy(false);
+    }
+  };
+
+  const handleImportFromDrive = async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setFileStatus('Sem conexão com a internet para acessar o Google Drive.');
+      return;
+    }
+    const token = getWorkspaceAccessToken();
+    if (!token || !isGoogleConnected) {
+      const ok = await connectGoogleWorkspace();
+      if (!ok) return;
+    }
+    const activeToken = getWorkspaceAccessToken();
+    if (!activeToken) return;
+
+    setFileBusy(true);
+    setFileStatus('Abrindo seletor do Google Drive...');
+    try {
+      const picked = await openGoogleDrivePicker(activeToken, {
+        multiselect: false,
+        selectFolders: false,
+        mimeTypes: [
+          'text/csv',
+          'application/vnd.google-apps.spreadsheet',
+          'application/pdf',
+          'application/json',
+          'application/x-ofx',
+          'text/plain',
+          'application/octet-stream',
+        ],
+      });
+      if (!picked.length) {
+        setFileStatus('');
+        return;
+      }
+      const chosen = picked[0];
+      setFileStatus(`Baixando "${chosen.name}" do Google Drive...`);
+      const downloaded = await downloadGoogleDriveFile(
+        activeToken,
+        chosen.id,
+        chosen.mimeType,
+        chosen.name
+      );
+      const parsed = await parseDriveFinanceBuffer(
+        downloaded.buffer,
+        downloaded.resolvedName,
+        downloaded.resolvedMimeType
+      );
+      if (parsed.kind === 'backup') {
+        setFileStatus(`Backup "${parsed.fileName}" pronto para confirmação.`);
+        setDriveBackupPreview({ fileName: parsed.fileName, parsed: parsed.parsed });
+        return;
+      }
+      setFileRows(parsed.rows);
+      setFileKind(`${parsed.fileKind} · Drive`);
+      setFileBank(parsed.bank);
+      setFileStatus(
+        parsed.rows.length
+          ? `${parsed.rows.length} lançamento(s) detectado(s) em ${parsed.fileName}.`
+          : `Nenhum lançamento reconhecido em "${parsed.fileName}".`
+      );
+    } catch (err) {
+      if (err instanceof GoogleWorkspaceAuthExpiredError) {
+        handleGoogleAuthExpired();
+        setFileStatus(err.message);
+      } else {
+        const msg =
+          err instanceof GoogleWorkspaceApiError || err instanceof Error
+            ? err.message
+            : 'Falha ao importar arquivo do Google Drive.';
+        setFileStatus(msg);
+      }
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const handleImportMonetaryCalendarEvents = async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setAiError('Sem conexão com a internet para consultar o Google Calendar.');
+      return;
+    }
+    let token = getWorkspaceAccessToken();
+    if (!token || !isGoogleConnected) {
+      const ok = await connectGoogleWorkspace();
+      if (!ok) return;
+      token = getWorkspaceAccessToken();
+    }
+    if (!token) return;
+
+    setCalendarFetching(true);
+    setAiError('');
+    try {
+      const { timeMin, timeMax } = buildCalendarDateRange(isoOffset(0), 30, 15);
+      const events = await listGoogleCalendarEvents(token, timeMin, timeMax, 60);
+      const candidates = extractMonetaryEventsFromCalendar(events);
+      if (!candidates.length) {
+        showToast('Nenhum evento com valor em R$ encontrado nos últimos 30 dias.');
+        return;
+      }
+      const mapped: AiPreviewItem[] = candidates.map((c, idx) => ({
+        id: Date.now() + idx,
+        date: c.date,
+        desc: c.desc,
+        cat: classify(c.desc, c.amount, '', configs.categorias),
+        val: c.amount,
+        bank: '',
+        mod: '',
+      }));
+      setAiPreview((prev) => [...prev, ...mapped]);
+      showToast(`${mapped.length} evento(s) com valor carregado(s) para revisão.`);
+    } catch (err) {
+      if (err instanceof GoogleWorkspaceAuthExpiredError) {
+        handleGoogleAuthExpired();
+        setAiError(err.message);
+      } else {
+        setAiError(
+          err instanceof GoogleWorkspaceApiError || err instanceof Error
+            ? err.message
+            : 'Não foi possível consultar eventos do Google Calendar.'
+        );
+      }
+    } finally {
+      setCalendarFetching(false);
     }
   };
 
@@ -389,22 +567,53 @@ export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClo
                     <span>Importação direta na sua base pessoal</span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  disabled={aiLoading || !aiPrompt.trim()}
-                  onClick={() => void handleAiParse()}
-                  className="btn btn-primary"
-                >
-                  {aiLoading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-                  <span>{aiLoading ? 'Interpretando...' : 'Interpretar com IA'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={calendarFetching || googleAuthLoading}
+                    onClick={() => void handleImportMonetaryCalendarEvents()}
+                    className="btn btn-secondary btn--sm"
+                    title="Buscar eventos da sua agenda com valores em R$ para revisão"
+                  >
+                    {calendarFetching ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Calendar size={13} />
+                    )}
+                    <span>{calendarFetching ? 'Buscando...' : 'Do Calendar (R$)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiLoading || !aiPrompt.trim()}
+                    onClick={() => void handleAiParse()}
+                    className="btn btn-primary"
+                  >
+                    {aiLoading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                    <span>{aiLoading ? 'Interpretando...' : 'Interpretar com IA'}</span>
+                  </button>
+                </div>
               </div>
 
-              {aiError && (
-                <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)]">
-                  {aiError}
-                </div>
+              {!geminiKey.configured && !aiError && (
+                <MissingGeminiKeyNotice
+                  message="Para interpretar lançamentos em texto livre diretamente no navegador, cadastre sua chave da API Gemini nas Configurações."
+                  onConfigure={openFinanceAiSettings}
+                  compact
+                />
               )}
+
+              {aiError &&
+                (aiMissingKey ? (
+                  <MissingGeminiKeyNotice
+                    message={aiError}
+                    onConfigure={openFinanceAiSettings}
+                    compact
+                  />
+                ) : (
+                  <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)]">
+                    {aiError}
+                  </div>
+                ))}
 
               {aiPreview.length > 0 && (
                 <div className="space-y-2 border-t border-[var(--border)] pt-3">
@@ -523,6 +732,23 @@ export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClo
                     if (f) void processFile(f);
                   }}
                 />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5">
+                <div className="text-xs text-[var(--muted)]">
+                  Importe CSV, OFX, PDF, Planilhas Google ou Backup JSON direto do seu Google Drive.
+                </div>
+                <button
+                  type="button"
+                  disabled={fileBusy || googleAuthLoading}
+                  onClick={() => void handleImportFromDrive()}
+                  className="btn btn-secondary btn--sm shrink-0"
+                >
+                  <HardDrive size={14} className="text-[var(--accent)]" />
+                  <span>
+                    {isGoogleConnected ? 'Importar do Google Drive' : 'Conectar e escolher do Drive'}
+                  </span>
+                </button>
               </div>
 
               {fileBusy && (
@@ -668,8 +894,29 @@ export const EntryModal: React.FC<EntryModalProps> = ({ initialTab = 'ai', onClo
               </div>
             </div>
           )}
+
+          <FinanceTipsStrip tipIds={['financeiro-lancamento-contas', 'financeiro-escopo']} />
         </div>
       </div>
+
+      {driveBackupPreview && (
+        <DriveBackupPreviewModal
+          fileName={driveBackupPreview.fileName}
+          parsed={driveBackupPreview.parsed}
+          existingTransactions={allTransactions}
+          onApply={(mode) => {
+            const res = applyBackupPayload(driveBackupPreview.parsed, mode);
+            setDriveBackupPreview(null);
+            showToast(
+              mode === 'merge'
+                ? `${res.addedCount} lançamento(s) novo(s) mesclado(s) do Drive.`
+                : `Base restaurada do Drive com ${res.totalCount} lançamento(s).`
+            );
+            onClose();
+          }}
+          onClose={() => setDriveBackupPreview(null)}
+        />
+      )}
     </div>
   );
 };

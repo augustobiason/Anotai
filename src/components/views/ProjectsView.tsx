@@ -421,7 +421,7 @@ export function ProjectsView() {
             <div className="flex items-center gap-2.5 text-xs text-[var(--muted)]">
               <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                 <div
-                  className="h-full rounded-full bg-[var(--accent)] transition-all"
+                  className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
                   style={{ width: `${msProg.percent}%` }}
                 />
               </div>

@@ -62,6 +62,13 @@ export const prevYM = (ym: string, k = 1): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
 
+export const apFromYm = (ym: string) => ({
+  mode: 'month' as const,
+  ym,
+  d0: `${ym}-01`,
+  d1: `${ym}-${pad(dim(ym))}`,
+});
+
 export const mname = (ym: string): string => {
   const [y, m] = ym.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });

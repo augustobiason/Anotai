@@ -177,7 +177,7 @@ export function ConflictResolverModal() {
       }}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--foreground)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Pinned Header */}

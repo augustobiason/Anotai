@@ -418,7 +418,7 @@ export function ObjectivesView() {
                         aria-label={`Progresso de ${obj.title}`}
                       >
                         <div
-                          className="h-full rounded-full bg-[var(--accent)] transition-all"
+                          className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
                           style={{ width: `${prog.percent}%` }}
                         />
                       </div>

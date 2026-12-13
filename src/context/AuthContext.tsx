@@ -24,6 +24,7 @@ import {
 } from '../lib/firebase';
 import { localRepo } from '../db/indexedDb';
 import { clearSandboxFinanceStore } from '../services/financeService';
+import { geminiKeyStorageName, setActiveGeminiKeyUid } from '../services/geminiKey';
 import { clearWorkspaceAccessToken } from '../services/googleAuth';
 import type { ModuleId, UserProfileDoc, UserRole } from '../types/anotai';
 import {
@@ -316,6 +317,7 @@ function clearSandboxLocalStorageKeys(): void {
     localStorage.removeItem(`anotai_sidebar_featured_v1_${SANDBOX_TEST_UID}`);
     localStorage.removeItem(`anotai_last_cloud_sync_${SANDBOX_TEST_UID}`);
     localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${SANDBOX_TEST_UID}`);
+    localStorage.removeItem(geminiKeyStorageName(SANDBOX_TEST_UID));
   } catch {
     // ignore storage errors
   }
@@ -332,6 +334,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profileReady, setProfileReady] = useState(!FIREBASE_CONFIGURED || initialTestMode);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+
+  useEffect(() => {
+    setActiveGeminiKeyUid(user?.uid ?? null);
+  }, [user?.uid]);
 
   useEffect(() => {
     if (isTestMode) {
@@ -401,6 +407,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError('');
     setSandboxSessionActive(true);
     setIsTestMode(true);
+    setActiveGeminiKeyUid(SANDBOX_USER.uid);
     setUser(SANDBOX_USER);
     setUserProfile(SANDBOX_PROFILE);
     setProfileReady(true);
@@ -412,6 +419,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSandboxSessionActive(false);
     clearSandboxFinanceStore();
     clearSandboxLocalStorageKeys();
+    setActiveGeminiKeyUid(null);
     await localRepo.clearSandboxDatabase();
     setIsTestMode(false);
     setUser(null);
@@ -463,6 +471,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Keep local logout clean even if offline
     }
+    setActiveGeminiKeyUid(null);
     setUser(null);
     setUserProfile(null);
     setProfileReady(true);

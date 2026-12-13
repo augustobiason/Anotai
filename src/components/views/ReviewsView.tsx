@@ -26,8 +26,10 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
-import { requestAiReviewDraft } from '../../services/aiClient';
+import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
+import { isGeminiKeyConfigError, requestAiReviewDraft } from '../../services/aiClient';
 import type {
   FinanceQualitativeStatus,
   MonthlyFinanceSnapshot,
@@ -63,6 +65,7 @@ import {
   shiftWeekReference,
 } from '../../utils/reviews';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { MissingGeminiKeyNotice } from '../MissingGeminiKeyNotice';
 
 type ReviewsTab = 'semanal' | 'mensal' | 'historico' | 'financas';
 type RhythmOption = Exclude<PeriodicReview['rhythmNote'], ''>;
@@ -110,6 +113,8 @@ export function ReviewsView() {
     importFinanceSnapshots,
     deleteFinanceSnapshot,
     updateFinanceHookConfig,
+    currentFinanceMonthKey,
+    getMonthlyFinanceBridgeSummary,
     records,
     areas,
     objectives,
@@ -122,8 +127,11 @@ export function ReviewsView() {
     createRecord,
     setActiveModule,
     openAiAssistant,
+    openAiSettings,
     notify,
   } = useAnotai();
+  const { user, isAdmin } = useAuth();
+  const geminiKey = useGeminiKeyStatus(user?.uid);
 
   const todayStr = useMemo(() => toYmd(new Date()), []);
   const currentMonthKey = todayStr.slice(0, 7);
@@ -229,6 +237,11 @@ export function ReviewsView() {
     [financeSnapshots, linkedFinanceMonthKey]
   );
 
+  const liveBridgeSummary = useMemo(
+    () => (isAdmin ? getMonthlyFinanceBridgeSummary(linkedFinanceMonthKey) : null),
+    [isAdmin, getMonthlyFinanceBridgeSummary, linkedFinanceMonthKey]
+  );
+
   // Editable review form state
   const [checklist, setChecklist] = useState<ReviewChecklistItem[]>([]);
   const [rhythmNote, setRhythmNote] = useState<PeriodicReview['rhythmNote']>('');
@@ -270,6 +283,7 @@ export function ReviewsView() {
     setConvertedPriorityIdx({});
     setDirty(false);
     setAiError('');
+    setAiMissingKey(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reviewHydrationKey]);
 
@@ -278,6 +292,14 @@ export function ReviewsView() {
   const [confirmRestrictedOpen, setConfirmRestrictedOpen] = useState(false);
   const [loadingAiDraft, setLoadingAiDraft] = useState(false);
   const [aiError, setAiError] = useState('');
+  const [aiMissingKey, setAiMissingKey] = useState(false);
+
+  useEffect(() => {
+    if (geminiKey.configured) {
+      setAiMissingKey(false);
+      setAiError('');
+    }
+  }, [geminiKey.configured]);
 
   const periodCandidateRecords = useMemo(() => {
     const active = records.filter((r) => r.status !== 'arquivado' && r.archivedAt === null);
@@ -345,6 +367,42 @@ export function ReviewsView() {
     () => [...financeSnapshots].sort((a, b) => b.monthKey.localeCompare(a.monthKey)),
     [financeSnapshots]
   );
+
+  const tabBridgeSummary = useMemo(
+    () =>
+      isAdmin
+        ? getMonthlyFinanceBridgeSummary(finMonthKey || currentFinanceMonthKey)
+        : null,
+    [isAdmin, getMonthlyFinanceBridgeSummary, finMonthKey, currentFinanceMonthKey]
+  );
+
+  const handleSyncBridgeToSnapshot = async (targetMonthKey: string) => {
+    const summary = getMonthlyFinanceBridgeSummary(targetMonthKey);
+    if (!summary || summary.txCount === 0) {
+      notify('Nenhum lançamento encontrado no módulo Financeiro para este mês.', 'alert');
+      return;
+    }
+    const existing = financeSnapshots.find((s) => s.monthKey === targetMonthKey);
+    await upsertFinanceSnapshot({
+      id: existing?.id,
+      monthKey: targetMonthKey,
+      status: summary.qualitativeStatus,
+      sourceApp: 'Anotaí Financeiro',
+      savingsRatePct: summary.savingsRatePct,
+      reserveProgressPct: summary.reserveProgressPct,
+      incomeTotal: Math.round(summary.incomeTotal),
+      expenseTotal: Math.round(summary.expenseTotal),
+      linkedObjectiveId: existing?.linkedObjectiveId ?? null,
+      note:
+        existing?.note ||
+        (summary.budgetsExceeded.length > 0
+          ? `Atenção em: ${summary.budgetsExceeded.map((b) => b.cat).slice(0, 2).join(', ')}.`
+          : 'Consolidado automaticamente do módulo Financeiro.'),
+      privacyLevel: 'restrito',
+      importedVia: 'json',
+    });
+    notify(`Indicador de ${formatMonthLabelPt(targetMonthKey)} sincronizado do Financeiro.`, 'ok');
+  };
 
   // Handlers — Review Editor
   const handlePersistReview = async (status: PeriodicReview['status']) => {
@@ -426,13 +484,21 @@ export function ReviewsView() {
 
   const handleGenerateAiDraft = async () => {
     setMobileMenuOpen(false);
+    setAiError('');
+    setAiMissingKey(false);
+    if (!geminiKey.configured) {
+      setAiMissingKey(true);
+      setAiError(
+        'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave em Configurações → IA para gerar rascunhos com IA.'
+      );
+      return;
+    }
     if (!isOnline) {
       setAiError(
         'Você está offline. A revisão manual e o cálculo de métricas funcionam normalmente sem internet.'
       );
       return;
     }
-    setAiError('');
     setLoadingAiDraft(true);
     try {
       const sanitized = aiPartition.eligible.map((r) => sanitizeRecordForAiPayload(r, 650));
@@ -471,6 +537,7 @@ export function ReviewsView() {
         'ok'
       );
     } catch (err) {
+      setAiMissingKey(isGeminiKeyConfigError(err));
       setAiError(
         err instanceof Error
           ? err.message
@@ -1026,7 +1093,7 @@ export function ReviewsView() {
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-subtle)]">
                           <div
-                            className="h-full bg-[var(--accent)] transition-all"
+                            className="h-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
                             style={{ width: `${progress.percent}%` }}
                           />
                         </div>
@@ -1064,7 +1131,7 @@ export function ReviewsView() {
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-subtle)]">
                         <div
-                          className="h-full bg-[var(--foreground)]/55 transition-all"
+                          className="h-full bg-[var(--foreground)]/55 transition-[width] duration-200 ease-out"
                           style={{ width: `${row.sharePct}%` }}
                         />
                       </div>
@@ -1109,7 +1176,7 @@ export function ReviewsView() {
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-subtle)]">
                           <div
-                            className="h-full bg-[var(--status-ok)] transition-all"
+                            className="h-full bg-[var(--status-ok)] transition-[width] duration-200 ease-out"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -1121,24 +1188,128 @@ export function ReviewsView() {
 
               {/* Linked monthly finance indicator */}
               <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="font-display text-base font-semibold">
-                    Resumo financeiro do mês
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFinMonthKey(activeWindow.periodKey);
-                      setActiveTab('financas');
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                  >
-                    {linkedFinanceSnapshot ? 'Editar resumo' : 'Registrar mês'}
-                    <ArrowUpRight className="h-3 w-3" />
-                  </button>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-display text-base font-semibold">
+                      Resumo financeiro do mês
+                    </h2>
+                    {liveBridgeSummary && liveBridgeSummary.txCount > 0 && (
+                      <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                        Módulo Financeiro
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveModule('financeiro')}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)]"
+                      >
+                        Financeiro
+                        <ArrowUpRight className="h-3 w-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFinMonthKey(activeWindow.periodKey);
+                        setActiveTab('financas');
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+                    >
+                      {linkedFinanceSnapshot ? 'Editar resumo' : 'Registrar mês'}
+                      <ArrowUpRight className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
 
-                {linkedFinanceSnapshot ? (
+                {liveBridgeSummary && liveBridgeSummary.txCount > 0 ? (
+                  <div className="space-y-2.5 text-sm">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--muted)]">
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                        <span
+                          className={`font-semibold ${financeStatusToneClass(
+                            liveBridgeSummary.qualitativeStatus
+                          )}`}
+                        >
+                          {FINANCE_STATUS_LABELS[liveBridgeSummary.qualitativeStatus]}
+                        </span>
+                        <span className="font-mono-tabular">
+                          · {liveBridgeSummary.txCount} lançamentos
+                        </span>
+                        <span>· Restrito</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleToggleMonetaryValues}
+                        className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)] hover:text-[var(--foreground)]"
+                      >
+                        {financeHookConfig.showMonetaryValues ? (
+                          <Eye className="h-3 w-3" />
+                        ) : (
+                          <EyeOff className="h-3 w-3" />
+                        )}
+                        {financeHookConfig.showMonetaryValues ? 'Ocultar R$' : 'Mostrar R$'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wider text-[var(--muted)]">
+                          Taxa de poupança
+                        </p>
+                        <p className="font-mono-tabular text-lg font-semibold">
+                          {liveBridgeSummary.savingsRatePct !== null
+                            ? `${liveBridgeSummary.savingsRatePct}%`
+                            : '—'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] uppercase tracking-wider text-[var(--muted)]">
+                          Reserva / meta
+                        </p>
+                        <p className="font-mono-tabular text-lg font-semibold">
+                          {liveBridgeSummary.reserveProgressPct !== null
+                            ? `${liveBridgeSummary.reserveProgressPct}%`
+                            : '—'}
+                        </p>
+                      </div>
+                    </div>
+                    {financeHookConfig.showMonetaryValues && (
+                      <p className="font-mono-tabular text-xs text-[var(--muted)]">
+                        Entradas: {formatCurrencyBrl(liveBridgeSummary.incomeTotal)} · Saídas:{' '}
+                        {formatCurrencyBrl(liveBridgeSummary.expenseTotal)}
+                      </p>
+                    )}
+                    {liveBridgeSummary.budgetsExceeded.length > 0 && (
+                      <p className="text-xs text-[var(--status-alert)]">
+                        Orçamento excedido em{' '}
+                        {liveBridgeSummary.budgetsExceeded
+                          .slice(0, 2)
+                          .map((b) => b.cat)
+                          .join(', ')}
+                        .
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      {linkedFinanceSnapshot?.note ? (
+                        <p className="text-xs leading-relaxed text-[var(--muted)]">
+                          {linkedFinanceSnapshot.note}
+                        </p>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleSyncBridgeToSnapshot(linkedFinanceMonthKey)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                      >
+                        <Save className="h-3 w-3" />
+                        {linkedFinanceSnapshot ? 'Atualizar snapshot' : 'Fixar snapshot mensal'}
+                      </button>
+                    </div>
+                  </div>
+                ) : linkedFinanceSnapshot ? (
                   <div className="space-y-2.5 text-sm">
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
                       <span
@@ -1200,7 +1371,7 @@ export function ReviewsView() {
                     </p>
                     <p>
                       Para evitar duplicar lançamentos diários, o Anotaí armazena apenas o resumo
-                      mensal vindo do seu controle financeiro externo.
+                      mensal consolidado do Financeiro ou importado manualmente.
                     </p>
                   </div>
                 )}
@@ -1298,15 +1469,22 @@ export function ReviewsView() {
             )}
           </div>
 
-          {aiError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-[var(--status-alert)]/40 bg-[var(--status-alert)]/5 px-4 py-3 text-xs text-[var(--status-alert)]"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{aiError}</span>
-            </div>
-          )}
+          {aiError &&
+            (aiMissingKey ? (
+              <MissingGeminiKeyNotice
+                message={aiError}
+                onConfigure={openAiSettings}
+                compact
+              />
+            ) : (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-[var(--status-alert)]/40 bg-[var(--status-alert)]/5 px-4 py-3 text-xs text-[var(--status-alert)]"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{aiError}</span>
+              </div>
+            ))}
 
           {/* Rhythm perceived (non-numeric, toggleable) */}
           <section className="space-y-3">
@@ -1663,20 +1841,44 @@ export function ReviewsView() {
       {/* LIGHTWEIGHT FINANCIAL INTEGRATION HOOK TAB */}
       {activeTab === 'financas' && (
         <div className="space-y-8">
-          <div className="flex items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/70 p-4 text-xs leading-relaxed text-[var(--muted)]">
-            <Wallet className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
-            <div className="space-y-1">
-              <p className="font-medium text-[var(--foreground)]">
-                Gancho leve — sem duplicar seu controle financeiro diário
-              </p>
-              <p>
-                Este módulo não registra lançamentos individuais nem substitui seu aplicativo
-                financeiro. Ele consolida apenas indicadores mensais resumidos para apoiar metas e
-                revisões mensais, salvos localmente como{' '}
-                <strong className="font-medium text-[var(--foreground)]">Restrito</strong> por
-                padrão e com valores em R$ ocultos até você optar por exibi-los.
-              </p>
+          <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/70 p-4 text-xs leading-relaxed text-[var(--muted)] sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3">
+              <Wallet className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+              <div className="space-y-1">
+                <p className="font-medium text-[var(--foreground)]">
+                  Consolidação financeira integrada ao módulo Financeiro
+                </p>
+                <p>
+                  Os indicadores mensais abaixo são salvos localmente como{' '}
+                  <strong className="font-medium text-[var(--foreground)]">Restrito</strong> por
+                  padrão e respeitam sua preferência de ocultar ou exibir valores em R$.
+                </p>
+              </div>
             </div>
+            {isAdmin && (
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {tabBridgeSummary && tabBridgeSummary.txCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleSyncBridgeToSnapshot(finMonthKey || currentFinanceMonthKey)
+                    }
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Importar {formatMonthLabelPt(finMonthKey || currentFinanceMonthKey)}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('financeiro')}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                >
+                  Abrir Financeiro
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">

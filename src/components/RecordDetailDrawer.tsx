@@ -17,8 +17,10 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useAnotai } from '../context/AnotaiContext';
-import { requestAiTriage } from '../services/aiClient';
+import { useGeminiKeyStatus } from '../hooks/useGeminiKeyStatus';
+import { isGeminiKeyConfigError, requestAiTriage } from '../services/aiClient';
 import type {
   AiTriageSuggestion,
   EpistemicType,
@@ -41,6 +43,7 @@ import { isSafeUrl, matchAutoRules, normalizeText } from '../utils/domain';
 import { sanitizeExternalUrl } from '../utils/googleWorkspace';
 import { formatBytes, formatDateTime, formatShortDate } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MissingGeminiKeyNotice } from './MissingGeminiKeyNotice';
 
 type DrawerTab = 'detalhes' | 'vinculos' | 'historico';
 
@@ -67,8 +70,11 @@ export function RecordDetailDrawer() {
     archiveRecord,
     deleteRecord,
     toggleRecordLink,
+    openAiSettings,
     notify,
   } = useAnotai();
+  const { user } = useAuth();
+  const geminiKey = useGeminiKeyStatus(user?.uid);
 
   const record = useMemo(
     () => records.find((r) => r.id === openRecordId) ?? null,
@@ -101,7 +107,15 @@ export function RecordDetailDrawer() {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSuggestion, setAiSuggestion] = useState<AiTriageSuggestion | null>(null);
   const [aiError, setAiError] = useState('');
+  const [aiMissingKey, setAiMissingKey] = useState(false);
   const [confirmRestrictedAi, setConfirmRestrictedAi] = useState(false);
+
+  useEffect(() => {
+    if (geminiKey.configured) {
+      setAiMissingKey(false);
+      setAiError('');
+    }
+  }, [geminiKey.configured]);
 
   useEffect(() => {
     if (!record?.id) return;
@@ -110,6 +124,7 @@ export function RecordDetailDrawer() {
     setLinkQuery('');
     setAiSuggestion(null);
     setAiError('');
+    setAiMissingKey(false);
     setConfirmRestrictedAi(false);
   }, [record?.id]);
 
@@ -234,6 +249,14 @@ export function RecordDetailDrawer() {
   const executeAiSuggest = async () => {
     if (isAiBlockedDraft) return;
     setAiError('');
+    setAiMissingKey(false);
+    if (!geminiKey.configured) {
+      setAiMissingKey(true);
+      setAiError(
+        'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave em Configurações → IA para sugerir classificação.'
+      );
+      return;
+    }
     if (!isOnline) {
       setAiError('Sem conexão. As regras locais e a classificação manual continuam disponíveis.');
       return;
@@ -268,6 +291,7 @@ export function RecordDetailDrawer() {
       });
       setAiSuggestion(suggestion);
     } catch (err) {
+      setAiMissingKey(isGeminiKeyConfigError(err));
       setAiError(
         err instanceof Error ? err.message : 'Não foi possível obter sugestão da IA agora.'
       );
@@ -370,7 +394,7 @@ export function RecordDetailDrawer() {
         onClick={() => setOpenRecordId(null)}
       >
         <aside
-          className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+          className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] pb-safe text-[var(--foreground)]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Drawer Header */}
@@ -584,7 +608,7 @@ export function RecordDetailDrawer() {
                         <Lock className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
                         <span>
                           Classificação com IA bloqueada: registros marcados como Sensível nunca são
-                          enviados ao servidor.
+                          enviados à IA.
                         </span>
                       </span>
                     ) : (
@@ -617,18 +641,25 @@ export function RecordDetailDrawer() {
                     )}
                   </div>
 
-                  {aiError && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-3.5 py-2.5 text-xs text-[var(--foreground)]"
-                    >
-                      <AlertCircle
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-alert)]"
-                        strokeWidth={1.75}
+                  {aiError &&
+                    (aiMissingKey ? (
+                      <MissingGeminiKeyNotice
+                        message={aiError}
+                        onConfigure={openAiSettings}
+                        compact
                       />
-                      <span>{aiError}</span>
-                    </div>
-                  )}
+                    ) : (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-3.5 py-2.5 text-xs text-[var(--foreground)]"
+                      >
+                        <AlertCircle
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-alert)]"
+                          strokeWidth={1.75}
+                        />
+                        <span>{aiError}</span>
+                      </div>
+                    ))}
 
                   {aiSuggestion && (
                     <div className="space-y-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-4 py-3 text-xs">
@@ -1478,7 +1509,7 @@ export function RecordDetailDrawer() {
       <ConfirmDialog
         open={confirmRestrictedAi}
         title="Enviar registro Restrito para sugestão da IA?"
-        description={`"${title || record.title}" está marcado como Restrito. Confirma enviar título e conteúdo ao servidor de IA apenas para sugerir classificação? Os campos só serão salvos quando você clicar em Salvar.`}
+        description={`"${title || record.title}" está marcado como Restrito. Confirma enviar título e conteúdo à API do Gemini apenas para sugerir classificação? Os campos só serão salvos quando você clicar em Salvar.`}
         confirmLabel="Confirmar e sugerir"
         onCancel={() => setConfirmRestrictedAi(false)}
         onConfirm={() => {

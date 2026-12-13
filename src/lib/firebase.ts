@@ -35,7 +35,7 @@ const firebaseConfig = {
 
 const firestoreDatabaseId =
   readEnvVar('VITE_FIREBASE_FIRESTORE_DATABASE_ID') ||
-  bundledFirebaseConfig.firestoreDatabaseId ||
+  (bundledFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   '';
 
 export const firebaseApp =
@@ -61,7 +61,7 @@ export const FIREBASE_CONFIGURED = Boolean(
   firebaseConfig.apiKey &&
     firebaseConfig.projectId &&
     firebaseConfig.projectId !== 'remixed-project-id' &&
-    firestoreDatabaseId
+    firebaseConfig.appId
 );
 
 export function formatUnauthorizedDomainMessage(): string {

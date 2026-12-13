@@ -8,6 +8,7 @@ import {
   CloudOff,
   FlaskConical,
   LayoutDashboard,
+  Lightbulb,
   List,
   LogOut,
   Menu,
@@ -55,6 +56,8 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
     isTestMode,
     isDark,
     toggleTheme,
+    showTips,
+    toggleShowTips,
     allTransactions,
     syncStatus,
     syncNow,
@@ -310,6 +313,20 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleShowTips}
+              aria-pressed={showTips}
+              title={showTips ? 'Desativar modo de dicas' : 'Ativar modo de dicas contextuais'}
+              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-md)] border px-3 py-1.5 text-xs font-medium transition-colors ${
+                showTips
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              <Lightbulb size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>Dicas</span>
+            </button>
             <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
           </div>
         </header>
@@ -336,24 +353,38 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={toggleShowTips}
+              aria-pressed={showTips}
+              aria-label={showTips ? 'Desativar modo de dicas' : 'Ativar modo de dicas'}
+              title={showTips ? 'Desativar modo de dicas' : 'Ativar modo de dicas'}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-md)] transition-colors ${
+                showTips
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              <Lightbulb size={17} strokeWidth={1.75} />
+            </button>
             <button
               type="button"
               onClick={toggleTheme}
-              className="icon-square-btn"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
               aria-label="Alternar tema"
             >
-              {isDark ? <Sun size={16} /> : <Moon size={16} />}
+              {isDark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
             {role === 'finance_only' && (
               <button
                 type="button"
                 onClick={() => void signOut()}
-                className="icon-square-btn"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                 aria-label="Sair da conta"
                 title="Sair"
               >
-                <LogOut size={16} />
+                <LogOut size={17} />
               </button>
             )}
           </div>

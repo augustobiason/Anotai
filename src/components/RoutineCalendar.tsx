@@ -214,7 +214,7 @@ export function RoutineCalendar({
         aria-hidden="true"
       >
         <div
-          className="h-full rounded-full bg-[var(--status-ok)] transition-all"
+          className="h-full rounded-full bg-[var(--status-ok)] transition-[width] duration-200 ease-out"
           style={{ width: `${pct}%` }}
         />
       </div>
