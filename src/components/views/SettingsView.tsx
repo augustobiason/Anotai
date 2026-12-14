@@ -48,7 +48,6 @@ import { POSTGRES_SCHEMA_SQL } from '../../data/postgresSchemaSql';
 import type {
   AiAutonomyLevel,
   AnotaiBackupPayload,
-  EpistemicType,
   RecordType,
   ThemePreference,
   UserProfileDoc,
@@ -58,6 +57,7 @@ import {
   AI_AUTONOMY_LABELS,
   EPISTEMIC_LABELS,
   RECORD_TYPE_LABELS,
+  SELECTABLE_RECORD_TYPES,
 } from '../../types/anotai';
 import { CONFLICT_FIELD_LABELS } from '../../utils/conflicts';
 import { exportRecordsToCsv, exportRecordsToMarkdown } from '../../utils/domain';
@@ -159,6 +159,8 @@ export function SettingsView() {
     vaultConfigured,
     isVaultUnlocked,
     vaultAutoLockMinutes,
+    encryptedGeminiKeyConfigured,
+    syncEncryptedGeminiKey,
     openVaultModal,
     lockVault,
     updateVaultAutoLock,
@@ -181,7 +183,6 @@ export function SettingsView() {
   const [ruleAreaId, setRuleAreaId] = useState('');
   const [ruleProjectId, setRuleProjectId] = useState('');
   const [ruleRecordType, setRuleRecordType] = useState<RecordType | ''>('nota');
-  const [ruleEpistemic, setRuleEpistemic] = useState<EpistemicType | ''>('');
   const [ruleTags, setRuleTags] = useState('');
   const [ruleError, setRuleError] = useState('');
 
@@ -209,6 +210,7 @@ export function SettingsView() {
   const geminiKey = useGeminiKeyStatus(user?.uid);
   const [geminiDraft, setGeminiDraft] = useState(geminiKey.deviceKey);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [savingGemini, setSavingGemini] = useState(false);
 
   useEffect(() => {
     setGeminiDraft(geminiKey.deviceKey);
@@ -262,7 +264,7 @@ export function SettingsView() {
       suggestProjectId: ruleProjectId || null,
       suggestFrontName: null,
       suggestRecordType: ruleRecordType || null,
-      suggestEpistemicType: ruleEpistemic || null,
+      suggestEpistemicType: null,
       suggestTags: ruleTags
         .split(',')
         .map((t) => t.trim())
@@ -501,11 +503,11 @@ export function SettingsView() {
               />
               <div>
                 <p className="text-sm font-medium text-[var(--foreground)]">
-                  Chave da API Gemini (este dispositivo)
+                  Chave da API Gemini
                 </p>
                 <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
-                  Armazenada localmente apenas neste navegador para a sua conta (nunca é enviada ao
-                  Firestore nem incluída em backups JSON).
+                  Armazenada localmente neste navegador e, com o cofre desbloqueado, sincronizada
+                  cifrada (AES-256-GCM) na sua conta (nunca incluída em backups JSON).
                 </p>
               </div>
             </div>
@@ -518,21 +520,43 @@ export function SettingsView() {
                 ? `Ativa (${geminiKey.maskedKey})`
                 : geminiKey.source === 'env'
                   ? 'Ativa (ambiente)'
-                  : 'Não configurada'}
+                  : encryptedGeminiKeyConfigured
+                    ? 'Cifrada na nuvem'
+                    : 'Não configurada'}
             </span>
           </div>
 
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              const trimmed = geminiDraft.trim();
-              if (!trimmed) {
-                geminiKey.removeKey();
-                notify('Chave da API Gemini removida deste dispositivo.', 'neutral');
-                return;
+              if (savingGemini) return;
+              setSavingGemini(true);
+              try {
+                const trimmed = geminiDraft.trim();
+                if (!trimmed) {
+                  geminiKey.removeKey();
+                  await syncEncryptedGeminiKey(null);
+                  notify('Chave da API Gemini removida deste dispositivo e da nuvem.', 'neutral');
+                  return;
+                }
+                geminiKey.saveKey(trimmed);
+                const syncStatus = await syncEncryptedGeminiKey(trimmed);
+                if (syncStatus === 'cloud_encrypted') {
+                  notify(
+                    'Chave da API Gemini salva e cifrada no cofre (AES-256-GCM) para sincronização.',
+                    'ok'
+                  );
+                } else {
+                  notify(
+                    vaultConfigured
+                      ? 'Chave salva localmente. Desbloqueie o cofre para sincronizá-la na nuvem.'
+                      : 'Chave salva localmente. Ative o cofre para sincronizá-la entre dispositivos.',
+                    'ok'
+                  );
+                }
+              } finally {
+                setSavingGemini(false);
               }
-              geminiKey.saveKey(trimmed);
-              notify('Chave da API Gemini salva localmente neste dispositivo.', 'ok');
             }}
             className="flex flex-col gap-2 sm:flex-row sm:items-center"
           >
@@ -554,7 +578,7 @@ export function SettingsView() {
                 type="button"
                 onClick={() => setShowGeminiKey((v) => !v)}
                 aria-label={showGeminiKey ? 'Ocultar chave da API' : 'Mostrar chave da API'}
-                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
               >
                 {showGeminiKey ? (
                   <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -566,26 +590,78 @@ export function SettingsView() {
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <button
                 type="submit"
-                disabled={geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
-                className="inline-flex min-h-[38px] items-center justify-center rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45"
+                disabled={savingGemini || geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45 sm:min-h-[38px]"
               >
-                Salvar chave
+                {savingGemini ? 'Salvando...' : 'Salvar chave'}
               </button>
               {geminiKey.deviceKey && (
                 <button
                   type="button"
-                  onClick={() => {
-                    geminiKey.removeKey();
-                    setGeminiDraft('');
-                    notify('Chave da API Gemini removida deste dispositivo.', 'neutral');
+                  disabled={savingGemini}
+                  onClick={async () => {
+                    if (savingGemini) return;
+                    setSavingGemini(true);
+                    try {
+                      geminiKey.removeKey();
+                      setGeminiDraft('');
+                      await syncEncryptedGeminiKey(null);
+                      notify('Chave da API Gemini removida deste dispositivo e da nuvem.', 'neutral');
+                    } finally {
+                      setSavingGemini(false);
+                    }
                   }}
-                  className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45 sm:min-h-[38px]"
                 >
                   Remover chave
                 </button>
               )}
             </div>
           </form>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5 text-xs">
+            <div className="flex items-start gap-2">
+              {vaultConfigured && isVaultUnlocked ? (
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" strokeWidth={1.75} />
+              ) : (
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--muted)]" strokeWidth={1.75} />
+              )}
+              <p className="leading-relaxed text-[var(--muted)]">
+                {!vaultConfigured
+                  ? 'Ative o cofre criptográfico (AES-256-GCM) para sincronizar sua chave Gemini entre dispositivos.'
+                  : !isVaultUnlocked
+                    ? encryptedGeminiKeyConfigured && !geminiKey.deviceKey
+                      ? 'Existe uma chave Gemini cifrada na sua conta. Desbloqueie o cofre para importá-la neste dispositivo.'
+                      : 'Cofre trancado. Desbloqueie para sincronizar ou atualizar a chave cifrada na nuvem.'
+                    : encryptedGeminiKeyConfigured
+                      ? 'Chave sincronizada com criptografia de ponta a ponta (AES-256-GCM) pelo cofre.'
+                      : 'Cofre desbloqueado. Ao salvar uma chave, ela será cifrada e sincronizada automaticamente.'}
+              </p>
+            </div>
+            {!vaultConfigured ? (
+              <button
+                type="button"
+                onClick={() => openVaultModal('setup')}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] sm:min-h-[34px]"
+              >
+                <Lock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Ativar cofre para sincronizar</span>
+              </button>
+            ) : !isVaultUnlocked ? (
+              <button
+                type="button"
+                onClick={() => openVaultModal('unlock')}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] sm:min-h-[34px]"
+              >
+                <Unlock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>
+                  {encryptedGeminiKeyConfigured && !geminiKey.deviceKey
+                    ? 'Desbloquear cofre e importar chave'
+                    : 'Desbloquear cofre para sincronizar'}
+                </span>
+              </button>
+            ) : null}
+          </div>
 
           <p className="text-[11px] leading-relaxed text-[var(--muted)]">
             Gere uma chave gratuita ou vinculada ao seu projeto em{' '}
@@ -597,7 +673,7 @@ export function SettingsView() {
             >
               Google AI Studio
             </a>
-            . A mesma chave funciona automaticamente no Anotaí e no módulo Financeiro.
+            . A mesma chave funciona automaticamente no Anotaí e no Painel Financeiro.
           </p>
         </div>
 
@@ -1146,7 +1222,7 @@ export function SettingsView() {
                 ))}
               </select>
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label htmlFor="rule-type" className="mb-1 block text-xs text-[var(--muted)]">
                 Sugerir tipo
               </label>
@@ -1157,29 +1233,9 @@ export function SettingsView() {
                 className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
               >
                 <option value="">Manter Entrada</option>
-                {(Object.keys(RECORD_TYPE_LABELS) as RecordType[])
-                  .filter((t) => t !== 'entrada')
-                  .map((t) => (
-                    <option key={t} value={t}>
-                      {RECORD_TYPE_LABELS[t]}
-                    </option>
-                  ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="rule-epi" className="mb-1 block text-xs text-[var(--muted)]">
-                Sugerir natureza
-              </label>
-              <select
-                id="rule-epi"
-                value={ruleEpistemic}
-                onChange={(e) => setRuleEpistemic(e.target.value as EpistemicType | '')}
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-              >
-                <option value="">Sem alteração</option>
-                {(Object.keys(EPISTEMIC_LABELS) as EpistemicType[]).map((k) => (
-                  <option key={k} value={k}>
-                    {EPISTEMIC_LABELS[k]}
+                {SELECTABLE_RECORD_TYPES.filter((t) => t !== 'entrada').map((t) => (
+                  <option key={t} value={t}>
+                    {RECORD_TYPE_LABELS[t]}
                   </option>
                 ))}
               </select>
@@ -1851,7 +1907,7 @@ function AdminRbacUsersSection({
       notify(
         nextRole === 'admin'
           ? 'Acesso completo liberado em workspace isolado para esta conta.'
-          : 'Conta restringida ao módulo Financeiro.',
+          : 'Conta restringida ao Painel Financeiro.',
         'ok'
       );
     } catch (err) {
@@ -1920,7 +1976,7 @@ function AdminRbacUsersSection({
         {profiles.length === 0 ? (
           <p className="text-xs text-[var(--muted)]">
             Nenhum perfil adicional carregado ainda. Assim que outra pessoa entrar com o Google, ela
-            receberá automaticamente o perfil restrito ao módulo Financeiro.
+            receberá automaticamente o perfil restrito ao Painel Financeiro.
           </p>
         ) : (
           <div className="divide-y divide-[var(--border)]">
@@ -1947,7 +2003,7 @@ function AdminRbacUsersSection({
                           : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
                       }`}
                     >
-                      {p.role === 'admin' ? 'Admin (Acesso total)' : 'Financeiro apenas'}
+                      {p.role === 'admin' ? 'Admin (Acesso total)' : 'Painel Financeiro apenas'}
                     </span>
                     {!isSelf && (
                       <button
@@ -1959,7 +2015,7 @@ function AdminRbacUsersSection({
                         {updatingUid === p.ownerUid
                           ? 'Salvando...'
                           : p.role === 'admin'
-                            ? 'Restringir ao Financeiro'
+                            ? 'Restringir ao Painel Financeiro'
                             : 'Liberar Anotaí isolado'}
                       </button>
                     )}

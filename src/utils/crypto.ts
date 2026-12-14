@@ -412,6 +412,44 @@ export async function decryptSensitivePayload(
   return JSON.parse(text) as SensitiveRecordPayload;
 }
 
+export async function encryptVaultSecret(
+  secret: string,
+  dek: CryptoKey
+): Promise<EncryptedEnvelope> {
+  const iv = randomBytes(AES_GCM_IV_BYTES);
+  const encoded = new TextEncoder().encode(JSON.stringify({ secret }));
+  const encrypted = await getCrypto().subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    dek,
+    encoded
+  );
+  return {
+    v: 1,
+    alg: 'AES-256-GCM',
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(encrypted)),
+  };
+}
+
+export async function decryptVaultSecret(
+  envelope: EncryptedEnvelope,
+  dek: CryptoKey
+): Promise<string> {
+  const iv = base64ToBytes(envelope.iv);
+  const ciphertext = base64ToBytes(envelope.ciphertext);
+  const decrypted = await getCrypto().subtle.decrypt(
+    { name: 'AES-GCM', iv },
+    dek,
+    ciphertext
+  );
+  const text = new TextDecoder().decode(decrypted);
+  const parsed = JSON.parse(text) as { secret?: unknown };
+  if (typeof parsed.secret !== 'string') {
+    throw new Error('Conteúdo cifrado inválido no cofre.');
+  }
+  return parsed.secret;
+}
+
 /**
  * Produces the storage-safe version of a record: sensitive records are stripped
  * of plaintext and carry only the AES-256-GCM envelope.

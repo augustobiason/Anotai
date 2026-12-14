@@ -7,6 +7,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { LifeArea, Project } from '../types/anotai';
@@ -99,7 +100,7 @@ export function FeaturedEditorModal({
               Editar &ldquo;Em destaque&rdquo;
             </h2>
             <p className="mt-0.5 text-xs text-[var(--muted)]">
-              Escolha quais projetos e áreas da vida ficam fixados no menu lateral.
+              Escolha quais projetos, áreas da vida ou módulos ficam fixados no menu lateral.
             </p>
           </div>
           <button
@@ -143,7 +144,12 @@ export function FeaturedEditorModal({
                       className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        {item.kind === 'area' && item.areaIcon ? (
+                        {item.kind === 'module' ? (
+                          <Wallet
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                            strokeWidth={1.75}
+                          />
+                        ) : item.kind === 'area' && item.areaIcon ? (
                           <AreaIcon
                             icon={item.areaIcon}
                             className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
@@ -213,6 +219,55 @@ export function FeaturedEditorModal({
               className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] py-2 pl-8 pr-3 text-xs text-[var(--foreground)] placeholder:text-[var(--muted-soft)]"
             />
           </div>
+
+          {/* Modules catalog */}
+          {(!q || normalize('painel financeiro').includes(q)) && (
+            <section className="space-y-2">
+              <h3 className="text-xs font-medium text-[var(--muted)]">Módulos</h3>
+              <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+                {(() => {
+                  const ref: FeaturedEntryRef = { kind: 'module', id: 'financeiro' };
+                  const isPinned = pinnedSet.has(featuredKey(ref));
+                  return (
+                    <li className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Wallet
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]"
+                          strokeWidth={1.75}
+                        />
+                        <span className="truncate font-medium text-[var(--foreground)]">
+                          Painel Financeiro
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => (isPinned ? onRemove(ref) : onAdd(ref))}
+                        aria-label={
+                          isPinned
+                            ? 'Remover "Painel Financeiro" dos destaques'
+                            : 'Adicionar "Painel Financeiro" aos destaques'
+                        }
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          isPinned
+                            ? 'border-[var(--border)] text-[var(--muted)] hover:border-[var(--status-alert)]/40 hover:text-[var(--status-alert)]'
+                            : 'border-[var(--border)] text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]'
+                        }`}
+                      >
+                        {isPinned ? (
+                          'Remover'
+                        ) : (
+                          <>
+                            <Plus className="h-3 w-3" strokeWidth={2} />
+                            Adicionar
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })()}
+              </ul>
+            </section>
+          )}
 
           {/* Projects catalog */}
           <section className="space-y-2">

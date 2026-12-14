@@ -40,6 +40,7 @@
         "aiAutonomyLevel": { "type": "integer", "enum": [1, 2, 3, 4] },
         "hasVault": { "type": "boolean" },
         "vaultMetadata": { "type": "object", "description": "Optional AES-256-GCM PBKDF2 wrapped-key metadata or null." },
+        "encryptedGeminiKey": { "type": "object", "description": "Optional AES-256-GCM encrypted Gemini API key envelope wrapped with user Vault DEK or null." },
         "dashboardConfig": { "type": "array", "description": "Ordered dashboard block visibility (max 20 entries)." },
         "alertPreferences": { "type": "object" },
         "financeHookConfig": { "type": "object" },
@@ -47,7 +48,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "aiAutonomyLevel", "hasVault", "vaultMetadata", "dashboardConfig", "alertPreferences", "financeHookConfig", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "aiAutonomyLevel", "hasVault", "vaultMetadata", "encryptedGeminiKey", "dashboardConfig", "alertPreferences", "financeHookConfig", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudRecord": {
       "title": "CloudRecord",
@@ -186,8 +187,9 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 160 },
         "description": { "type": "string", "maxLength": 1000 },
         "areaId": { "type": "string", "maxLength": 128 },
-        "cadence": { "type": "string", "enum": ["diario", "semanal"] },
+        "cadence": { "type": "string", "enum": ["diario", "semanal", "dias_especificos"] },
         "targetPerWeek": { "type": "integer" },
+        "daysOfWeek": { "type": "array", "description": "Weekday indices (0=Sun..6=Sat) when cadence is dias_especificos." },
         "preferredPeriod": { "type": "string", "enum": ["manha", "tarde", "noite", "qualquer"] },
         "paused": { "type": "boolean" },
         "archived": { "type": "boolean" },
@@ -196,7 +198,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "id", "name", "description", "areaId", "cadence", "targetPerWeek", "preferredPeriod", "paused", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "id", "name", "description", "areaId", "cadence", "targetPerWeek", "daysOfWeek", "preferredPeriod", "paused", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudHabitLog": {
       "title": "CloudHabitLog",
@@ -565,6 +567,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "coupleId", "name", "normalizedName", "categoryId", "categoryName", "isShared", "usageCount", "lastAddedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "ShoppingList": {
+      "title": "ShoppingList",
+      "description": "Named shopping list with couple-shared or private individual scope.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isShared": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "coupleId", "name", "isShared", "isDefault", "sortOrder", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "ShoppingListItem": {
+      "title": "ShoppingListItem",
+      "description": "Checklist shopping item stored inside shopping_lists/{listId}/items without prices or ledger links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "normalizedName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isShared": { "type": "boolean" },
+        "checked": { "type": "boolean" },
+        "checkedByUid": { "type": "string", "maxLength": 128 },
+        "checkedAt": { "type": "string", "maxLength": 40 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listId", "ownerUid", "coupleId", "name", "normalizedName", "categoryId", "categoryName", "isShared", "checked", "checkedByUid", "checkedAt", "addedByUid", "addedByName", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -672,17 +720,33 @@
       "schema": { "$ref": "#/entities/ShoppingCatalogEntry" },
       "description": "Private individual frequent shopping suggestions isolated per user."
     },
+    "/users/{userId}/shopping_lists/{listId}": {
+      "schema": { "$ref": "#/entities/ShoppingList" },
+      "description": "Private individual shopping lists isolated per user."
+    },
+    "/users/{userId}/shopping_lists/{listId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingListItem" },
+      "description": "Private individual shopping checklist items grouped inside a shopping list."
+    },
     "/shared_finances/{coupleId}/shopping_categories/{categoryId}": {
       "schema": { "$ref": "#/entities/ShoppingCategory" },
       "description": "Couple-shared shopping list categories accessible to space members."
     },
     "/shared_finances/{coupleId}/shopping_items/{itemId}": {
       "schema": { "$ref": "#/entities/ShoppingItem" },
-      "description": "Couple-shared shopping list checklist items synchronized between space members."
+      "description": "Legacy couple-shared shopping list checklist items synchronized between space members."
     },
     "/shared_finances/{coupleId}/shopping_catalog/{catalogId}": {
       "schema": { "$ref": "#/entities/ShoppingCatalogEntry" },
       "description": "Couple-shared frequent shopping suggestions synchronized between space members."
+    },
+    "/shared_finances/{coupleId}/shopping_lists/{listId}": {
+      "schema": { "$ref": "#/entities/ShoppingList" },
+      "description": "Couple-shared shopping lists synchronized between space members."
+    },
+    "/shared_finances/{coupleId}/shopping_lists/{listId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingListItem" },
+      "description": "Couple-shared shopping checklist items grouped inside a shared shopping list."
     }
   }
 }

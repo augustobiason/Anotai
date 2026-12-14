@@ -7,5 +7,6 @@
   "messagingSenderId": "204046911396",
   "measurementId": "",
   "oAuthClientId": "204046911396-j83ceos54p761kv9bu7qjgaanojhv7hm.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-anotafinanceiro-2266cac6-8996-47db-ada2-c2863bebaf8b"
 }

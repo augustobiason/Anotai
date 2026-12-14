@@ -12,6 +12,7 @@ import type {
   RecordType,
 } from '../types/anotai';
 import { cosineSimilarity, scoreToMatchTier, type SanitizedAiRecord } from '../utils/aiPrivacy';
+import { normalizeRecordType } from '../utils/domain';
 import {
   getResolvedGeminiApiKey,
   hasGeminiApiKey,
@@ -104,6 +105,7 @@ interface NormalizedRecord {
 }
 
 const VALID_TRIAGE_TYPES = new Set<AiTriageSuggestion['recordType']>([
+  'tarefa',
   'acao',
   'ideia',
   'nota',
@@ -135,8 +137,9 @@ const VALID_RADAR_EPISTEMIC = new Set<AiRadarCandidate['epistemicType']>([
   'hipotese',
   'proposta',
 ]);
-const VALID_DRAFT_KINDS = new Set(['nota', 'acao', 'decisao', 'oportunidade', 'ideia']);
+const VALID_DRAFT_KINDS = new Set(['nota', 'tarefa', 'referencia', 'acao', 'decisao', 'oportunidade', 'ideia']);
 const VALID_CONVERT_TYPES = new Set<AiRadarCandidate['suggestedRecordType']>([
+  'tarefa',
   'acao',
   'ideia',
   'nota',
@@ -371,7 +374,7 @@ export async function requestAiTriage(payload: {
             properties: {
               recordType: {
                 type: Type.STRING,
-                description: 'Um de: acao, ideia, nota, referencia, decisao, oportunidade, compromisso',
+                description: 'Um de: tarefa, nota, referencia',
               },
               areaId: {
                 type: Type.STRING,
@@ -436,7 +439,9 @@ export async function requestAiTriage(payload: {
         : null;
 
     return {
-      recordType: VALID_TRIAGE_TYPES.has(rawType) ? rawType : 'nota',
+      recordType: normalizeRecordType(
+        VALID_TRIAGE_TYPES.has(rawType) ? rawType : 'nota'
+      ) as AiTriageSuggestion['recordType'],
       areaId,
       projectId,
       frontName,
@@ -693,7 +698,7 @@ export async function requestAiAssist(payload: {
                   properties: {
                     kind: {
                       type: Type.STRING,
-                      description: 'Um de: nota, acao, decisao, oportunidade, ideia',
+                      description: 'Um de: tarefa, nota, referencia',
                     },
                     title: { type: Type.STRING },
                     content: { type: Type.STRING },
@@ -768,7 +773,9 @@ export async function requestAiAssist(payload: {
             : null;
         const ep = cleanStr(d.epistemicType, 24);
         return {
-          kind: (VALID_DRAFT_KINDS.has(kind) ? kind : 'nota') as AiAssistStructuredResponse['draftActions'][number]['kind'],
+          kind: normalizeRecordType(
+            VALID_DRAFT_KINDS.has(kind) ? kind : 'nota'
+          ) as AiAssistStructuredResponse['draftActions'][number]['kind'],
           title: cleanStr(d.title, 140),
           content: cleanStr(d.content, 900),
           areaId:
@@ -893,7 +900,7 @@ export async function requestAiRadarSuggestions(payload: {
                     projectId: { type: Type.STRING },
                     suggestedRecordType: {
                       type: Type.STRING,
-                      description: 'Um de: acao, ideia, nota, referencia, decisao, oportunidade',
+                      description: 'Um de: tarefa, nota, referencia',
                     },
                   },
                   required: [
@@ -947,7 +954,9 @@ export async function requestAiRadarSuggestions(payload: {
             typeof it.projectId === 'string' && validProjectIds.has(it.projectId)
               ? it.projectId
               : null,
-          suggestedRecordType: VALID_CONVERT_TYPES.has(sugType) ? sugType : 'ideia',
+          suggestedRecordType: normalizeRecordType(
+            VALID_CONVERT_TYPES.has(sugType) ? sugType : 'nota'
+          ) as AiRadarCandidate['suggestedRecordType'],
         };
       })
       .filter((it) => it.title.length > 0 && it.summary.length > 0)

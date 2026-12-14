@@ -44,7 +44,6 @@ import {
 } from '../../services/googleFinanceWorkspace';
 import { DriveBackupPreviewModal } from './DriveBackupPreviewModal';
 import { TabularImportPanel } from './TabularImportPanel';
-import { FinanceTipsStrip } from '../FinanceTipCard';
 import {
   allCatsOf,
   applyRule,
@@ -1205,8 +1204,6 @@ export const EntryModal: React.FC<EntryModalProps> = ({
               )}
             </div>
           )}
-
-          <FinanceTipsStrip tipIds={['financeiro-lancamento-contas', 'financeiro-escopo']} />
         </div>
       </div>
 

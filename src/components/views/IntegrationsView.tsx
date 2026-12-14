@@ -54,6 +54,7 @@ import {
   type GmailMessageParsed,
   type GoogleCalendarEventItem,
 } from '../../utils/googleWorkspace';
+import { isTaskRecordType } from '../../utils/domain';
 import { formatBytes, formatDateTime, formatShortDate, toYmd } from '../../utils/format';
 import { GoogleCalendarSelector } from '../GoogleCalendarSelector';
 import { GoogleSignInButton } from '../GoogleSignInButton';
@@ -79,8 +80,8 @@ const CONFLICT_FIELD_LABELS: Record<'title' | 'date' | 'time', string> = {
 const GMAIL_DESTINATION_TYPES: RecordType[] = [
   'entrada',
   'referencia',
-  'oportunidade',
   'nota',
+  'tarefa',
 ];
 
 const GMAIL_QUERY_HINTS = [
@@ -257,7 +258,8 @@ export function IntegrationsView() {
       records
         .filter(
           (r) =>
-            r.recordType === 'compromisso' &&
+            isTaskRecordType(r.recordType) &&
+            !r.isFlexible &&
             r.status !== 'arquivado' &&
             r.archivedAt === null
         )
@@ -441,7 +443,7 @@ export function IntegrationsView() {
     setBusyAction(`import-ev-${ev.id}`);
     try {
       const created = await createRecord({
-        recordType: 'compromisso',
+        recordType: 'tarefa',
         title,
         content: contentParts.join('\n\n'),
         areaIds: chosenAreaIds,
@@ -818,7 +820,7 @@ export function IntegrationsView() {
 
       for (const hit of selectedDates) {
         await createRecord({
-          recordType: gmailDateRecordType,
+          recordType: 'tarefa',
           title: `${gmailSelectedFull.subject} (${formatShortDate(hit.ymd)})`,
           content: `Data extraída do e-mail de ${gmailSelectedFull.from} (trecho: "${hit.matchedText}").\n\nRegistro principal: ${mainRecord.title}`,
           areaIds: chosenAreaIds,
@@ -1366,8 +1368,8 @@ export function IntegrationsView() {
 
             {localCommitments.length === 0 ? (
               <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-6 text-sm text-[var(--muted)]">
-                Nenhum compromisso fixo ativo no Anotaí. Crie compromissos em Rotina ou pela
-                Captura rápida.
+                Nenhum compromisso com horário fixo ativo no Anotaí. Crie tarefas fixas em
+                Tarefas e hábitos ou pela Captura rápida.
               </div>
             ) : (
               <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)]">

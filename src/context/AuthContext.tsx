@@ -110,15 +110,38 @@ function clearCachedProfile(uid: string): void {
 
 function isOfflineNetworkError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
-  const code = 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const code = 'code' in err ? String((err as { code?: unknown }).code).toLowerCase() : '';
   const msg = 'message' in err ? String((err as { message?: unknown }).message).toLowerCase() : '';
   return (
     code === 'unavailable' ||
     code === 'failed-precondition' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'cancelled' ||
     msg.includes('offline') ||
     msg.includes('network') ||
-    msg.includes('failed to fetch')
+    msg.includes('failed to fetch') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out')
   );
+}
+
+async function withSoftTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => {
+          reject(new Error('Firestore request timeout (client offline fallback)'));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+    }
+  }
 }
 
 function friendlyAuthError(err: unknown): string {
@@ -210,7 +233,7 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
   const profileRef = doc(db, 'users', userSummary.uid);
 
   try {
-    const snap = await getDoc(profileRef);
+    const snap = await withSoftTimeout(getDoc(profileRef), 6000);
     const defaultRole = resolveDefaultRoleForUser(userSummary.email, userSummary.emailVerified);
     const safeDisplayName = (userSummary.displayName || 'Conta pessoal').slice(0, 120);
     const safeEmail = (userSummary.email || '').trim().slice(0, 254);
@@ -220,22 +243,25 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
       const nowClientIso = new Date().toISOString();
       if (userSummary.emailVerified) {
         try {
-          await setDoc(profileRef, {
-            ownerUid: userSummary.uid,
-            email: safeEmail,
-            displayName: safeDisplayName,
-            role: defaultRole,
-            modules,
-            lastDeviceId: '',
-            lastDeviceLabel: 'Este dispositivo',
-            schemaVersion: 7,
-            lastSyncedClientAt: nowClientIso,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          await withSoftTimeout(
+            setDoc(profileRef, {
+              ownerUid: userSummary.uid,
+              email: safeEmail,
+              displayName: safeDisplayName,
+              role: defaultRole,
+              modules,
+              lastDeviceId: '',
+              lastDeviceLabel: 'Este dispositivo',
+              schemaVersion: 7,
+              lastSyncedClientAt: nowClientIso,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }),
+            5000
+          );
         } catch (writeErr) {
           if (!isOfflineNetworkError(writeErr)) {
-            handleFirestoreError(writeErr, OperationType.CREATE, profilePath);
+            console.warn('[Anotaí] Falha não-bloqueante ao criar users/{uid}:', writeErr);
           }
         }
       }
@@ -260,18 +286,21 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
     const resolvedRole: UserRole = hasValidRole ? rawRole : defaultRole;
     const resolvedModules = sanitizeModulesForRole(resolvedRole, data.modules);
 
-    // One-time legacy migration when existing root doc lacks role/modules/email
+    // One-time legacy migration when existing root doc lacks role/modules/email (non-blocking)
     if ((!hasValidRole || !data.email || !Array.isArray(data.modules)) && userSummary.emailVerified) {
       try {
-        await updateDoc(profileRef, {
-          email: safeEmail || String(data.email ?? ''),
-          role: resolvedRole,
-          modules: resolvedModules,
-          updatedAt: serverTimestamp(),
-        });
+        await withSoftTimeout(
+          updateDoc(profileRef, {
+            email: safeEmail || String(data.email ?? ''),
+            role: resolvedRole,
+            modules: resolvedModules,
+            updatedAt: serverTimestamp(),
+          }),
+          5000
+        );
       } catch (upgradeErr) {
         if (!isOfflineNetworkError(upgradeErr)) {
-          handleFirestoreError(upgradeErr, OperationType.UPDATE, profilePath);
+          console.warn('[Anotaí] Falha não-bloqueante ao migrar users/{uid}:', upgradeErr);
         }
       }
     }
@@ -297,17 +326,12 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
     writeCachedProfile(loaded);
     return loaded;
   } catch (err) {
-    if (isOfflineNetworkError(err)) {
-      const offlineProfile = cached ?? buildFallbackProfile(userSummary);
-      writeCachedProfile(offlineProfile);
-      return offlineProfile;
+    if (!isOfflineNetworkError(err)) {
+      console.warn(`[Anotaí] Fallback local para ${profilePath}:`, err);
     }
-    try {
-      handleFirestoreError(err, OperationType.GET, profilePath);
-    } catch {
-      // Keep UI functional using cached or safe minimal profile if Firestore read failed unexpectedly
-    }
-    return cached ?? buildFallbackProfile(userSummary);
+    const fallbackProfile = cached ?? buildFallbackProfile(userSummary);
+    writeCachedProfile(fallbackProfile);
+    return fallbackProfile;
   }
 }
 

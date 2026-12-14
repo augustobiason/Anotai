@@ -19,6 +19,7 @@ import {
   EPISTEMIC_LABELS,
   PRIVACY_LABELS,
   RECORD_TYPE_LABELS,
+  SELECTABLE_RECORD_TYPES,
 } from '../../types/anotai';
 import { extractUniqueTags, filterRecords, isSafeUrl } from '../../utils/domain';
 import { formatShortDate } from '../../utils/format';
@@ -206,7 +207,7 @@ export function LibraryView() {
             className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-xs"
           >
             <option value="todos">Todos os tipos</option>
-            {(Object.keys(RECORD_TYPE_LABELS) as RecordType[]).map((t) => (
+            {SELECTABLE_RECORD_TYPES.map((t) => (
               <option key={t} value={t}>
                 {RECORD_TYPE_LABELS[t]}
               </option>

@@ -66,7 +66,7 @@ export function RoleGuard({
             Redirecionando para área autorizada
           </p>
           <p className="text-xs leading-relaxed text-[var(--muted)]">
-            Seu perfil possui acesso exclusivo ao módulo Financeiro.
+            Seu perfil possui acesso exclusivo ao Painel Financeiro.
           </p>
         </div>
       </div>

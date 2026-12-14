@@ -18,12 +18,15 @@ import type {
   AlertPreferences,
   AnotaiBackupPayload,
   DashboardBlockConfig,
+  EncryptedEnvelope,
   FinanceHookConfig,
   VaultMetadata,
 } from '../types/anotai';
 import {
   canUploadRecordToCloud,
   canUploadVersionToCloud,
+  cleanEncryptedEnvelope,
+  cleanVaultMetadata,
   deserializeAreaFromCloud,
   deserializeExternalRefFromCloud,
   deserializeFinanceSnapshotFromCloud,
@@ -80,6 +83,7 @@ export interface PullCloudResult {
   lastSyncedClientAt: string | null;
   lastDeviceLabel: string | null;
   aiAutonomyLevel: AiAutonomyLevel | null;
+  encryptedGeminiKey: EncryptedEnvelope | null;
   payload: AnotaiBackupPayload | null;
   remoteIndex: RemoteUpdatedIndex;
 }
@@ -137,6 +141,7 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
       lastSyncedClientAt: null,
       lastDeviceLabel: null,
       aiAutonomyLevel: null,
+      encryptedGeminiKey: null,
       payload: null,
       remoteIndex: emptyRemoteIndex(),
     };
@@ -155,6 +160,7 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
       lastSyncedClientAt: null,
       lastDeviceLabel: null,
       aiAutonomyLevel: null,
+      encryptedGeminiKey: null,
       payload: null,
       remoteIndex: emptyRemoteIndex(),
     };
@@ -260,6 +266,7 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
   const level = configData?.aiAutonomyLevel;
   const aiAutonomyLevel: AiAutonomyLevel | null =
     level === 1 || level === 2 || level === 3 || level === 4 ? level : null;
+  const encryptedGeminiKey = cleanEncryptedEnvelope(configData?.encryptedGeminiKey);
 
   return {
     exists: true,
@@ -268,6 +275,7 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
     lastDeviceLabel:
       typeof rootData.lastDeviceLabel === 'string' ? rootData.lastDeviceLabel : null,
     aiAutonomyLevel,
+    encryptedGeminiKey,
     payload,
     remoteIndex: idx,
   };
@@ -303,6 +311,7 @@ export async function pushCloudWorkspace(params: {
   deviceId: string;
   deviceLabel: string;
   aiAutonomyLevel: AiAutonomyLevel;
+  encryptedGeminiKey?: EncryptedEnvelope | null;
   payload: AnotaiBackupPayload;
   remoteIndex: RemoteUpdatedIndex;
   rootExists: boolean;
@@ -318,6 +327,7 @@ export async function pushCloudWorkspace(params: {
     deviceId,
     deviceLabel,
     aiAutonomyLevel,
+    encryptedGeminiKey,
     payload,
     remoteIndex,
     rootExists,
@@ -408,6 +418,7 @@ export async function pushCloudWorkspace(params: {
     ownerUid: uid,
     aiAutonomyLevel,
     vaultMetadata: payload.vaultMetadata ?? null,
+    encryptedGeminiKey: encryptedGeminiKey ?? null,
     dashboardConfig: payload.dashboardConfig ?? [],
     alertPreferences: payload.alertPreferences as AlertPreferences,
     financeHookConfig: payload.financeHookConfig as FinanceHookConfig,
@@ -658,3 +669,75 @@ export async function pushCloudWorkspace(params: {
     syncedAt,
   };
 }
+
+export async function pullConfigMainVaultAndGemini(uid: string): Promise<{
+  exists: boolean;
+  vaultMetadata: VaultMetadata | null;
+  encryptedGeminiKey: EncryptedEnvelope | null;
+}> {
+  if (isSandboxSessionActive() || uid === SANDBOX_TEST_UID) {
+    return { exists: false, vaultMetadata: null, encryptedGeminiKey: null };
+  }
+  const configPath = `users/${uid}/config/main`;
+  try {
+    const cfgSnap = await getDoc(doc(db, 'users', uid, 'config', 'main'));
+    if (!cfgSnap.exists()) {
+      return { exists: false, vaultMetadata: null, encryptedGeminiKey: null };
+    }
+    const data = cfgSnap.data();
+    return {
+      exists: true,
+      vaultMetadata: cleanVaultMetadata(data?.vaultMetadata as VaultMetadata | null),
+      encryptedGeminiKey: cleanEncryptedEnvelope(data?.encryptedGeminiKey),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, configPath);
+  }
+}
+
+export async function pushConfigMainVaultAndGemini(params: {
+  uid: string;
+  aiAutonomyLevel: AiAutonomyLevel;
+  vaultMetadata: VaultMetadata | null;
+  encryptedGeminiKey: EncryptedEnvelope | null;
+  dashboardConfig: DashboardBlockConfig[];
+  alertPreferences: AlertPreferences;
+  financeHookConfig: FinanceHookConfig;
+}): Promise<void> {
+  const { uid } = params;
+  if (isSandboxSessionActive() || uid === SANDBOX_TEST_UID) return;
+  const configPath = `users/${uid}/config/main`;
+  const configRef = doc(db, 'users', uid, 'config', 'main');
+  const syncedAt = new Date().toISOString();
+  const configBody = serializeWorkspaceConfigForCloud({
+    ownerUid: uid,
+    aiAutonomyLevel: params.aiAutonomyLevel,
+    vaultMetadata: params.vaultMetadata,
+    encryptedGeminiKey: params.encryptedGeminiKey,
+    dashboardConfig: params.dashboardConfig,
+    alertPreferences: params.alertPreferences,
+    financeHookConfig: params.financeHookConfig,
+    clientUpdatedAt: syncedAt,
+  });
+  try {
+    const cfgSnap = await getDoc(configRef);
+    if (!cfgSnap.exists()) {
+      await setDoc(configRef, {
+        ...configBody,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(configRef, {
+        hasVault: configBody.hasVault,
+        vaultMetadata: configBody.vaultMetadata,
+        encryptedGeminiKey: configBody.encryptedGeminiKey,
+        clientUpdatedAt: syncedAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, configPath);
+  }
+}
+

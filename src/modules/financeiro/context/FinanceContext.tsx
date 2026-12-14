@@ -1058,7 +1058,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const restoreFinanceTips = useCallback(() => {
     restoreModuleTips('financeiro');
-    showToast('Dicas do Financeiro restauradas.');
+    showToast('Dicas do Painel Financeiro restauradas.');
   }, [restoreModuleTips, showToast]);
 
   const dbName =

@@ -182,10 +182,10 @@ function AnotaiShell() {
           <GlobalSearchModal />
           <RecordDetailDrawer />
           <AiAssistantDrawer />
-          <VaultModal />
           <ConflictResolverModal />
         </>
       )}
+      {hasWorkspaceAccess && !isLoading && <VaultModal />}
     </Layout>
   );
 }

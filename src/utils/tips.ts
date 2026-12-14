@@ -16,6 +16,7 @@ export interface ContextualTip {
   actionLabel?: string;
   targetModule?: ModuleId;
   roleScope?: TipRoleScope;
+  subroutes?: string[];
 }
 
 export const ALL_MODULE_IDS: ModuleId[] = [
@@ -63,7 +64,7 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     module: 'entrada',
     kind: 'dica',
     title: 'Entrada é passagem, não arquivo',
-    body: 'Passe por aqui em poucos minutos por dia para transformar cada item em Nota, Ação, Ideia, Decisão ou Oportunidade e vinculá-lo a uma área ou projeto.',
+    body: 'Passe por aqui em poucos minutos por dia para transformar cada item em Tarefa, Nota ou Referência e vinculá-lo a uma área ou projeto.',
   },
   {
     id: 'entrada-sensivel',
@@ -122,30 +123,30 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     module: 'projetos',
     kind: 'atencao',
     title: 'Separe fato, opinião e hipótese',
-    body: 'Em projetos editoriais ou de pesquisa, classifique o registro como Fato comprovado, Interpretação, Hipótese ou Proposta para não misturar apuração com suposição.',
+    body: 'Em projetos editoriais ou de pesquisa, peça ao Assistente IA para sinalizar se um registro traz fato comprovado, interpretação, hipótese ou proposta, sem misturar apuração com suposição.',
   },
 
-  // Rotina e hábitos
+  // Tarefas e hábitos
   {
     id: 'rotina-sem-culpa',
     module: 'rotina',
     kind: 'dica',
-    title: 'Atividades flexíveis nunca viram "atrasadas"',
-    body: 'Use Compromisso fixo apenas para o que tem hora marcada. O restante pode ser Atividade flexível: se o dia apertar, você decide com calma o que trazer para hoje.',
+    title: 'Tarefas flexíveis nunca viram "atrasadas"',
+    body: 'Marque Horário fixo apenas para compromissos com hora definida. O restante fica em Tarefas de hoje como tarefa flexível — incluindo tarefas que duram vários dias.',
   },
   {
     id: 'rotina-calendario',
     module: 'rotina',
     kind: 'dica',
     title: 'Explore o calendário em 4 escalas',
-    body: 'Na aba Calendário, alterne entre Semana, 2 semanas, Mês e Ano. Clique em qualquer dia para marcar hábitos ou incluir uma atividade diretamente naquela data.',
+    body: 'Na aba Calendário de Tarefas e hábitos, alterne entre Semana, 2 semanas, Mês e Ano. Clique em qualquer dia para marcar hábitos ou incluir uma tarefa nessa data.',
   },
   {
     id: 'rotina-habitos-pausa',
     module: 'rotina',
     kind: 'atencao',
     title: 'Pause hábitos sem penalidade',
-    body: 'Em semanas atípicas ou viagens, use o botão Pausar no hábito. A contagem foca em frequência real (7 e 30 dias), sem zerar sua evolução por um dia fora.',
+    body: 'Em semanas atípicas ou viagens, use o botão Pausar em Hábitos e rotina. A contagem foca em frequência real (7 e 30 dias), sem zerar sua evolução por um dia fora.',
   },
 
   // Biblioteca
@@ -212,11 +213,12 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     body: 'Registre somente indicadores resumidos do mês (status, taxa de poupança ou reserva). Valores monetários ficam ocultos por padrão nas exportações em Markdown.',
   },
 
-  // Financeiro
+  // Financeiro (Painel Financeiro)
   {
     id: 'financeiro-escopo',
     module: 'financeiro',
     kind: 'dica',
+    subroutes: ['/financeiro', '/financeiro/lancamentos', '/financeiro/metas'],
     title: 'Escopo: Individual vs. Compartilhado',
     body: 'Lançamentos marcados como Compartilhado (ex.: cartão dividido ou contas da casa) ficam visíveis para ambos os membros vinculados; lançamentos Individuais permanecem restritos exclusivamente à sua conta.',
   },
@@ -224,21 +226,40 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     id: 'financeiro-lancamento-contas',
     module: 'financeiro',
     kind: 'dica',
+    subroutes: ['/financeiro', '/financeiro/lancamentos'],
     title: 'Lançamento rápido e contas',
     body: 'Registre entradas, saídas ou investimentos em Novo lançamento e selecione a conta ou cartão correto (ex.: BB, Santander, Nubank Compartilhado ou VR/VA) para manter o saldo real atualizado.',
+  },
+  {
+    id: 'financeiro-compras-listas',
+    module: 'financeiro',
+    kind: 'dica',
+    subroutes: ['/financeiro/compras'],
+    title: 'Listas compartilhadas e privadas',
+    body: 'Alterne entre múltiplas listas para o casal ou só suas. Os itens funcionam apenas como checklist de previsão, sem valores monetários nem impacto no saldo financeiro.',
   },
   {
     id: 'financeiro-regras-tags',
     module: 'financeiro',
     kind: 'dica',
+    subroutes: ['/financeiro/lancamentos', '/financeiro/configuracoes', '/financeiro/insights'],
     title: 'Regras automáticas e tags',
     body: 'Configure regras por palavra-chave para categorizar ou adicionar #tags automaticamente a lançamentos recorrentes e reaplicar em todo o extrato quando precisar.',
+  },
+  {
+    id: 'financeiro-ia-extrato',
+    module: 'financeiro',
+    kind: 'dica',
+    subroutes: ['/financeiro/ia', '/financeiro/configuracoes'],
+    title: 'Consultas inteligentes sob demanda',
+    body: 'No Assistente de IA, analise gastos por categoria, parcelamentos e tendências do período selecionado. Sua chave Gemini pode sincronizar criptografada com o cofre.',
   },
   {
     id: 'financeiro-fechamento-revisoes',
     module: 'financeiro',
     kind: 'dica',
     roleScope: 'admin',
+    subroutes: ['/financeiro', '/financeiro/comparativo'],
     title: 'Fechamento e Revisões do Anotaí',
     body: 'Os dados consolidados neste painel alimentam automaticamente o resumo financeiro nas Revisões semanais e mensais do Anotaí, mantendo seus fechamentos sincronizados.',
   },
@@ -280,6 +301,42 @@ export function getVisibleTipsForModule(
 /** Returns all tips authored for a given module regardless of dismissal. */
 export function getAllTipsForModule(module: ModuleId, role: UserRole = 'admin'): ContextualTip[] {
   return CONTEXTUAL_TIPS.filter((tip) => tip.module === module && isTipAllowedForRole(tip, role));
+}
+
+function matchesFinanceSubroute(tip: ContextualTip, normalizedSubroute: string): boolean {
+  if (!tip.subroutes || tip.subroutes.length === 0) return true;
+  return tip.subroutes.includes(normalizedSubroute);
+}
+
+/** Returns Painel Financeiro tips scoped to a subroute and role (un-dismissed). */
+export function getFinanceTipsForSubroute(
+  subroute: string,
+  dismissedIds: ReadonlySet<string> | string[],
+  role: UserRole = 'admin'
+): ContextualTip[] {
+  const normalized = subroute.replace(/\/+$/, '') || '/financeiro';
+  const dismissed = dismissedIds instanceof Set ? dismissedIds : new Set(dismissedIds);
+  return CONTEXTUAL_TIPS.filter(
+    (tip) =>
+      tip.module === 'financeiro' &&
+      isTipAllowedForRole(tip, role) &&
+      matchesFinanceSubroute(tip, normalized) &&
+      !dismissed.has(tip.id)
+  );
+}
+
+/** Returns all Painel Financeiro tips scoped to a subroute and role. */
+export function getAllFinanceTipsForSubroute(
+  subroute: string,
+  role: UserRole = 'admin'
+): ContextualTip[] {
+  const normalized = subroute.replace(/\/+$/, '') || '/financeiro';
+  return CONTEXTUAL_TIPS.filter(
+    (tip) =>
+      tip.module === 'financeiro' &&
+      isTipAllowedForRole(tip, role) &&
+      matchesFinanceSubroute(tip, normalized)
+  );
 }
 
 /** Steps safely forward/backward through a list of tips without out-of-range indexes. */

@@ -28,6 +28,7 @@ import { useFinance } from '../context/FinanceContext';
 import type { AnalysisPeriod } from '../types/finance';
 import { smartDefaultAP } from '../utils/analytics';
 import { AnalysisPeriodNotice, AnalysisPeriodPopover } from './AnalysisPeriodPopover';
+import { FinanceTipsPopup } from './FinanceTipCard';
 
 export interface FinanceOutletContext {
   ap: AnalysisPeriod;
@@ -536,7 +537,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between">
-              <span className="font-display text-base font-semibold">Menu Financeiro</span>
+              <span className="font-display text-base font-semibold">Menu Painel Financeiro</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -652,6 +653,12 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
           </div>
         </div>
       )}
+
+      <FinanceTipsPopup
+        currentPath={currentPath}
+        pageTitle={pageTitle}
+        sidebarCollapsed={sidebarCollapsed}
+      />
 
       {/* Global Toast */}
       {toast && (

@@ -1,6 +1,7 @@
 import type {
   AlertPreferences,
   AutoRule,
+  CanonicalRecordType,
   EpistemicType,
   Habit,
   HabitLog,
@@ -19,6 +20,85 @@ import {
   RECORD_TYPE_LABELS,
 } from '../types/anotai';
 import { formatShortDate, parseFlexibleDate, shiftYmd } from './format';
+
+export function normalizeRecordType(rawType: RecordType | string | null | undefined): CanonicalRecordType {
+  switch (rawType) {
+    case 'entrada':
+      return 'entrada';
+    case 'tarefa':
+    case 'acao':
+    case 'compromisso':
+      return 'tarefa';
+    case 'referencia':
+      return 'referencia';
+    case 'nota':
+    case 'ideia':
+    case 'decisao':
+    case 'oportunidade':
+    default:
+      return 'nota';
+  }
+}
+
+export function isTaskRecordType(rawType: RecordType | string | null | undefined): boolean {
+  return rawType === 'tarefa' || rawType === 'acao' || rawType === 'compromisso';
+}
+
+export function getTaskEffectiveRange(
+  rec: Pick<KnowledgeRecord, 'scheduledDate' | 'startDate' | 'endDate'>
+): { start: string; end: string } | null {
+  const s = rec.startDate && rec.startDate.length >= 10 ? rec.startDate.slice(0, 10) : null;
+  const e = rec.endDate && rec.endDate.length >= 10 ? rec.endDate.slice(0, 10) : null;
+  const sched = rec.scheduledDate && rec.scheduledDate.length >= 10 ? rec.scheduledDate.slice(0, 10) : null;
+
+  if (s && e) {
+    return s <= e ? { start: s, end: e } : { start: e, end: s };
+  }
+  if (s && !e) {
+    if (sched && sched > s) return { start: s, end: sched };
+    return { start: s, end: s };
+  }
+  if (!s && e) {
+    if (sched && sched <= e) return { start: sched, end: e };
+    return { start: e, end: e };
+  }
+  if (sched) {
+    return { start: sched, end: sched };
+  }
+  return null;
+}
+
+export function isTaskActiveOnDate(
+  rec: Pick<KnowledgeRecord, 'scheduledDate' | 'startDate' | 'endDate'>,
+  ymd: string
+): boolean {
+  const range = getTaskEffectiveRange(rec);
+  if (!range || !ymd) return false;
+  return ymd >= range.start && ymd <= range.end;
+}
+
+function diffYmdDays(startYmd: string, endYmd: string): number {
+  const [y1, m1, d1] = startYmd.split('-').map(Number);
+  const [y2, m2, d2] = endYmd.split('-').map(Number);
+  const t1 = Date.UTC(y1 || 2026, (m1 || 1) - 1, d1 || 1);
+  const t2 = Date.UTC(y2 || 2026, (m2 || 1) - 1, d2 || 1);
+  return Math.round((t2 - t1) / 86_400_000);
+}
+
+export function formatTaskPeriodBadge(
+  rec: Pick<KnowledgeRecord, 'scheduledDate' | 'startDate' | 'endDate'>,
+  refYmd: string,
+  now: Date = new Date()
+): string | null {
+  const range = getTaskEffectiveRange(rec);
+  if (!range || range.start === range.end) return null;
+  const totalDays = Math.max(1, diffYmdDays(range.start, range.end) + 1);
+  if (refYmd >= range.start && refYmd <= range.end) {
+    const currentDay = Math.max(1, Math.min(totalDays, diffYmdDays(range.start, refYmd) + 1));
+    return `Dia ${currentDay}/${totalDays} · Até ${formatShortDate(range.end, now)}`;
+  }
+  return `${formatShortDate(range.start, now)} – ${formatShortDate(range.end, now)}`;
+}
 
 export function normalizeText(value: string): string {
   return value
@@ -254,8 +334,10 @@ export function filterRecords(
       if (filters.frontName && filters.frontName !== 'todas') {
         if (rec.frontName !== filters.frontName) return false;
       }
-      if (filters.recordType !== 'todos' && rec.recordType !== filters.recordType) {
-        return false;
+      if (filters.recordType !== 'todos') {
+        if (normalizeRecordType(rec.recordType) !== normalizeRecordType(filters.recordType)) {
+          return false;
+        }
       }
       if (
         filters.epistemicType !== 'todos' &&
@@ -456,28 +538,29 @@ export function partitionRoutineItems(
 
   for (const rec of records) {
     if (rec.status === 'arquivado' || rec.archivedAt !== null) continue;
-    if (rec.recordType !== 'acao' && rec.recordType !== 'compromisso') continue;
+    if (!isTaskRecordType(rec.recordType)) continue;
 
     if (rec.status === 'concluido') {
-      if (rec.scheduledDate === todayYmd || rec.updatedAt.slice(0, 10) === todayYmd) {
+      if (isTaskActiveOnDate(rec, todayYmd) || rec.updatedAt.slice(0, 10) === todayYmd) {
         completedToday.push(rec);
       }
       continue;
     }
 
-    const sched = rec.scheduledDate;
-    const isFixed = rec.recordType === 'compromisso' && !rec.isFlexible;
+    const range = getTaskEffectiveRange(rec);
+    const isFixed =
+      !rec.isFlexible && (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
 
-    if (sched === todayYmd) {
+    if (range && todayYmd >= range.start && todayYmd <= range.end) {
       if (isFixed) {
         fixedToday.push(rec);
       } else {
         flexibleToday.push(rec);
       }
-    } else if (sched && sched < todayYmd) {
+    } else if (range && range.end < todayYmd) {
       // PRD principle: flexible activities never become overdue; past commitments also handled calmly
       carryoverFlexible.push(rec);
-    } else if (sched && sched > todayYmd) {
+    } else if (range && range.start > todayYmd) {
       upcoming.push(rec);
     } else {
       unscheduledFlexible.push(rec);
@@ -485,8 +568,16 @@ export function partitionRoutineItems(
   }
 
   fixedToday.sort((a, b) => (a.scheduledTime ?? '23:59').localeCompare(b.scheduledTime ?? '23:59'));
-  carryoverFlexible.sort((a, b) => (b.scheduledDate ?? '').localeCompare(a.scheduledDate ?? ''));
-  upcoming.sort((a, b) => (a.scheduledDate ?? '').localeCompare(b.scheduledDate ?? ''));
+  carryoverFlexible.sort((a, b) => {
+    const ra = getTaskEffectiveRange(a)?.end ?? '';
+    const rb = getTaskEffectiveRange(b)?.end ?? '';
+    return rb.localeCompare(ra);
+  });
+  upcoming.sort((a, b) => {
+    const ra = getTaskEffectiveRange(a)?.start ?? '';
+    const rb = getTaskEffectiveRange(b)?.start ?? '';
+    return ra.localeCompare(rb);
+  });
 
   return {
     fixedToday,
@@ -498,15 +589,59 @@ export function partitionRoutineItems(
   };
 }
 
+export const HABIT_WEEKDAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
+
+export function normalizeHabitDaysOfWeek(days: unknown): number[] {
+  if (!Array.isArray(days)) return [];
+  const valid = new Set<number>();
+  for (const item of days) {
+    const n = typeof item === 'number' ? Math.trunc(item) : Number(item);
+    if (Number.isInteger(n) && n >= 0 && n <= 6) {
+      valid.add(n);
+    }
+  }
+  return Array.from(valid).sort((a, b) => a - b);
+}
+
+export function getYmdWeekday(ymd: string): number {
+  const parsed = parseFlexibleDate(ymd);
+  if (parsed) return parsed.getDay();
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0, 0).getDay();
+}
+
+export function isHabitScheduledOnYmd(
+  habit: Pick<Habit, 'cadence' | 'daysOfWeek'>,
+  ymd: string
+): boolean {
+  if (habit.cadence !== 'dias_especificos') return true;
+  const days = normalizeHabitDaysOfWeek(habit.daysOfWeek);
+  return days.includes(getYmdWeekday(ymd));
+}
+
+export function formatHabitCadenceLabel(
+  habit: Pick<Habit, 'cadence' | 'targetPerWeek' | 'daysOfWeek'>
+): string {
+  if (habit.cadence === 'diario') return 'Diário';
+  if (habit.cadence === 'dias_especificos') {
+    const days = normalizeHabitDaysOfWeek(habit.daysOfWeek);
+    if (days.length === 0) return 'Dias específicos';
+    if (days.length === 7) return 'Todos os dias';
+    return days.map((d) => HABIT_WEEKDAY_LABELS[d]).join(' · ');
+  }
+  return `${habit.targetPerWeek}x por semana`;
+}
+
 export interface HabitStats {
   doneToday: boolean;
+  scheduledToday: boolean;
   last7Count: number;
   last7Target: number;
   last7Percent: number;
   last30Count: number;
   last30Target: number;
   last30Percent: number;
-  recentDays: Array<{ ymd: string; completed: boolean }>;
+  recentDays: Array<{ ymd: string; completed: boolean; scheduled: boolean }>;
   toneLabel: string;
 }
 
@@ -521,25 +656,41 @@ export function computeHabitStats(
   const logDates = new Set(
     logs.filter((l) => l.habitId === habit.id).map((l) => l.date)
   );
+  const scheduledToday = isHabitScheduledOnYmd(habit, todayYmd);
 
-  const recentDays: Array<{ ymd: string; completed: boolean }> = [];
+  const recentDays: Array<{ ymd: string; completed: boolean; scheduled: boolean }> = [];
   for (let offset = -6; offset <= 0; offset += 1) {
     const ymd = shiftYmd(todayYmd, offset);
-    recentDays.push({ ymd, completed: logDates.has(ymd) });
+    recentDays.push({
+      ymd,
+      completed: logDates.has(ymd),
+      scheduled: isHabitScheduledOnYmd(habit, ymd),
+    });
   }
 
   const last7Count = recentDays.filter((d) => d.completed).length;
-  const last7Target = habit.cadence === 'diario' ? 7 : Math.max(1, Math.min(7, habit.targetPerWeek));
+  const scheduled7Count = recentDays.filter((d) => d.scheduled).length;
+  const last7Target =
+    habit.cadence === 'diario'
+      ? 7
+      : habit.cadence === 'dias_especificos'
+        ? Math.max(1, scheduled7Count)
+        : Math.max(1, Math.min(7, habit.targetPerWeek));
   const last7Percent = Math.min(100, Math.round((last7Count / last7Target) * 100));
 
   let last30Count = 0;
+  let scheduled30Count = 0;
   for (let offset = -29; offset <= 0; offset += 1) {
-    if (logDates.has(shiftYmd(todayYmd, offset))) last30Count += 1;
+    const ymd = shiftYmd(todayYmd, offset);
+    if (logDates.has(ymd)) last30Count += 1;
+    if (isHabitScheduledOnYmd(habit, ymd)) scheduled30Count += 1;
   }
   const last30Target =
     habit.cadence === 'diario'
       ? 30
-      : Math.max(1, Math.round((Math.max(1, Math.min(7, habit.targetPerWeek)) * 30) / 7));
+      : habit.cadence === 'dias_especificos'
+        ? Math.max(1, scheduled30Count)
+        : Math.max(1, Math.round((Math.max(1, Math.min(7, habit.targetPerWeek)) * 30) / 7));
   const last30Percent = Math.min(100, Math.round((last30Count / last30Target) * 100));
 
   let toneLabel = 'Sem registros recentes — retome no seu ritmo';
@@ -549,12 +700,15 @@ export function computeHabitStats(
     toneLabel = 'Ritmo consistente nesta semana';
   } else if (last7Count > 0) {
     toneLabel = 'Em movimento esta semana';
+  } else if (habit.cadence === 'dias_especificos' && !scheduledToday) {
+    toneLabel = 'Folga prevista hoje — segue sua programação semanal';
   } else if (last30Count > 0) {
     toneLabel = 'Presente no mês — pronto para retomar';
   }
 
   return {
     doneToday: logDates.has(todayYmd),
+    scheduledToday,
     last7Count,
     last7Target,
     last7Percent,
@@ -614,34 +768,40 @@ export function computeModerateAlerts(params: {
   if (prefs.showUpcomingAlert) {
     const horizonYmd = shiftYmd(todayYmd, Math.max(1, prefs.upcomingDays));
     const soonCommitments = records
-      .filter(
-        (r) =>
-          r.recordType === 'compromisso' &&
-          r.status === 'ativo' &&
-          r.archivedAt === null &&
-          r.scheduledDate != null &&
-          r.scheduledDate >= todayYmd &&
-          r.scheduledDate <= horizonYmd
-      )
-      .sort((a, b) => (a.scheduledDate ?? '').localeCompare(b.scheduledDate ?? ''));
+      .filter((r) => {
+        if (r.status !== 'ativo' || r.archivedAt !== null) return false;
+        const isTimedCommitment =
+          r.recordType === 'compromisso' ||
+          (isTaskRecordType(r.recordType) && !r.isFlexible && Boolean(r.scheduledTime));
+        if (!isTimedCommitment) return false;
+        const range = getTaskEffectiveRange(r);
+        if (!range) return false;
+        return range.end >= todayYmd && range.start <= horizonYmd;
+      })
+      .sort((a, b) => {
+        const ra = getTaskEffectiveRange(a)?.start ?? '';
+        const rb = getTaskEffectiveRange(b)?.start ?? '';
+        return ra.localeCompare(rb);
+      });
 
     if (soonCommitments.length > 0) {
       const next = soonCommitments[0];
+      const nextDate = getTaskEffectiveRange(next)?.start ?? next.scheduledDate ?? todayYmd;
       const id = `alert-commit-${next.id}`;
       if (!dismissed.has(id)) {
         const when =
-          next.scheduledDate === todayYmd
+          nextDate === todayYmd
             ? `hoje${next.scheduledTime ? ` às ${next.scheduledTime}` : ''}`
-            : `${formatShortDate(next.scheduledDate!, now)}${next.scheduledTime ? ` às ${next.scheduledTime}` : ''}`;
+            : `${formatShortDate(nextDate, now)}${next.scheduledTime ? ` às ${next.scheduledTime}` : ''}`;
         alerts.push({
           id,
           kind: 'upcoming',
-          title: `Compromisso próximo: ${next.title}`,
+          title: `Tarefa agendada próxima: ${next.title}`,
           detail:
             soonCommitments.length > 1
-              ? `Previsto para ${when}. Há mais ${soonCommitments.length - 1} nos próximos ${prefs.upcomingDays} dias.`
-              : `Previsto para ${when}.`,
-          actionLabel: 'Abrir rotina',
+              ? `Prevista para ${when}. Há mais ${soonCommitments.length - 1} nos próximos ${prefs.upcomingDays} dias.`
+              : `Prevista para ${when}.`,
+          actionLabel: 'Abrir tarefas',
           targetModule: 'rotina',
           targetId: next.id,
         });
@@ -681,7 +841,7 @@ export function computeModerateAlerts(params: {
     const cutoffMs = now.getTime() - prefs.opportunityReviewDays * 24 * 60 * 60 * 1000;
     const waitingOpps = records.filter(
       (r) =>
-        r.recordType === 'oportunidade' &&
+        (r.recordType === 'oportunidade' || Boolean(r.opportunityMeta)) &&
         r.status === 'aguardando' &&
         r.archivedAt === null &&
         (parseFlexibleDate(r.updatedAt)?.getTime() ?? now.getTime()) <= cutoffMs
@@ -745,6 +905,44 @@ export function extractUniqueTags(records: KnowledgeRecord[]): string[] {
     }
   }
   return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+export interface TagSuggestion {
+  label: string;
+  count: number;
+}
+
+export function extractTagSuggestions(
+  records: KnowledgeRecord[],
+  query = '',
+  excludeLabels: string[] = [],
+  limit = 12
+): TagSuggestion[] {
+  const counts = new Map<string, { label: string; count: number }>();
+  const excluded = new Set(excludeLabels.map((l) => normalizeText(l)).filter(Boolean));
+  const qNorm = normalizeText(query.replace(/^#/, ''));
+
+  for (const rec of records) {
+    if (rec.status === 'arquivado' || rec.archivedAt !== null) continue;
+    const seenInRec = new Set<string>();
+    for (const tag of rec.tags) {
+      const clean = tag.label.trim();
+      const key = normalizeText(clean);
+      if (!key || seenInRec.has(key) || excluded.has(key)) continue;
+      seenInRec.add(key);
+      const prev = counts.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(key, { label: clean, count: 1 });
+      }
+    }
+  }
+
+  return Array.from(counts.values())
+    .filter((item) => !qNorm || normalizeText(item.label).includes(qNorm))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'pt-BR'))
+    .slice(0, Math.max(1, limit));
 }
 
 export function exportRecordsToMarkdown(

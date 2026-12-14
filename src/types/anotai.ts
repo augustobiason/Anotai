@@ -128,17 +128,25 @@ export type ProjectMode = 'simples' | 'complexo' | 'continuo';
 
 export type ObjectiveHorizon = 'curto' | 'medio' | 'longo' | 'continuo';
 
-export type HabitCadence = 'diario' | 'semanal';
+export type HabitCadence = 'diario' | 'semanal' | 'dias_especificos';
 
-export type RecordType =
-  | 'entrada'
+export type CanonicalRecordType = 'entrada' | 'tarefa' | 'nota' | 'referencia';
+
+export type LegacyRecordType =
   | 'acao'
   | 'ideia'
-  | 'nota'
-  | 'referencia'
   | 'decisao'
   | 'oportunidade'
   | 'compromisso';
+
+export type RecordType = CanonicalRecordType | LegacyRecordType;
+
+export const SELECTABLE_RECORD_TYPES: readonly CanonicalRecordType[] = [
+  'entrada',
+  'tarefa',
+  'nota',
+  'referencia',
+];
 
 export type EpistemicType =
   | 'nao_definido'
@@ -244,6 +252,8 @@ export interface Habit {
   areaId: string | null;
   cadence: HabitCadence;
   targetPerWeek: number; // 1-7
+  /** 0 = Dom .. 6 = Sáb; usado quando cadence === 'dias_especificos' */
+  daysOfWeek?: number[];
   preferredPeriod: 'manha' | 'tarde' | 'noite' | 'qualquer';
   paused: boolean;
   archived: boolean;
@@ -316,6 +326,8 @@ export interface KnowledgeRecord {
   isFlexible: boolean;
   scheduledDate: string | null; // YYYY-MM-DD
   scheduledTime?: string | null; // HH:mm
+  startDate?: string | null; // YYYY-MM-DD
+  endDate?: string | null; // YYYY-MM-DD
   dueDate?: string | null; // YYYY-MM-DD
   deviceId?: string;
   version: number;
@@ -567,7 +579,7 @@ export interface AiFactCitation {
 }
 
 export interface AiDraftAction {
-  kind: 'nota' | 'acao' | 'decisao' | 'oportunidade' | 'ideia';
+  kind: 'nota' | 'tarefa' | 'acao' | 'decisao' | 'oportunidade' | 'ideia';
   title: string;
   content: string;
   areaId: string | null;
@@ -759,13 +771,14 @@ export interface LibraryFilters {
 
 export const RECORD_TYPE_LABELS: Record<RecordType, string> = {
   entrada: 'Entrada',
-  acao: 'Ação',
-  ideia: 'Ideia',
+  tarefa: 'Tarefa',
   nota: 'Nota',
   referencia: 'Referência',
-  decisao: 'Decisão',
-  oportunidade: 'Oportunidade',
-  compromisso: 'Compromisso',
+  acao: 'Tarefa',
+  compromisso: 'Tarefa',
+  ideia: 'Nota',
+  decisao: 'Nota',
+  oportunidade: 'Nota',
 };
 
 export const EPISTEMIC_LABELS: Record<EpistemicType, string> = {
@@ -837,11 +850,11 @@ export const DASHBOARD_BLOCK_LABELS: Record<
   },
   financas: {
     title: 'Resumo financeiro',
-    description: 'Indicador consolidado do mês vindo do módulo Financeiro.',
+    description: 'Indicador consolidado do mês vindo do Painel Financeiro.',
   },
   hoje: {
-    title: 'Hoje e hábitos',
-    description: 'Compromissos fixos, atividades flexíveis e registro gentil de hábitos.',
+    title: 'Tarefas de hoje e hábitos',
+    description: 'Tarefas de hoje, períodos contínuos e hábitos e rotina.',
   },
   entrada_projetos: {
     title: 'Entrada e projetos em destaque',
@@ -890,3 +903,21 @@ export const DEFAULT_ALERT_PREFERENCES: AlertPreferences = {
   showStalledAlert: true,
   showOpportunityAlert: true,
 };
+
+export type FinanceInboxStatus = 'pending' | 'confirmed' | 'discarded';
+
+export interface FinanceInboxItem {
+  id: string;
+  ownerUid: string;
+  amount: number;
+  description: string;
+  txDate: string; // YYYY-MM-DD
+  status: FinanceInboxStatus;
+  linkedRecordId: string | null;
+  confirmedTxId?: number | null;
+  sharedChoice?: 'individual' | 'compartilhado' | null;
+  bank?: string | null;
+  cat?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

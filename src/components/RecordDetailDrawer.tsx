@@ -10,7 +10,6 @@ import {
   Link2,
   Loader2,
   Lock,
-  Plus,
   RotateCcw,
   Trash2,
   Unlink,
@@ -28,7 +27,6 @@ import type {
   OpportunityMeta,
   PrivacyLevel,
   RecordType,
-  TagDimension,
   TagItem,
 } from '../types/anotai';
 import {
@@ -36,14 +34,21 @@ import {
   EXTERNAL_PROVIDER_LABELS,
   PRIVACY_LABELS,
   RECORD_TYPE_LABELS,
-  TAG_DIMENSION_LABELS,
+  SELECTABLE_RECORD_TYPES,
 } from '../types/anotai';
 import { sanitizeRecordForAiPayload } from '../utils/aiPrivacy';
-import { isSafeUrl, matchAutoRules, normalizeText } from '../utils/domain';
+import {
+  isSafeUrl,
+  isTaskRecordType,
+  matchAutoRules,
+  normalizeRecordType,
+  normalizeText,
+} from '../utils/domain';
 import { sanitizeExternalUrl } from '../utils/googleWorkspace';
 import { formatBytes, formatDateTime, formatShortDate } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MissingGeminiKeyNotice } from './MissingGeminiKeyNotice';
+import { TagInputWithSuggestions } from './TagInputWithSuggestions';
 
 type DrawerTab = 'detalhes' | 'vinculos' | 'historico';
 
@@ -93,14 +98,14 @@ export function RecordDetailDrawer() {
   const [privacyLevel, setPrivacyLevel] = useState<PrivacyLevel>('pessoal');
   const [status, setStatus] = useState<'ativo' | 'concluido' | 'aguardando' | 'arquivado'>('ativo');
   const [tags, setTags] = useState<TagItem[]>([]);
-  const [newTagLabel, setNewTagLabel] = useState('');
-  const [newTagDim, setNewTagDim] = useState<TagDimension>('assunto');
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceLabel, setSourceLabel] = useState('');
   const [oppMeta, setOppMeta] = useState<OpportunityMeta>({});
   const [isFlexible, setIsFlexible] = useState(true);
   const [scheduledDate, setScheduledDate] = useState('');
   const [scheduledTime, setScheduledTime] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [linkQuery, setLinkQuery] = useState('');
   const [saveError, setSaveError] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -120,7 +125,6 @@ export function RecordDetailDrawer() {
   useEffect(() => {
     if (!record?.id) return;
     setTab('detalhes');
-    setNewTagLabel('');
     setLinkQuery('');
     setAiSuggestion(null);
     setAiError('');
@@ -132,7 +136,7 @@ export function RecordDetailDrawer() {
     if (!record) return;
     setTitle(record.title);
     setContent(record.content);
-    setRecordType(record.recordType);
+    setRecordType(normalizeRecordType(record.recordType));
     setAreaIds(record.areaIds);
     setProjectId(record.projectId ?? '');
     setFrontName(record.frontName ?? '');
@@ -146,6 +150,8 @@ export function RecordDetailDrawer() {
     setIsFlexible(record.isFlexible);
     setScheduledDate(record.scheduledDate ?? '');
     setScheduledTime(record.scheduledTime ?? '');
+    setStartDate(record.startDate ?? '');
+    setEndDate(record.endDate ?? '');
     setSaveError('');
   }, [record?.id, record?.version, record?.isLocked]);
 
@@ -230,17 +236,6 @@ export function RecordDetailDrawer() {
     setAreaIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const handleAddTag = () => {
-    const label = newTagLabel.trim();
-    if (!label) return;
-    if (tags.some((t) => normalizeText(t.label) === normalizeText(label))) {
-      setNewTagLabel('');
-      return;
-    }
-    setTags((prev) => [...prev, { label, dimension: newTagDim }]);
-    setNewTagLabel('');
-  };
-
   const isAiBlockedDraft =
     privacyLevel === 'sensivel' || record.privacyLevel === 'sensivel' || Boolean(record.isLocked);
   const isAiRestrictedDraft =
@@ -301,7 +296,7 @@ export function RecordDetailDrawer() {
   };
 
   const applyAiDraftToFields = (sug: AiTriageSuggestion) => {
-    setRecordType(sug.recordType);
+    setRecordType(normalizeRecordType(sug.recordType));
     if (sug.areaId && areas.some((a) => a.id === sug.areaId) && !areaIds.includes(sug.areaId)) {
       setAreaIds((prev) => [...prev, sug.areaId!]);
     }
@@ -341,13 +336,19 @@ export function RecordDetailDrawer() {
       setSaveError('Link de fonte inválido. Use http:// ou https://.');
       return;
     }
+    const finalType = normalizeRecordType(overrideType ?? recordType);
+    const isTask = isTaskRecordType(finalType);
+    if (isTask && startDate && endDate && startDate > endDate) {
+      setSaveError('A data inicial não pode ser posterior à data final.');
+      return;
+    }
     setSaveError('');
-    const finalType = overrideType ?? recordType;
     const reason =
       reasonLabel ??
       (record.recordType === 'entrada' && finalType !== 'entrada'
         ? `Triagem: promovido para ${RECORD_TYPE_LABELS[finalType]}`
         : 'Edição do registro');
+    const keepOpportunity = Boolean(record.opportunityMeta) || record.recordType === 'oportunidade';
 
     await updateRecord(
       record.id,
@@ -364,12 +365,13 @@ export function RecordDetailDrawer() {
         tags,
         sourceUrl,
         sourceLabel,
-        opportunityMeta: finalType === 'oportunidade' ? oppMeta : undefined,
-        isFlexible: finalType === 'compromisso' ? isFlexible : true,
+        opportunityMeta: keepOpportunity ? oppMeta : undefined,
+        isFlexible: isTask ? isFlexible : true,
         scheduledDate: scheduledDate || null,
-        scheduledTime: finalType === 'compromisso' && scheduledTime ? scheduledTime : null,
-        dueDate:
-          finalType === 'oportunidade' ? oppMeta.deadline || null : record.dueDate ?? null,
+        scheduledTime: isTask && scheduledTime ? scheduledTime : null,
+        startDate: isTask && startDate ? startDate : null,
+        endDate: isTask && endDate ? endDate : null,
+        dueDate: keepOpportunity ? oppMeta.deadline || null : record.dueDate ?? null,
       },
       reason
     );
@@ -380,7 +382,7 @@ export function RecordDetailDrawer() {
       'ok'
     );
     if (overrideType && overrideType !== 'entrada') {
-      setRecordType(overrideType);
+      setRecordType(normalizeRecordType(overrideType));
     }
   };
 
@@ -577,7 +579,9 @@ export function RecordDetailDrawer() {
                         }
                         if (ruleSuggestion.projectId) setProjectId(ruleSuggestion.projectId);
                         if (ruleSuggestion.frontName) setFrontName(ruleSuggestion.frontName);
-                        if (ruleSuggestion.recordType) setRecordType(ruleSuggestion.recordType);
+                        if (ruleSuggestion.recordType) {
+                          setRecordType(normalizeRecordType(ruleSuggestion.recordType));
+                        }
                         if (ruleSuggestion.epistemicType) {
                           setEpistemicType(ruleSuggestion.epistemicType);
                         }
@@ -752,7 +756,7 @@ export function RecordDetailDrawer() {
                       onChange={(e) => setRecordType(e.target.value as RecordType)}
                       className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)]"
                     >
-                      {(Object.keys(RECORD_TYPE_LABELS) as RecordType[]).map((t) => (
+                      {(SELECTABLE_RECORD_TYPES as readonly RecordType[]).map((t) => (
                         <option key={t} value={t}>
                           {RECORD_TYPE_LABELS[t]}
                         </option>
@@ -776,24 +780,6 @@ export function RecordDetailDrawer() {
                       <option value="aguardando">Aguardando</option>
                       <option value="concluido">Concluído</option>
                       <option value="arquivado">Arquivado</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="rec-epistemic" className="mb-1.5 block text-xs text-[var(--muted)]">
-                      Natureza da informação
-                    </label>
-                    <select
-                      id="rec-epistemic"
-                      value={epistemicType}
-                      onChange={(e) => setEpistemicType(e.target.value as EpistemicType)}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)]"
-                    >
-                      {(Object.keys(EPISTEMIC_LABELS) as EpistemicType[]).map((k) => (
-                        <option key={k} value={k}>
-                          {EPISTEMIC_LABELS[k]}
-                        </option>
-                      ))}
                     </select>
                   </div>
 
@@ -905,8 +891,8 @@ export function RecordDetailDrawer() {
                   </div>
                 </fieldset>
 
-                {/* Scheduling fields for Ação and Compromisso */}
-                {(recordType === 'acao' || recordType === 'compromisso') && (
+                {/* Scheduling fields for Tarefa */}
+                {isTaskRecordType(recordType) && (
                   <div className="space-y-3 border-t border-[var(--border)] pt-4">
                     <p className="text-xs font-medium text-[var(--foreground)]">
                       Planejamento na rotina
@@ -921,44 +907,63 @@ export function RecordDetailDrawer() {
                           type="date"
                           value={scheduledDate}
                           onChange={(e) => setScheduledDate(e.target.value)}
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                         />
                       </div>
-                      {recordType === 'compromisso' && (
-                        <div>
-                          <label htmlFor="rec-sched-time" className="mb-1 block text-xs text-[var(--muted)]">
-                            Horário (opcional)
-                          </label>
-                          <input
-                            id="rec-sched-time"
-                            type="time"
-                            value={scheduledTime}
-                            onChange={(e) => setScheduledTime(e.target.value)}
-                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
-                          />
-                        </div>
-                      )}
-                    </div>
-                    {recordType === 'compromisso' ? (
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                      <div>
+                        <label htmlFor="rec-sched-time" className="mb-1 block text-xs text-[var(--muted)]">
+                          Horário (opcional)
+                        </label>
                         <input
-                          type="checkbox"
-                          checked={isFlexible}
-                          onChange={(e) => setIsFlexible(e.target.checked)}
-                          className="accent-[var(--accent)]"
+                          id="rec-sched-time"
+                          type="time"
+                          value={scheduledTime}
+                          onChange={(e) => setScheduledTime(e.target.value)}
+                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                         />
-                        <span>Tratar como flexível (sem horário rígido)</span>
-                      </label>
-                    ) : (
-                      <p className="text-[11px] text-[var(--muted)]">
-                        Atividades flexíveis nunca são marcadas como atrasadas automaticamente.
-                      </p>
-                    )}
+                      </div>
+                      <div>
+                        <label htmlFor="rec-start-date" className="mb-1 block text-xs text-[var(--muted)]">
+                          Início do período (opcional)
+                        </label>
+                        <input
+                          id="rec-start-date"
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="rec-end-date" className="mb-1 block text-xs text-[var(--muted)]">
+                          Fim do período (opcional)
+                        </label>
+                        <input
+                          id="rec-end-date"
+                          type="date"
+                          value={endDate}
+                          onChange={(e) => setEndDate(e.target.value)}
+                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
+                        />
+                      </div>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                      <input
+                        type="checkbox"
+                        checked={isFlexible}
+                        onChange={(e) => setIsFlexible(e.target.checked)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>Tratar como flexível (sem horário rígido)</span>
+                    </label>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      Para tarefas contínuas de vários dias, defina início e fim: ela aparece em Tarefas de hoje em todo o intervalo.
+                    </p>
                   </div>
                 )}
 
                 {/* Opportunity structured fields */}
-                {recordType === 'oportunidade' && (
+                {(Boolean(record.opportunityMeta) || record.recordType === 'oportunidade') && (
                   <div className="space-y-3 border-t border-[var(--border)] pt-4">
                     <p className="text-xs font-medium text-[var(--foreground)]">
                       Análise da oportunidade
@@ -1086,62 +1091,13 @@ export function RecordDetailDrawer() {
                 {/* Tags */}
                 <div className="border-t border-[var(--border)] pt-4">
                   <p className="mb-2 text-xs text-[var(--muted)]">Etiquetas (opcionais)</p>
-                  {tags.length > 0 && (
-                    <ul className="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                      {tags.map((t) => (
-                        <li key={t.label} className="flex items-center gap-1 text-[var(--foreground)]">
-                          <span>{t.label}</span>
-                          <span className="text-[var(--muted-soft)]">
-                            ({TAG_DIMENSION_LABELS[t.dimension]})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setTags((p) => p.filter((x) => x.label !== t.label))}
-                            aria-label={`Remover etiqueta ${t.label}`}
-                            className="ml-0.5 text-[var(--muted)] hover:text-[var(--status-alert)]"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      value={newTagLabel}
-                      onChange={(e) => setNewTagLabel(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddTag();
-                        }
-                      }}
-                      placeholder="Nova etiqueta..."
-                      aria-label="Nome da nova etiqueta"
-                      className="min-w-[140px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs"
-                    />
-                    <select
-                      value={newTagDim}
-                      onChange={(e) => setNewTagDim(e.target.value as TagDimension)}
-                      aria-label="Dimensão da etiqueta"
-                      className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs"
-                    >
-                      {(Object.keys(TAG_DIMENSION_LABELS) as TagDimension[]).map((d) => (
-                        <option key={d} value={d}>
-                          {TAG_DIMENSION_LABELS[d]}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={handleAddTag}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--surface-subtle)]"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Adicionar
-                    </button>
-                  </div>
+                  <TagInputWithSuggestions
+                    tags={tags}
+                    onChange={setTags}
+                    records={records}
+                    showDimensionSelect
+                    inputId="rec-tag-input"
+                  />
                 </div>
 
                 {/* Attachments */}
@@ -1242,7 +1198,7 @@ export function RecordDetailDrawer() {
                       type="button"
                       onClick={() => {
                         const targetTab =
-                          record.recordType === 'compromisso' ? 'calendar' : 'drive';
+                          isTaskRecordType(record.recordType) ? 'calendar' : 'drive';
                         setOpenRecordId(null);
                         openIntegrations(targetTab);
                       }}

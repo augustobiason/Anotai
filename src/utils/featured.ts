@@ -1,6 +1,6 @@
 import type { AreaIconKey, LifeArea, Project } from '../types/anotai';
 
-export type FeaturedEntryKind = 'project' | 'area';
+export type FeaturedEntryKind = 'project' | 'area' | 'module';
 
 export interface FeaturedEntryRef {
   kind: FeaturedEntryKind;
@@ -51,10 +51,12 @@ export function parseStoredFeaturedEntries(raw: string | null): FeaturedEntryRef
       if (!item || typeof item !== 'object') continue;
       const kind = (item as { kind?: unknown }).kind;
       const id = (item as { id?: unknown }).id;
-      if ((kind !== 'project' && kind !== 'area') || typeof id !== 'string' || !id.trim()) {
+      if (typeof id !== 'string' || !id.trim()) continue;
+      const trimmedId = id.trim();
+      if (kind !== 'project' && kind !== 'area' && !(kind === 'module' && trimmedId === 'financeiro')) {
         continue;
       }
-      const ref: FeaturedEntryRef = { kind, id: id.trim() };
+      const ref: FeaturedEntryRef = { kind, id: trimmedId };
       const k = featuredKey(ref);
       if (seen.has(k)) continue;
       seen.add(k);
@@ -66,7 +68,7 @@ export function parseStoredFeaturedEntries(raw: string | null): FeaturedEntryRef
   }
 }
 
-/** Resolves valid non-archived entries against current projects and life areas. */
+/** Resolves valid non-archived entries against current projects, life areas, and pinnable modules. */
 export function resolveFeaturedEntries(
   entries: FeaturedEntryRef[],
   projects: Project[],
@@ -80,7 +82,17 @@ export function resolveFeaturedEntries(
   for (const entry of entries) {
     const k = featuredKey(entry);
     if (seen.has(k)) continue;
-    if (entry.kind === 'project') {
+    if (entry.kind === 'module') {
+      if (entry.id !== 'financeiro') continue;
+      seen.add(k);
+      result.push({
+        key: k,
+        kind: 'module',
+        id: 'financeiro',
+        label: 'Painel Financeiro',
+        meta: 'Módulo',
+      });
+    } else if (entry.kind === 'project') {
       const proj = projectMap.get(entry.id);
       if (!proj) continue;
       seen.add(k);

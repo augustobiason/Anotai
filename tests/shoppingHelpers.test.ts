@@ -1,17 +1,51 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_PRIVATE_LIST_ID,
+  DEFAULT_SHARED_LIST_ID,
   buildSandboxShoppingSeed,
   buildShoppingCatalogId,
   buildSmartSuggestions,
   createDefaultShoppingCategories,
+  createDefaultShoppingLists,
   groupPendingItemsByCategory,
   mergeCategoriesWithDefaults,
+  mergeListsWithDefaults,
+  normalizeLegacyShoppingItem,
   normalizeShoppingName,
 } from '../src/modules/financeiro/utils/shoppingHelpers';
 import type { ShoppingCatalogEntry, ShoppingItem } from '../src/modules/financeiro/types/shopping';
 
-test('default categories cleanly partition couple-shared vs individual scopes', () => {
+test('default lists and categories cleanly partition couple-shared vs private scopes', () => {
+  const defaultLists = createDefaultShoppingLists('user_1', 'couple_1_2');
+  assert.equal(defaultLists.length, 2);
+  assert.equal(defaultLists[0].id, DEFAULT_SHARED_LIST_ID);
+  assert.equal(defaultLists[0].isShared, true);
+  assert.equal(defaultLists[1].id, DEFAULT_PRIVATE_LIST_ID);
+  assert.equal(defaultLists[1].isShared, false);
+
+  const mergedLists = mergeListsWithDefaults(
+    [
+      {
+        id: 'lst_casal_churrasco',
+        ownerUid: 'user_1',
+        coupleId: 'couple_1_2',
+        name: 'Churrasco',
+        isShared: true,
+        isDefault: false,
+        sortOrder: 30,
+        archived: false,
+        clientCreatedAt: '2026-01-01T00:00:00Z',
+        clientUpdatedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+    'user_1',
+    'couple_1_2'
+  );
+  assert.equal(mergedLists.length, 3);
+  assert.equal(mergedLists[2].name, 'Churrasco');
+  assert.equal(mergedLists[2].isShared, true);
+
   const defaults = createDefaultShoppingCategories('user_1', 'couple_1_2');
   const shared = defaults.filter((c) => c.isShared).map((c) => c.name);
   const individual = defaults.filter((c) => !c.isShared).map((c) => c.name);
@@ -41,6 +75,31 @@ test('default categories cleanly partition couple-shared vs individual scopes', 
   assert.equal(merged[6].isShared, true);
 });
 
+test('normalizeLegacyShoppingItem assigns default shared or private listId without data loss', () => {
+  const legacyShared = {
+    id: 'shp_legacy_1',
+    listId: '',
+    ownerUid: 'user_1',
+    coupleId: 'couple_1_2',
+    name: 'Café',
+    normalizedName: 'cafe',
+    categoryId: 'cat_mercado',
+    categoryName: 'Mercado',
+    isShared: true,
+    checked: false,
+    checkedByUid: '',
+    checkedAt: '',
+    addedByUid: 'user_1',
+    addedByName: 'Augusto',
+    clientCreatedAt: '2026-10-07T10:00:00Z',
+    clientUpdatedAt: '2026-10-07T10:00:00Z',
+  } as ShoppingItem;
+
+  const legacyPrivate = { ...legacyShared, id: 'shp_legacy_2', isShared: false };
+  assert.equal(normalizeLegacyShoppingItem(legacyShared).listId, DEFAULT_SHARED_LIST_ID);
+  assert.equal(normalizeLegacyShoppingItem(legacyPrivate).listId, DEFAULT_PRIVATE_LIST_ID);
+});
+
 test('normalizeShoppingName and deterministic catalog ID prevent duplicates across accents and case', () => {
   const a = normalizeShoppingName('  Café   em Grãos ');
   const b = normalizeShoppingName('cafe em graos');
@@ -51,7 +110,7 @@ test('normalizeShoppingName and deterministic catalog ID prevent duplicates acro
   );
 });
 
-test('buildSmartSuggestions ranks by frequency, excludes active pending items, and supports live autocomplete', () => {
+test('buildSmartSuggestions ranks by frequency, scopes exclusion to activeListId, and supports autocomplete', () => {
   const categories = createDefaultShoppingCategories('user_1', 'couple_1_2');
   const catalog: ShoppingCatalogEntry[] = [
     {
@@ -115,6 +174,7 @@ test('buildSmartSuggestions ranks by frequency, excludes active pending items, a
   const activeItems: ShoppingItem[] = [
     {
       id: 'i1',
+      listId: DEFAULT_SHARED_LIST_ID,
       ownerUid: 'user_1',
       coupleId: 'couple_1_2',
       name: 'Leite integral',
@@ -122,7 +182,7 @@ test('buildSmartSuggestions ranks by frequency, excludes active pending items, a
       categoryId: 'cat_mercado',
       categoryName: 'Mercado',
       isShared: true,
-      checked: false, // Pending -> excluded from suggestions
+      checked: false,
       checkedByUid: '',
       checkedAt: '',
       addedByUid: 'user_1',
@@ -132,6 +192,7 @@ test('buildSmartSuggestions ranks by frequency, excludes active pending items, a
     },
     {
       id: 'i2',
+      listId: DEFAULT_SHARED_LIST_ID,
       ownerUid: 'user_1',
       coupleId: 'couple_1_2',
       name: 'Café em grãos',
@@ -139,7 +200,7 @@ test('buildSmartSuggestions ranks by frequency, excludes active pending items, a
       categoryId: 'cat_mercado',
       categoryName: 'Mercado',
       isShared: true,
-      checked: true, // Already in Pegos -> still eligible as suggestion
+      checked: true,
       checkedByUid: 'user_1',
       checkedAt: '2026-10-07T09:00:00Z',
       addedByUid: 'user_1',
@@ -152,6 +213,7 @@ test('buildSmartSuggestions ranks by frequency, excludes active pending items, a
   const allSuggestions = buildSmartSuggestions({
     catalog,
     activeItems,
+    activeListId: DEFAULT_SHARED_LIST_ID,
     selectedCategoryId: 'all',
     query: '',
     categories,
@@ -161,21 +223,24 @@ test('buildSmartSuggestions ranks by frequency, excludes active pending items, a
     ['Café em grãos', 'Creme dental', 'Banana prata']
   );
 
-  const mercadoFiltered = buildSmartSuggestions({
+  // When switching to private list, Leite integral is not pending there, so it surfaces again
+  const privateListSuggestions = buildSmartSuggestions({
     catalog,
     activeItems,
+    activeListId: DEFAULT_PRIVATE_LIST_ID,
     selectedCategoryId: 'cat_mercado',
     query: '',
     categories,
   });
   assert.deepEqual(
-    mercadoFiltered.map((s) => s.name),
-    ['Café em grãos']
+    privateListSuggestions.map((s) => s.name),
+    ['Leite integral', 'Café em grãos']
   );
 
   const autocomplete = buildSmartSuggestions({
     catalog,
     activeItems,
+    activeListId: DEFAULT_SHARED_LIST_ID,
     selectedCategoryId: 'all',
     query: 'ban',
     categories,
@@ -186,16 +251,26 @@ test('buildSmartSuggestions ranks by frequency, excludes active pending items, a
   );
 });
 
-test('groupPendingItemsByCategory groups unchecked items by category and respects filters', () => {
+test('groupPendingItemsByCategory isolates items per activeListId and respects category filter', () => {
   const seed = buildSandboxShoppingSeed('sandbox_test_user');
-  const allGroups = groupPendingItemsByCategory(seed.items, seed.categories, 'all');
-  assert.ok(allGroups.length >= 3);
-  for (const g of allGroups) {
-    assert.ok(g.items.every((i) => !i.checked));
+  const sharedGroups = groupPendingItemsByCategory(
+    seed.items,
+    seed.categories,
+    'all',
+    DEFAULT_SHARED_LIST_ID
+  );
+  assert.ok(sharedGroups.length >= 2);
+  for (const g of sharedGroups) {
+    assert.ok(g.items.every((i) => !i.checked && i.listId === DEFAULT_SHARED_LIST_ID));
   }
 
-  const farmaciaOnly = groupPendingItemsByCategory(seed.items, seed.categories, 'cat_farmacia');
-  assert.equal(farmaciaOnly.length, 1);
-  assert.equal(farmaciaOnly[0].category.id, 'cat_farmacia');
-  assert.equal(farmaciaOnly[0].items[0].name, 'Protetor solar facial');
+  const privateGroups = groupPendingItemsByCategory(
+    seed.items,
+    seed.categories,
+    'cat_farmacia',
+    DEFAULT_PRIVATE_LIST_ID
+  );
+  assert.equal(privateGroups.length, 1);
+  assert.equal(privateGroups[0].category.id, 'cat_farmacia');
+  assert.equal(privateGroups[0].items[0].name, 'Protetor solar facial');
 });

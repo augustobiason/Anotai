@@ -45,12 +45,9 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { MissingGeminiKeyNotice } from '../MissingGeminiKeyNotice';
 
 const PROMOTE_TARGETS: Array<{ type: RecordType; label: string }> = [
+  { type: 'tarefa', label: 'Tarefa' },
   { type: 'nota', label: 'Nota' },
-  { type: 'ideia', label: 'Ideia' },
-  { type: 'acao', label: 'Ação' },
   { type: 'referencia', label: 'Referência' },
-  { type: 'decisao', label: 'Decisão' },
-  { type: 'oportunidade', label: 'Oportunidade' },
 ];
 
 export function InboxView() {

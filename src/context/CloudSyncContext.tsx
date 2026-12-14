@@ -8,7 +8,12 @@ import React, {
 } from 'react';
 import { useAuth } from './AuthContext';
 import { useAnotai } from './AnotaiContext';
-import { pullCloudWorkspace, pushCloudWorkspace } from '../services/firestoreSync';
+import {
+  pullCloudWorkspace,
+  pullConfigMainVaultAndGemini,
+  pushCloudWorkspace,
+  pushConfigMainVaultAndGemini,
+} from '../services/firestoreSync';
 import { isSandboxSessionActive } from '../utils/rbac';
 
 const AUTO_SYNC_KEY = 'anotai_auto_cloud_sync';
@@ -85,14 +90,21 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     isOnline,
     records,
     conflicts,
+    vaultMetadata,
     vaultConfigured,
     isVaultUnlocked,
+    encryptedGeminiKey,
+    dashboardConfig,
+    alertPreferences,
+    financeHookConfig,
     lockVault,
     deviceId,
     deviceLabel,
     aiAutonomyLevel,
+    syncQueue,
     syncQueueCount,
     clearSyncQueue,
+    applyCloudVaultAndGeminiConfig,
     buildBackupPayload,
     mergeBackupPayload,
     notify,
@@ -105,9 +117,11 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
   const [lastSyncSummary, setLastSyncSummary] = useState<CloudSyncSummary | null>(null);
   const [syncError, setSyncError] = useState('');
   const [autoSyncEnabled, setAutoSyncState] = useState<boolean>(() => readAutoSyncPref());
+  const [financeOnlyInitDoneUid, setFinanceOnlyInitDoneUid] = useState<string | null>(null);
 
   const syncInFlightRef = useRef(false);
   const initialSyncedUidRef = useRef<string | null>(null);
+  const financeOnlyPulledUidRef = useRef<string | null>(null);
   const lastErrorAtRef = useRef<number>(0);
 
   useEffect(() => {
@@ -116,6 +130,8 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     setLastSyncSummary(null);
     if (!user) {
       initialSyncedUidRef.current = null;
+      financeOnlyPulledUidRef.current = null;
+      setFinanceOnlyInitDoneUid(null);
     }
   }, [user?.uid]);
 
@@ -199,8 +215,20 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
           mergeRes.blockedEntityIds.forEach((id) => blockedEntityIds.add(id));
         }
 
+        const { vaultMetadataToPush, encryptedGeminiKeyToPush } =
+          await applyCloudVaultAndGeminiConfig({
+            vaultMetadata: pull.payload?.vaultMetadata ?? null,
+            encryptedGeminiKey: pull.encryptedGeminiKey,
+          });
+
         // 2. Build sealed local payload (sensitive records ALWAYS stay AES-256-GCM ciphertext)
-        const localPayload = await buildBackupPayload({ includeDecryptedSensitive: false });
+        const rawLocalPayload = await buildBackupPayload({ includeDecryptedSensitive: false });
+        const localPayload =
+          vaultMetadataToPush &&
+          (!rawLocalPayload.vaultMetadata ||
+            vaultMetadataToPush.updatedAt > rawLocalPayload.vaultMetadata.updatedAt)
+            ? { ...rawLocalPayload, vaultMetadata: vaultMetadataToPush }
+            : rawLocalPayload;
 
         // 3. Push diffed newer/new items to Firestore (NEVER overwriting conflicted records/entities)
         const push = await pushCloudWorkspace({
@@ -212,6 +240,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
           deviceId,
           deviceLabel,
           aiAutonomyLevel,
+          encryptedGeminiKey: encryptedGeminiKeyToPush,
           payload: localPayload,
           remoteIndex: pull.remoteIndex,
           rootExists: pull.exists,
@@ -289,6 +318,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     },
     [
       aiAutonomyLevel,
+      applyCloudVaultAndGeminiConfig,
       authReady,
       buildBackupPayload,
       clearSyncQueue,
@@ -333,6 +363,118 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     }, 4000);
     return () => window.clearTimeout(timer);
   }, [authReady, autoSyncEnabled, isLoading, isOnline, isTestMode, profileReady, syncNow, syncQueueCount, user, userProfile?.role]);
+
+  // Initial pull of Vault metadata & encrypted Gemini API key for finance_only accounts
+  useEffect(() => {
+    if (isTestMode || isSandboxSessionActive()) return;
+    if (
+      !authReady ||
+      !profileReady ||
+      !user ||
+      !user.emailVerified ||
+      userProfile?.role !== 'finance_only' ||
+      !isOnline ||
+      isLoading
+    ) {
+      return;
+    }
+    if (financeOnlyPulledUidRef.current === user.uid) return;
+    financeOnlyPulledUidRef.current = user.uid;
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void pullConfigMainVaultAndGemini(user.uid)
+        .then(async (remote) => {
+          if (!active) return;
+          if (remote.exists) {
+            await applyCloudVaultAndGeminiConfig({
+              vaultMetadata: remote.vaultMetadata,
+              encryptedGeminiKey: remote.encryptedGeminiKey,
+            });
+          }
+        })
+        .catch(() => {
+          // Non-blocking: offline or restricted config does not block Painel Financeiro
+        })
+        .finally(() => {
+          if (active) setFinanceOnlyInitDoneUid(user.uid);
+        });
+    }, 500);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    applyCloudVaultAndGeminiConfig,
+    authReady,
+    isLoading,
+    isOnline,
+    isTestMode,
+    profileReady,
+    user,
+    userProfile?.role,
+  ]);
+
+  // Debounced Vault metadata & encrypted Gemini API key push for finance_only accounts
+  useEffect(() => {
+    if (isTestMode || isSandboxSessionActive()) return;
+    if (
+      !authReady ||
+      !profileReady ||
+      !user ||
+      !user.emailVerified ||
+      userProfile?.role !== 'finance_only' ||
+      !isOnline ||
+      isLoading ||
+      financeOnlyInitDoneUid !== user.uid
+    ) {
+      return;
+    }
+    const hasPendingVaultSync = syncQueue.some((q) => q.entityType === 'vault');
+    if (!hasPendingVaultSync) return;
+
+    const timer = window.setTimeout(() => {
+      void pushConfigMainVaultAndGemini({
+        uid: user.uid,
+        aiAutonomyLevel,
+        vaultMetadata,
+        encryptedGeminiKey,
+        dashboardConfig,
+        alertPreferences,
+        financeHookConfig,
+      })
+        .then(async () => {
+          const keepOtherIds = new Set(
+            syncQueue.filter((q) => q.entityType !== 'vault').map((q) => q.entityId)
+          );
+          keepOtherIds.add('__vault_synced__');
+          await clearSyncQueue(keepOtherIds);
+        })
+        .catch(() => {
+          // Will retry on next change or reconnect
+        });
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    aiAutonomyLevel,
+    alertPreferences,
+    authReady,
+    clearSyncQueue,
+    dashboardConfig,
+    encryptedGeminiKey,
+    financeHookConfig,
+    financeOnlyInitDoneUid,
+    isLoading,
+    isOnline,
+    isTestMode,
+    profileReady,
+    syncQueue,
+    user,
+    userProfile?.role,
+    vaultMetadata,
+  ]);
 
   const signOutSafely = useCallback(async () => {
     if (vaultConfigured && isVaultUnlocked) {

@@ -37,6 +37,7 @@ import {
   computeProjectMilestoneProgress,
   filterRecords,
   isSafeUrl,
+  isTaskRecordType,
   validateMilestoneInput,
   validateProjectInput,
 } from '../../utils/domain';
@@ -220,9 +221,7 @@ export function ProjectsView() {
     const projectRecordsAll = records.filter(
       (r) => r.projectId === selectedProject.id && r.status !== 'arquivado' && r.archivedAt === null
     );
-    const projectActions = projectRecordsAll.filter(
-      (r) => r.recordType === 'acao' || r.recordType === 'compromisso'
-    );
+    const projectActions = projectRecordsAll.filter((r) => isTaskRecordType(r.recordType));
     const projectMilestones = milestones
       .filter((m) => m.projectId === selectedProject.id)
       .sort((a, b) => a.order - b.order);
@@ -317,7 +316,7 @@ export function ProjectsView() {
                   openQuickCapture({
                     recordType:
                       workspaceSection === 'acoes'
-                        ? 'acao'
+                        ? 'tarefa'
                         : selectedProject.requiresEpistemicTag
                           ? 'referencia'
                           : 'nota',
@@ -327,18 +326,13 @@ export function ProjectsView() {
                       activeFront !== 'todas'
                         ? activeFront
                         : selectedProject.fronts[0] ?? null,
-                    epistemicType:
-                      epistemicFilter !== 'todos'
-                        ? epistemicFilter
-                        : selectedProject.requiresEpistemicTag
-                          ? 'fato'
-                          : 'nao_definido',
+                    epistemicType: epistemicFilter !== 'todos' ? epistemicFilter : 'nao_definido',
                   })
                 }
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {workspaceSection === 'acoes' ? 'Nova ação' : 'Adicionar registro'}
+                {workspaceSection === 'acoes' ? 'Nova tarefa' : 'Adicionar registro'}
               </button>
             </div>
           </div>
@@ -413,7 +407,7 @@ export function ProjectsView() {
                   : 'text-[var(--muted)] hover:text-[var(--foreground)]'
               }`}
             >
-              Ações ({projectActions.filter((a) => a.status !== 'concluido').length})
+              Tarefas ({projectActions.filter((a) => a.status !== 'concluido').length})
             </button>
           </div>
 
@@ -843,11 +837,11 @@ export function ProjectsView() {
           </div>
         )}
 
-        {/* SECTION: AÇÕES DO PROJETO */}
+        {/* SECTION: TAREFAS DO PROJETO */}
         {workspaceSection === 'acoes' && (
           <div className="space-y-4">
             <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Ações e compromissos</h2>
+              <h2 className="font-display text-xl font-semibold">Tarefas do projeto</h2>
               <span className="font-mono-tabular text-xs text-[var(--muted)]">
                 {projectActions.length} {projectActions.length === 1 ? 'item' : 'itens'}
               </span>
@@ -855,20 +849,20 @@ export function ProjectsView() {
             {projectActions.length === 0 ? (
               <div className="py-10 text-center">
                 <p className="text-sm text-[var(--muted)]">
-                  Nenhuma ação vinculada a este projeto ainda.
+                  Nenhuma tarefa vinculada a este projeto ainda.
                 </p>
                 <button
                   type="button"
                   onClick={() =>
                     openQuickCapture({
-                      recordType: 'acao',
+                      recordType: 'tarefa',
                       projectId: selectedProject.id,
                       areaIds: selectedProject.areaIds.slice(0, 1),
                     })
                   }
                   className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
                 >
-                  Criar ação para este projeto
+                  Criar tarefa para este projeto
                 </button>
               </div>
             ) : (
@@ -910,8 +904,8 @@ export function ProjectsView() {
                             {rec.title}
                           </button>
                           <p className="mt-0.5 text-xs text-[var(--muted)]">
-                            {rec.recordType === 'compromisso' && !rec.isFlexible
-                              ? 'Compromisso fixo'
+                            {!rec.isFlexible && (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
+                              ? 'Horário fixo'
                               : 'Flexível'}
                             {rec.frontName ? ` · ${rec.frontName}` : ''}
                           </p>
@@ -1487,8 +1481,7 @@ function ProjectFormModal({
                 className="accent-[var(--accent)]"
               />
               <span>
-                Exibir painel de distinção epistêmica (fato, interpretação, opinião, hipótese,
-                proposta)
+                Exibir painel de distinção epistêmica (classificação assistida por IA)
               </span>
             </label>
           </div>

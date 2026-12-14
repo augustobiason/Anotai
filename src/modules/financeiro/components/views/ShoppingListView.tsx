@@ -4,7 +4,9 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ListChecks,
   Lock,
+  Pencil,
   Plus,
   ShoppingBag,
   Sparkles,
@@ -18,12 +20,20 @@ import {
   DEFAULT_CATEGORY_ID,
   buildSmartSuggestions,
   groupPendingItemsByCategory,
+  resolveItemListId,
 } from '../../utils/shoppingHelpers';
 
 export const ShoppingListView: React.FC = () => {
   const { user, isTestMode } = useFinance();
   const {
     ready,
+    lists,
+    activeListId,
+    activeList,
+    setActiveListId,
+    createList,
+    renameList,
+    deleteList,
     categories,
     items,
     catalog,
@@ -43,14 +53,24 @@ export const ShoppingListView: React.FC = () => {
   const [itemDraft, setItemDraft] = useState('');
   const [pegosExpanded, setPegosExpanded] = useState(true);
 
+  // List creation / rename / delete confirmation states
+  const [newListOpen, setNewListOpen] = useState(false);
+  const [newListName, setNewListName] = useState('');
+  const [newListShared, setNewListShared] = useState(true);
+  const [renamingListOpen, setRenamingListOpen] = useState(false);
+  const [renameListDraft, setRenameListDraft] = useState('');
+  const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(null);
+
+  // Category creation state
   const [newCatOpen, setNewCatOpen] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatShared, setNewCatShared] = useState(true);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const newListInputRef = useRef<HTMLInputElement | null>(null);
+  const renameListInputRef = useRef<HTMLInputElement | null>(null);
   const newCatInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Sync quick-add target category when user clicks a specific category pill
   useEffect(() => {
     if (selectedCategoryId !== 'all') {
       const exists = categories.some((c) => c.id === selectedCategoryId);
@@ -65,55 +85,93 @@ export const ShoppingListView: React.FC = () => {
   }, [selectedCategoryId, categories, targetCategoryId]);
 
   useEffect(() => {
+    if (newListOpen) {
+      const t = window.setTimeout(() => newListInputRef.current?.focus(), 40);
+      return () => window.clearTimeout(t);
+    }
+  }, [newListOpen]);
+
+  useEffect(() => {
+    if (renamingListOpen) {
+      const t = window.setTimeout(() => renameListInputRef.current?.focus(), 40);
+      return () => window.clearTimeout(t);
+    }
+  }, [renamingListOpen]);
+
+  useEffect(() => {
     if (newCatOpen) {
       const t = window.setTimeout(() => newCatInputRef.current?.focus(), 40);
       return () => window.clearTimeout(t);
     }
   }, [newCatOpen]);
 
-  const pendingCountsByCategory = useMemo(() => {
+  useEffect(() => {
+    setRenamingListOpen(false);
+    setConfirmDeleteListId(null);
+  }, [activeListId]);
+
+  const pendingCountsByList = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of items) {
       if (!item.checked) {
-        map.set(item.categoryId, (map.get(item.categoryId) || 0) + 1);
+        const lid = resolveItemListId(item);
+        map.set(lid, (map.get(lid) || 0) + 1);
       }
     }
     return map;
   }, [items]);
 
-  const totalPendingCount = useMemo(
-    () => items.filter((item) => !item.checked).length,
-    [items]
+  const activeListItems = useMemo(
+    () => items.filter((item) => resolveItemListId(item) === activeListId),
+    [items, activeListId]
+  );
+
+  const pendingCountsByCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of activeListItems) {
+      if (!item.checked) {
+        map.set(item.categoryId, (map.get(item.categoryId) || 0) + 1);
+      }
+    }
+    return map;
+  }, [activeListItems]);
+
+  const totalPendingInActiveList = useMemo(
+    () => activeListItems.filter((item) => !item.checked).length,
+    [activeListItems]
   );
 
   const pendingSections = useMemo(
-    () => groupPendingItemsByCategory(items, categories, selectedCategoryId),
-    [items, categories, selectedCategoryId]
+    () => groupPendingItemsByCategory(activeListItems, categories, selectedCategoryId, activeListId),
+    [activeListItems, categories, selectedCategoryId, activeListId]
   );
 
   const checkedItems = useMemo(
     () =>
-      items
+      activeListItems
         .filter(
           (item) =>
             item.checked &&
             (selectedCategoryId === 'all' || item.categoryId === selectedCategoryId)
         )
-        .sort((a, b) => (b.checkedAt || b.clientUpdatedAt).localeCompare(a.checkedAt || a.clientUpdatedAt)),
-    [items, selectedCategoryId]
+        .sort((a, b) =>
+          (b.checkedAt || b.clientUpdatedAt).localeCompare(a.checkedAt || a.clientUpdatedAt)
+        ),
+    [activeListItems, selectedCategoryId]
   );
 
   const suggestions = useMemo(
     () =>
       buildSmartSuggestions({
         catalog,
-        activeItems: items,
+        activeItems: activeListItems,
+        activeListId,
         selectedCategoryId,
         query: itemDraft,
         categories,
         maxTotal: 12,
       }),
-    [catalog, items, selectedCategoryId, itemDraft, categories]
+    [catalog, activeListItems, activeListId, selectedCategoryId, itemDraft, categories]
   );
 
   const categoryById = useMemo(
@@ -125,9 +183,8 @@ export const ShoppingListView: React.FC = () => {
     e.preventDefault();
     const trimmed = itemDraft.trim();
     if (!trimmed) return;
-    const catToUse =
-      selectedCategoryId !== 'all' ? selectedCategoryId : targetCategoryId;
-    const ok = await addItem(trimmed, catToUse);
+    const catToUse = selectedCategoryId !== 'all' ? selectedCategoryId : targetCategoryId;
+    const ok = await addItem(trimmed, catToUse, activeListId);
     if (ok) {
       setItemDraft('');
       inputRef.current?.focus();
@@ -135,9 +192,29 @@ export const ShoppingListView: React.FC = () => {
   };
 
   const handleAddSuggestion = async (name: string, categoryId: string) => {
-    const ok = await addItem(name, categoryId);
+    const ok = await addItem(name, categoryId, activeListId);
     if (ok && itemDraft.trim()) {
       setItemDraft('');
+    }
+  };
+
+  const handleCreateList = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newListName.trim();
+    if (!trimmed) return;
+    const created = await createList(trimmed, newListShared);
+    if (created) {
+      setNewListName('');
+      setNewListOpen(false);
+    }
+  };
+
+  const handleRenameList = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeList) return;
+    const ok = await renameList(activeList.id, renameListDraft);
+    if (ok) {
+      setRenamingListOpen(false);
     }
   };
 
@@ -157,7 +234,7 @@ export const ShoppingListView: React.FC = () => {
   if (!ready) {
     return (
       <div className="flex min-h-[240px] items-center justify-center text-sm text-[var(--muted)]">
-        Carregando lista de compras...
+        Carregando listas de compras...
       </div>
     );
   }
@@ -167,13 +244,13 @@ export const ShoppingListView: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      {/* Subtle Couple Sync Status (only shown when shared categories aren't linked to a couple yet) */}
+      {/* Subtle Couple Sync Status */}
       {!isTestMode && !hasCoupleSpace && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--muted)]">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
             <Users size={14} className="shrink-0 text-[var(--accent)]" />
             <span>
-              Categorias do casal funcionam offline agora e sincronizam automaticamente quando um parceiro estiver vinculado.
+              Listas compartilhadas funcionam offline agora e sincronizam em tempo real assim que o casal estiver vinculado.
             </span>
           </div>
           <Link
@@ -185,29 +262,274 @@ export const ShoppingListView: React.FC = () => {
         </div>
       )}
 
-      {hasCoupleSpace && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
-          <span className="inline-flex items-center gap-1.5">
-            <Users size={13} className="text-[var(--accent)]" />
-            <span>
-              {partnerName
-                ? `Compartilhado com ${partnerName} nas categorias do casal`
-                : 'Categorias do casal sincronizadas em tempo real'}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Lock size={12} />
-            <span>Categorias individuais privadas</span>
-          </span>
-        </div>
-      )}
+      {/* Multiple Shopping Lists Switcher */}
+      <section aria-label="Suas listas de compras" className="space-y-2.5">
+        <div
+          className="flex items-center gap-2 overflow-x-auto pb-1"
+          role="tablist"
+          aria-label="Listas de compras"
+        >
+          {lists.map((lst) => {
+            const active = lst.id === activeListId;
+            const pendingCount = pendingCountsByList.get(lst.id) || 0;
+            return (
+              <button
+                key={lst.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveListId(lst.id)}
+                title={lst.isShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-[var(--radius-md)] border px-3.5 py-2 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-[var(--accent)] bg-[var(--surface)] text-[var(--foreground)] shadow-sm ring-1 ring-[var(--accent)]/25'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)]/60 text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                {lst.isShared ? (
+                  <Users
+                    size={14}
+                    className={active ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Lock
+                    size={13}
+                    className={active ? 'text-[var(--foreground)]' : 'text-[var(--muted)]'}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className={active ? 'font-semibold' : ''}>{lst.name}</span>
+                {pendingCount > 0 && (
+                  <span
+                    className={`rounded-[var(--radius-sm)] px-1.5 py-0.5 font-mono-tabular text-[11px] tabular-nums ${
+                      active
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                        : 'bg-[var(--surface)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {pendingCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
 
-      {/* Horizontal Scrollable Category Filter Bar */}
+          <button
+            type="button"
+            onClick={() => {
+              setNewListOpen((v) => !v);
+              setNewCatOpen(false);
+            }}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-dashed border-[var(--border-strong)] bg-transparent px-3.5 py-2 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--foreground)]"
+          >
+            <Plus size={14} />
+            <span>Nova Lista</span>
+          </button>
+        </div>
+
+        {/* Inline New List Creator */}
+        {newListOpen && (
+          <form
+            onSubmit={handleCreateList}
+            className="card space-y-3 border-[var(--border-strong)] bg-[var(--surface)] !p-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+                <ListChecks size={15} className="text-[var(--accent)]" />
+                <span>Criar nova lista de compras</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setNewListOpen(false)}
+                className="icon-square-btn icon-square-btn--sm"
+                aria-label="Fechar criação de lista"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <input
+                ref={newListInputRef}
+                type="text"
+                value={newListName}
+                onChange={(e) => setNewListName(e.target.value)}
+                maxLength={80}
+                placeholder="Nome da lista (ex.: Churrasco, Viagem, Farmácia)..."
+                aria-label="Nome da nova lista"
+                className="pf-input min-h-[44px] flex-1 !text-[16px] sm:!text-sm"
+              />
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={newListShared}
+                onClick={() => setNewListShared((v) => !v)}
+                className={`inline-flex min-h-[44px] items-center justify-between gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-xs font-medium transition-colors ${
+                  newListShared
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {newListShared ? <Users size={14} /> : <Lock size={14} />}
+                  <span>{newListShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}</span>
+                </span>
+                <span
+                  className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
+                    newListShared ? 'bg-[var(--accent)] justify-end' : 'bg-[var(--border-strong)] justify-start'
+                  }`}
+                >
+                  <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--muted)]">
+                {newListShared
+                  ? partnerName
+                    ? `Todos os itens desta lista sincronizam com ${partnerName}.`
+                    : 'Todos os itens desta lista ficam sincronizados para o casal.'
+                  : 'Lista privada: visível exclusivamente na sua conta.'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewListOpen(false)}
+                  className="btn btn-secondary btn--sm min-h-[40px]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={!newListName.trim()}
+                  className="btn btn-primary btn--sm min-h-[40px] disabled:opacity-50"
+                >
+                  Criar lista
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {/* Active List Context Header */}
+        {activeList && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+            {renamingListOpen ? (
+              <form onSubmit={handleRenameList} className="flex flex-1 flex-wrap items-center gap-2">
+                <input
+                  ref={renameListInputRef}
+                  type="text"
+                  value={renameListDraft}
+                  onChange={(e) => setRenameListDraft(e.target.value)}
+                  maxLength={80}
+                  aria-label="Novo nome da lista"
+                  className="pf-input min-h-[40px] flex-1 !text-[16px] sm:!text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={!renameListDraft.trim()}
+                  className="btn btn-primary btn--sm min-h-[40px]"
+                >
+                  Salvar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRenamingListOpen(false)}
+                  className="btn btn-secondary btn--sm min-h-[40px]"
+                >
+                  Cancelar
+                </button>
+              </form>
+            ) : (
+              <>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="font-display text-base font-semibold text-[var(--foreground)] truncate">
+                    {activeList.name}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] font-medium ${
+                      activeList.isShared
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {activeList.isShared ? <Users size={11} /> : <Lock size={11} />}
+                    <span>
+                      {activeList.isShared
+                        ? partnerName
+                          ? `Casal · ${partnerName}`
+                          : 'Compartilhada com o casal'
+                        : 'Privada (Só minha)'}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {!activeList.isDefault && confirmDeleteListId === activeList.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void deleteList(activeList.id);
+                          setConfirmDeleteListId(null);
+                        }}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--status-alert)] px-2.5 py-1 text-xs font-medium text-white"
+                      >
+                        Confirmar exclusão
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteListId(null)}
+                        className="btn btn-secondary btn--sm min-h-[36px]"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {!activeList.isDefault && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenameListDraft(activeList.name);
+                              setRenamingListOpen(true);
+                            }}
+                            aria-label={`Renomear lista ${activeList.name}`}
+                            title="Renomear lista"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteListId(activeList.id)}
+                            aria-label={`Excluir lista ${activeList.name}`}
+                            title="Excluir lista"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] hover:bg-[var(--status-alert-soft)] hover:text-[var(--status-alert)]"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Horizontal Scrollable Internal Category Filter Bar */}
       <div className="space-y-2">
         <div
           className="flex items-center gap-2 overflow-x-auto pb-1"
           role="tablist"
-          aria-label="Categorias da lista de compras"
+          aria-label="Categorias internas da lista"
         >
           <button
             type="button"
@@ -221,7 +543,7 @@ export const ShoppingListView: React.FC = () => {
             }`}
           >
             <span>Todas</span>
-            {totalPendingCount > 0 && (
+            {totalPendingInActiveList > 0 && (
               <span
                 className={`rounded-[var(--radius-sm)] px-1.5 py-0.5 font-mono-tabular text-[11px] tabular-nums ${
                   selectedCategoryId === 'all'
@@ -229,7 +551,7 @@ export const ShoppingListView: React.FC = () => {
                     : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
                 }`}
               >
-                {totalPendingCount}
+                {totalPendingInActiveList}
               </span>
             )}
           </button>
@@ -244,26 +566,12 @@ export const ShoppingListView: React.FC = () => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSelectedCategoryId(cat.id)}
-                title={cat.isShared ? 'Compartilhada com o casal' : 'Individual (privada)'}
                 className={`inline-flex min-h-[44px] sm:min-h-[36px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
                     ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold'
                     : 'border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
                 }`}
               >
-                {cat.isShared ? (
-                  <Users
-                    size={13}
-                    className={active ? 'text-current' : 'text-[var(--accent)]'}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Lock
-                    size={12}
-                    className={active ? 'text-current' : 'text-[var(--muted)]'}
-                    aria-hidden="true"
-                  />
-                )}
                 <span>{cat.name}</span>
                 {count > 0 && (
                   <span
@@ -282,7 +590,10 @@ export const ShoppingListView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setNewCatOpen((open) => !open)}
+            onClick={() => {
+              setNewCatOpen((open) => !open);
+              setNewListOpen(false);
+            }}
             className="inline-flex min-h-[44px] sm:min-h-[36px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-dashed border-[var(--border-strong)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--foreground)]"
           >
             <Plus size={13} />
@@ -298,7 +609,7 @@ export const ShoppingListView: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-[var(--foreground)]">
-                Nova categoria de compras
+                Nova categoria interna
               </span>
               <button
                 type="button"
@@ -317,7 +628,7 @@ export const ShoppingListView: React.FC = () => {
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
                 maxLength={60}
-                placeholder="Nome da categoria (ex.: Pet, Churrasco)..."
+                placeholder="Nome da categoria (ex.: Pet, Bebidas)..."
                 aria-label="Nome da nova categoria"
                 className="pf-input min-h-[44px] flex-1 !text-[16px] sm:!text-sm"
               />
@@ -335,7 +646,7 @@ export const ShoppingListView: React.FC = () => {
               >
                 <span className="inline-flex items-center gap-1.5">
                   {newCatShared ? <Users size={14} /> : <Lock size={14} />}
-                  <span>Compartilhar com o casal</span>
+                  <span>Compartilhar categoria</span>
                 </span>
                 <span
                   className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
@@ -349,9 +660,7 @@ export const ShoppingListView: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-[var(--muted)]">
-                {newCatShared
-                  ? 'Visível e editável por ambos em tempo real.'
-                  : 'Privada: visível apenas na sua conta.'}
+                A visibilidade dos itens continua seguindo o escopo da lista ativa.
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -386,7 +695,11 @@ export const ShoppingListView: React.FC = () => {
               maxLength={140}
               autoComplete="off"
               enterKeyHint="done"
-              placeholder="Adicionar item (ex.: Frutas, Pão, Suco)..."
+              placeholder={
+                activeList
+                  ? `Adicionar item em ${activeList.name}...`
+                  : 'Adicionar item (ex.: Frutas, Pão, Suco)...'
+              }
               aria-label="Adicionar item na lista de compras"
               className="pf-input min-h-[44px] w-full flex-1 !text-[16px]"
             />
@@ -410,12 +723,12 @@ export const ShoppingListView: React.FC = () => {
                   setSelectedCategoryId(nextId);
                 }
               }}
-              aria-label="Categoria de destino do item"
+              aria-label="Categoria do item"
               className="pf-select min-h-[44px] flex-1 !text-[16px] sm:w-48 sm:flex-none sm:!text-sm"
             >
               {categories.map((cat) => (
                 <option key={cat.id} value={cat.id}>
-                  {cat.name} ({cat.isShared ? 'Casal' : 'Individual'})
+                  {cat.name}
                 </option>
               ))}
             </select>
@@ -487,7 +800,7 @@ export const ShoppingListView: React.FC = () => {
         )}
       </div>
 
-      {/* Pending Items Grouped by Category */}
+      {/* Pending Items Grouped by Internal Category */}
       {pendingSections.length === 0 ? (
         <div className="card flex flex-col items-center justify-center gap-2 py-10 text-center">
           <div className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-md)] bg-[var(--surface-subtle)] text-[var(--muted)]">
@@ -496,7 +809,7 @@ export const ShoppingListView: React.FC = () => {
           <p className="text-sm font-semibold text-[var(--foreground)]">
             {activeCategory
               ? `Nenhum item pendente em ${activeCategory.name}`
-              : 'Sua lista de compras está em dia'}
+              : `${activeList?.name || 'Esta lista'} está em dia`}
           </p>
           <p className="max-w-sm text-xs text-[var(--muted)]">
             Adicione um item acima ou toque em uma sugestão frequente para preencher sua previsão de compras.
@@ -507,22 +820,12 @@ export const ShoppingListView: React.FC = () => {
           {pendingSections.map(({ category, items: sectionItems }) => (
             <section key={category.id} className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2 min-w-0">
-                  <h3 className="!m-0 !bg-none !p-0 font-display text-sm font-semibold text-[var(--foreground)] truncate">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h3 className="!m-0 !bg-none !p-0 truncate font-display text-sm font-semibold text-[var(--foreground)]">
                     {category.name}
                   </h3>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[11px] font-medium ${
-                      category.isShared
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
-                    }`}
-                  >
-                    {category.isShared ? <Users size={11} /> : <Lock size={11} />}
-                    <span>{category.isShared ? 'Casal' : 'Individual'}</span>
-                  </span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
                     {sectionItems.length} {sectionItems.length === 1 ? 'item' : 'itens'}
                   </span>
@@ -592,7 +895,7 @@ export const ShoppingListView: React.FC = () => {
         </div>
       )}
 
-      {/* Custom empty-category deletion shortcut when filtering a custom category with 0 pending items */}
+      {/* Custom empty-category deletion shortcut */}
       {activeCategory && !activeCategory.isDefault && pendingSections.length === 0 && (
         <div className="flex justify-end">
           <button
@@ -604,7 +907,7 @@ export const ShoppingListView: React.FC = () => {
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] hover:border-[var(--status-alert)] hover:text-[var(--status-alert)]"
           >
             <Trash2 size={13} />
-            <span>Excluir categoria "{activeCategory.name}"</span>
+            <span>Excluir categoria &quot;{activeCategory.name}&quot;</span>
           </button>
         </div>
       )}
@@ -628,7 +931,7 @@ export const ShoppingListView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => void clearCheckedItems(selectedCategoryId)}
+              onClick={() => void clearCheckedItems(selectedCategoryId, activeListId)}
               className="btn btn-secondary btn--sm min-h-[40px]"
             >
               <Trash2 size={13} />

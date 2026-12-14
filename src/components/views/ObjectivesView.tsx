@@ -91,7 +91,7 @@ export function ObjectivesView() {
   const opportunities = useMemo(() => {
     return records
       .filter((r) => {
-        if (r.recordType !== 'oportunidade') return false;
+        if (r.recordType !== 'oportunidade' && !r.opportunityMeta) return false;
         if (r.status === 'arquivado' || r.archivedAt !== null) return false;
         if (oppStatusFilter !== 'todas' && r.status !== oppStatusFilter) return false;
         if (areaFilter !== 'todas' && !r.areaIds.includes(areaFilter)) return false;
@@ -159,7 +159,7 @@ export function ObjectivesView() {
   const handleConvertOppToAction = async (opp: KnowledgeRecord) => {
     const step = opp.opportunityMeta?.nextStep?.trim();
     await createRecord({
-      recordType: 'acao',
+      recordType: 'tarefa',
       title: step ? `${step} (${opp.title})` : `Avaliar oportunidade: ${opp.title}`,
       content: opp.opportunityMeta?.decision
         ? `Decisão registrada: ${opp.opportunityMeta.decision}`
@@ -170,7 +170,7 @@ export function ObjectivesView() {
       isFlexible: true,
       scheduledDate: toYmd(),
     });
-    notify('Ação flexível criada na rotina de hoje.', 'ok');
+    notify('Tarefa flexível criada em Tarefas de hoje.', 'ok');
   };
 
   const handleConvertOppToProject = async (opp: KnowledgeRecord) => {
@@ -194,7 +194,10 @@ export function ObjectivesView() {
 
   const activeObjCount = objectives.filter((o) => o.status === 'em_desenvolvimento').length;
   const openOppCount = records.filter(
-    (r) => r.recordType === 'oportunidade' && r.status !== 'arquivado' && r.archivedAt === null
+    (r) =>
+      (r.recordType === 'oportunidade' || Boolean(r.opportunityMeta)) &&
+      r.status !== 'arquivado' &&
+      r.archivedAt === null
   ).length;
 
   return (
@@ -222,7 +225,7 @@ export function ObjectivesView() {
         ) : (
           <button
             type="button"
-            onClick={() => openQuickCapture({ recordType: 'oportunidade' })}
+            onClick={() => openQuickCapture({ recordType: 'nota', opportunityMeta: {} })}
             className="inline-flex min-h-[40px] self-start items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] sm:self-auto"
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={2} />
@@ -502,7 +505,7 @@ export function ObjectivesView() {
               </p>
               <button
                 type="button"
-                onClick={() => openQuickCapture({ recordType: 'oportunidade' })}
+                onClick={() => openQuickCapture({ recordType: 'nota', opportunityMeta: {} })}
                 className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
               >
                 Registrar oportunidade
@@ -613,7 +616,7 @@ export function ObjectivesView() {
                           className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
                         >
                           <ListChecks className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          Criar ação hoje
+                          Criar tarefa hoje
                         </button>
                         <button
                           type="button"

@@ -1,4 +1,10 @@
 import type { Habit, HabitLog, KnowledgeRecord } from '../types/anotai';
+import {
+  getTaskEffectiveRange,
+  isHabitScheduledOnYmd,
+  isTaskActiveOnDate,
+  isTaskRecordType,
+} from './domain';
 import { formatShortDate, parseFlexibleDate, shiftYmd, toYmd } from './format';
 
 export type CalendarRangeMode = '7d' | '14d' | 'month' | 'year';
@@ -193,12 +199,14 @@ export function summarizeDayActivity(
   if (showActions) {
     for (const rec of records) {
       if (rec.archivedAt !== null || rec.status === 'arquivado') continue;
-      if (rec.recordType !== 'acao' && rec.recordType !== 'compromisso') continue;
-      if (rec.scheduledDate !== ymd) continue;
+      if (!isTaskRecordType(rec.recordType)) continue;
+      if (!isTaskActiveOnDate(rec, ymd)) continue;
 
+      const isFixed =
+        !rec.isFlexible && (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
       if (rec.status === 'concluido') {
         completedActions.push(rec);
-      } else if (rec.recordType === 'compromisso' && !rec.isFlexible) {
+      } else if (isFixed) {
         fixedCommitments.push(rec);
       } else {
         flexibleActions.push(rec);
@@ -212,6 +220,7 @@ export function summarizeDayActivity(
   const eligibleHabits = showHabits
     ? habits.filter((h) => {
         if (h.archived || h.paused) return false;
+        if (!isHabitScheduledOnYmd(h, ymd)) return false;
         if (specificHabitId) return h.id === specificHabitId;
         return true;
       })
@@ -288,11 +297,16 @@ export function buildDaySummaryIndex(
   if (showActions) {
     for (const rec of records) {
       if (rec.archivedAt !== null || rec.status === 'arquivado') continue;
-      if (rec.recordType !== 'acao' && rec.recordType !== 'compromisso') continue;
-      if (!rec.scheduledDate) continue;
-      const list = recordsByDate.get(rec.scheduledDate);
-      if (list) list.push(rec);
-      else recordsByDate.set(rec.scheduledDate, [rec]);
+      if (!isTaskRecordType(rec.recordType)) continue;
+      const range = getTaskEffectiveRange(rec);
+      if (!range) continue;
+      for (const ymd of ymds) {
+        if (ymd >= range.start && ymd <= range.end) {
+          const list = recordsByDate.get(ymd);
+          if (list) list.push(rec);
+          else recordsByDate.set(ymd, [rec]);
+        }
+      }
     }
   }
 

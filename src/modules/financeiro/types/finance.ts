@@ -222,6 +222,9 @@ export interface SyncStatus {
   lastSyncedAt: string;
 }
 
+export type { FinanceInboxItem } from '../../../types/anotai';
+export type FinanceInboxConfirmScope = 'individual' | 'compartilhado';
+
 export interface ToastState {
   id: number;
   message: string;

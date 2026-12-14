@@ -2,7 +2,21 @@ import type {
   ShoppingCatalogEntry,
   ShoppingCategory,
   ShoppingItem,
+  ShoppingList,
 } from '../types/shopping';
+
+export const DEFAULT_SHARED_LIST_ID = 'list_casal_principal';
+export const DEFAULT_PRIVATE_LIST_ID = 'list_privada_principal';
+
+export const DEFAULT_SHOPPING_LISTS: ReadonlyArray<{
+  id: string;
+  name: string;
+  isShared: boolean;
+  sortOrder: number;
+}> = [
+  { id: DEFAULT_SHARED_LIST_ID, name: 'Lista do Casal', isShared: true, sortOrder: 10 },
+  { id: DEFAULT_PRIVATE_LIST_ID, name: 'Minha Lista Privada', isShared: false, sortOrder: 20 },
+];
 
 export const DEFAULT_SHOPPING_CATEGORIES: ReadonlyArray<{
   id: string;
@@ -57,6 +71,14 @@ export function buildShoppingItemId(): string {
   return `shp_${Date.now().toString(36)}_${rand}`;
 }
 
+export function buildShoppingListId(name: string, isShared: boolean): string {
+  const norm = normalizeShoppingName(name);
+  const slug = sanitizeFirestoreId(norm.replace(/\s+/g, '_'), 'lista').slice(0, 48);
+  const rand = Math.random().toString(36).slice(2, 6);
+  const hash = fnv1aHex(`${isShared ? 's' : 'p'}::${norm}::${Date.now()}::${rand}`);
+  return `lst_${isShared ? 'casal' : 'priv'}_${slug}_${hash}`.slice(0, 128);
+}
+
 export function buildShoppingCatalogId(categoryId: string, normalizedName: string): string {
   const safeCat = sanitizeFirestoreId(categoryId, 'cat').slice(0, 48);
   const slug = sanitizeFirestoreId(normalizedName.replace(/\s+/g, '_'), 'item').slice(0, 48);
@@ -76,6 +98,75 @@ export function buildDeterministicCoupleId(uidA: string, uidB: string): string {
   const b = sanitizeFirestoreId(uidB, 'u2').slice(0, 56);
   const pair = [a, b].sort();
   return `couple_${pair[0]}_${pair[1]}`.slice(0, 128);
+}
+
+export function resolveItemListId(item: Pick<ShoppingItem, 'isShared'> & { listId?: string }): string {
+  const trimmed = String(item.listId || '').trim();
+  if (trimmed) return sanitizeFirestoreId(trimmed, 'lst');
+  return item.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID;
+}
+
+export function normalizeLegacyShoppingItem(item: ShoppingItem): ShoppingItem {
+  const listId = resolveItemListId(item);
+  if (item.listId === listId) return item;
+  return { ...item, listId };
+}
+
+export function createDefaultShoppingLists(
+  uid: string,
+  coupleId = '',
+  nowIso = new Date().toISOString()
+): ShoppingList[] {
+  return DEFAULT_SHOPPING_LISTS.map((def) => ({
+    id: def.id,
+    ownerUid: sanitizeFirestoreId(uid, 'user'),
+    coupleId: def.isShared ? coupleId : '',
+    name: def.name,
+    isShared: def.isShared,
+    isDefault: true,
+    sortOrder: def.sortOrder,
+    archived: false,
+    clientCreatedAt: nowIso,
+    clientUpdatedAt: nowIso,
+  }));
+}
+
+export function mergeListsWithDefaults(
+  storedLists: ShoppingList[],
+  uid: string,
+  coupleId = ''
+): ShoppingList[] {
+  const byId = new Map<string, ShoppingList>();
+  const defaults = createDefaultShoppingLists(uid, coupleId);
+  for (const def of defaults) {
+    byId.set(def.id, def);
+  }
+  for (const lst of storedLists) {
+    if (!lst || !lst.id || !lst.name) continue;
+    const isBuiltIn = defaults.some((d) => d.id === lst.id);
+    if (isBuiltIn) {
+      const def = byId.get(lst.id)!;
+      byId.set(lst.id, {
+        ...def,
+        ...lst,
+        isShared: def.isShared,
+        isDefault: true,
+        archived: false,
+        coupleId: def.isShared ? lst.coupleId || coupleId : '',
+      });
+    } else if (!lst.archived) {
+      byId.set(lst.id, {
+        ...lst,
+        isDefault: false,
+        archived: false,
+        coupleId: lst.isShared ? lst.coupleId || coupleId : '',
+      });
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => {
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+  });
 }
 
 export function createDefaultShoppingCategories(
@@ -135,6 +226,7 @@ export function mergeCategoriesWithDefaults(
 export interface BuildSuggestionsParams {
   catalog: ShoppingCatalogEntry[];
   activeItems: ShoppingItem[];
+  activeListId?: string;
   selectedCategoryId: string | 'all';
   query: string;
   categories: ShoppingCategory[];
@@ -144,6 +236,7 @@ export interface BuildSuggestionsParams {
 export function buildSmartSuggestions({
   catalog,
   activeItems,
+  activeListId,
   selectedCategoryId,
   query,
   categories,
@@ -151,7 +244,7 @@ export function buildSmartSuggestions({
 }: BuildSuggestionsParams): ShoppingCatalogEntry[] {
   const pendingKeySet = new Set(
     activeItems
-      .filter((item) => !item.checked)
+      .filter((item) => !item.checked && (!activeListId || resolveItemListId(item) === activeListId))
       .map((item) => `${item.categoryId}::${normalizeShoppingName(item.name)}`)
   );
 
@@ -193,7 +286,6 @@ export function buildSmartSuggestions({
     return sorted.slice(0, maxTotal);
   }
 
-  // When "Todas" is active with empty query, pick top items per category first so every active category surfaces suggestions.
   const picked: ShoppingCatalogEntry[] = [];
   const pickedIds = new Set<string>();
   const perCategoryLimit = 3;
@@ -232,10 +324,14 @@ export interface GroupedShoppingSection {
 export function groupPendingItemsByCategory(
   items: ShoppingItem[],
   categories: ShoppingCategory[],
-  selectedCategoryId: string | 'all'
+  selectedCategoryId: string | 'all',
+  activeListId?: string
 ): GroupedShoppingSection[] {
   const pending = items.filter((item) => {
     if (item.checked) return false;
+    if (activeListId && resolveItemListId(item) !== activeListId) {
+      return false;
+    }
     if (selectedCategoryId !== 'all' && item.categoryId !== selectedCategoryId) {
       return false;
     }
@@ -287,6 +383,7 @@ export function groupPendingItemsByCategory(
 }
 
 export function buildSandboxShoppingSeed(uid: string): {
+  lists: ShoppingList[];
   categories: ShoppingCategory[];
   items: ShoppingItem[];
   catalog: ShoppingCatalogEntry[];
@@ -296,8 +393,22 @@ export function buildSandboxShoppingSeed(uid: string): {
     new Date(now.getTime() - minutesAgo * 60_000).toISOString();
   const safeUid = sanitizeFirestoreId(uid, 'sandbox_test_user');
   const coupleId = 'couple_sandbox_casal';
+  const defaultLists = createDefaultShoppingLists(safeUid, coupleId, iso(300));
+  const extraList: ShoppingList = {
+    id: 'lst_casal_fds_demo',
+    ownerUid: safeUid,
+    coupleId,
+    name: 'Fim de semana / Churrasco',
+    isShared: true,
+    isDefault: false,
+    sortOrder: 30,
+    archived: false,
+    clientCreatedAt: iso(250),
+    clientUpdatedAt: iso(250),
+  };
+  const lists = [...defaultLists, extraList];
+  const listMap = new Map(lists.map((l) => [l.id, l]));
   const categories = createDefaultShoppingCategories(safeUid, coupleId, iso(300));
-
   const catMap = new Map(categories.map((c) => [c.id, c]));
 
   const mkItem = (
@@ -305,18 +416,22 @@ export function buildSandboxShoppingSeed(uid: string): {
     name: string,
     categoryId: string,
     checked: boolean,
-    minutesAgo: number
+    minutesAgo: number,
+    listId?: string
   ): ShoppingItem => {
     const cat = catMap.get(categoryId)!;
+    const resolvedListId = listId || (cat.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
+    const parentList = listMap.get(resolvedListId)!;
     return {
       id,
+      listId: parentList.id,
       ownerUid: safeUid,
-      coupleId: cat.isShared ? coupleId : '',
+      coupleId: parentList.isShared ? coupleId : '',
       name,
       normalizedName: normalizeShoppingName(name),
       categoryId: cat.id,
       categoryName: cat.name,
-      isShared: cat.isShared,
+      isShared: parentList.isShared,
       checked,
       checkedByUid: checked ? safeUid : '',
       checkedAt: checked ? iso(Math.max(1, minutesAgo - 5)) : '',
@@ -328,14 +443,16 @@ export function buildSandboxShoppingSeed(uid: string): {
   };
 
   const items: ShoppingItem[] = [
-    mkItem('shp_demo_1', 'Café em grãos', 'cat_mercado', false, 50),
-    mkItem('shp_demo_2', 'Leite integral', 'cat_mercado', false, 45),
-    mkItem('shp_demo_3', 'Bananas prata', 'cat_feira', false, 35),
-    mkItem('shp_demo_4', 'Tomate italiano', 'cat_feira', false, 30),
-    mkItem('shp_demo_5', 'Detergente neutro', 'cat_casa', false, 25),
-    mkItem('shp_demo_6', 'Protetor solar facial', 'cat_farmacia', false, 20),
-    mkItem('shp_demo_7', 'Pão de fermentação natural', 'cat_mercado', true, 120),
-    mkItem('shp_demo_8', 'Papel toalha', 'cat_casa', true, 90),
+    mkItem('shp_demo_1', 'Café em grãos', 'cat_mercado', false, 50, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_2', 'Leite integral', 'cat_mercado', false, 45, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_3', 'Bananas prata', 'cat_feira', false, 35, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_4', 'Tomate italiano', 'cat_feira', false, 30, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_5', 'Detergente neutro', 'cat_casa', false, 25, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_6', 'Protetor solar facial', 'cat_farmacia', false, 20, DEFAULT_PRIVATE_LIST_ID),
+    mkItem('shp_demo_7', 'Pão de fermentação natural', 'cat_mercado', true, 120, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_8', 'Papel toalha', 'cat_casa', true, 90, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_9', 'Carvão vegetal', 'cat_casa', false, 15, extraList.id),
+    mkItem('shp_demo_10', 'Limão tahiti', 'cat_feira', false, 12, extraList.id),
   ];
 
   const mkCatalog = (
@@ -377,5 +494,5 @@ export function buildSandboxShoppingSeed(uid: string): {
     mkCatalog('Pilha AA', 'cat_outros', 3, 700),
   ];
 
-  return { categories, items, catalog };
+  return { lists, categories, items, catalog };
 }

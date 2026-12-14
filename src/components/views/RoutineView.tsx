@@ -15,7 +15,13 @@ import { useAnotai } from '../../context/AnotaiContext';
 import type { Habit, HabitCadence, KnowledgeRecord } from '../../types/anotai';
 import { HABIT_PERIOD_LABELS } from '../../types/anotai';
 import {
+  HABIT_WEEKDAY_LABELS,
   computeHabitStats,
+  formatHabitCadenceLabel,
+  formatTaskPeriodBadge,
+  isHabitScheduledOnYmd,
+  isTaskRecordType,
+  normalizeHabitDaysOfWeek,
   partitionRoutineItems,
   validateHabitInput,
 } from '../../utils/domain';
@@ -69,6 +75,8 @@ export function RoutineView() {
   const [quickTitle, setQuickTitle] = useState('');
   const [quickKind, setQuickKind] = useState<'flexivel' | 'compromisso'>('flexivel');
   const [quickDate, setQuickDate] = useState(todayYmd);
+  const [quickMultiDay, setQuickMultiDay] = useState(false);
+  const [quickEndDate, setQuickEndDate] = useState(() => shiftYmd(todayYmd, 2));
   const [quickTime, setQuickTime] = useState('');
   const [quickError, setQuickError] = useState('');
 
@@ -86,6 +94,7 @@ export function RoutineView() {
   const [hAreaId, setHAreaId] = useState('');
   const [hCadence, setHCadence] = useState<HabitCadence>('semanal');
   const [hTarget, setHTarget] = useState(4);
+  const [hDaysOfWeek, setHDaysOfWeek] = useState<number[]>([1, 3, 5]);
   const [hPeriod, setHPeriod] = useState<Habit['preferredPeriod']>('manha');
   const [hError, setHError] = useState('');
   const [confirmDeleteHabitId, setConfirmDeleteHabitId] = useState<string | null>(null);
@@ -103,7 +112,7 @@ export function RoutineView() {
     return records
       .filter((r) => {
         if (r.status === 'arquivado' || r.archivedAt !== null) return false;
-        if (r.recordType !== 'acao' && r.recordType !== 'compromisso') return false;
+        if (!isTaskRecordType(r.recordType)) return false;
         if (actionStatus === 'abertas' && r.status !== 'ativo') return false;
         if (actionStatus === 'aguardando' && r.status !== 'aguardando') return false;
         if (actionStatus === 'concluidas' && r.status !== 'concluido') return false;
@@ -112,8 +121,8 @@ export function RoutineView() {
         return true;
       })
       .sort((a, b) => {
-        const da = a.scheduledDate ?? '9999-12-31';
-        const db = b.scheduledDate ?? '9999-12-31';
+        const da = a.startDate ?? a.scheduledDate ?? '9999-12-31';
+        const db = b.startDate ?? b.scheduledDate ?? '9999-12-31';
         if (da !== db) return da.localeCompare(db);
         return b.updatedAt.localeCompare(a.updatedAt);
       });
@@ -127,23 +136,40 @@ export function RoutineView() {
   const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickTitle.trim()) {
-      setQuickError('Escreva a atividade ou compromisso antes de adicionar.');
+      setQuickError('Escreva o título da tarefa antes de adicionar.');
       return;
     }
     setQuickError('');
     const isFixed = quickKind === 'compromisso';
+    let startDate: string | null = null;
+    let endDate: string | null = null;
+    let scheduledDate: string | null = quickDate || null;
+    if (quickMultiDay) {
+      const s = quickDate || todayYmd;
+      const eDate = quickEndDate && quickEndDate >= s ? quickEndDate : s;
+      startDate = s;
+      endDate = eDate;
+      scheduledDate = s;
+    }
     await createRecord({
-      recordType: isFixed ? 'compromisso' : 'acao',
+      recordType: 'tarefa',
       title: quickTitle.trim(),
       content: '',
       isFlexible: !isFixed,
-      scheduledDate: quickDate || null,
+      scheduledDate,
+      startDate,
+      endDate,
       scheduledTime: isFixed && quickTime ? quickTime : null,
     });
     setQuickTitle('');
     setQuickTime('');
+    setQuickMultiDay(false);
     notify(
-      isFixed ? 'Compromisso fixo registrado.' : 'Atividade flexível adicionada.',
+      isFixed
+        ? 'Tarefa com horário fixo registrada.'
+        : startDate && endDate && startDate !== endDate
+          ? 'Tarefa contínua adicionada para vários dias.'
+          : 'Tarefa adicionada em Tarefas de hoje.',
       'ok'
     );
   };
@@ -153,7 +179,7 @@ export function RoutineView() {
     await updateRecord(
       rec.id,
       { status: nextStatus },
-      nextStatus === 'concluido' ? 'Marcado como concluído' : 'Reaberto na rotina'
+      nextStatus === 'concluido' ? 'Marcado como concluído' : 'Reaberto em Tarefas e hábitos'
     );
     notify(nextStatus === 'concluido' ? 'Concluído.' : 'Item reaberto.', 'ok');
   };
@@ -161,7 +187,7 @@ export function RoutineView() {
   const handleMoveToDate = async (rec: KnowledgeRecord, targetDate: string | null, label: string) => {
     await updateRecord(
       rec.id,
-      { scheduledDate: targetDate },
+      { scheduledDate: targetDate, startDate: null, endDate: null },
       `Reorganizado: ${label}`
     );
     notify(`Movido para ${label}.`, 'neutral');
@@ -174,6 +200,7 @@ export function RoutineView() {
     setHAreaId('');
     setHCadence('semanal');
     setHTarget(4);
+    setHDaysOfWeek([1, 3, 5]);
     setHPeriod('manha');
     setHError('');
     setHabitModalOpen(true);
@@ -186,9 +213,21 @@ export function RoutineView() {
     setHAreaId(habit.areaId ?? '');
     setHCadence(habit.cadence);
     setHTarget(habit.targetPerWeek);
+    const existingDays = normalizeHabitDaysOfWeek(habit.daysOfWeek);
+    setHDaysOfWeek(existingDays.length > 0 ? existingDays : [1, 3, 5]);
     setHPeriod(habit.preferredPeriod);
     setHError('');
     setHabitModalOpen(true);
+  };
+
+  const toggleHabitWeekday = (dayIndex: number) => {
+    setHDaysOfWeek((prev) => {
+      const next = prev.includes(dayIndex)
+        ? prev.filter((d) => d !== dayIndex)
+        : [...prev, dayIndex];
+      return normalizeHabitDaysOfWeek(next);
+    });
+    if (hError) setHError('');
   };
 
   const handleSaveHabit = async (e: React.FormEvent) => {
@@ -198,12 +237,23 @@ export function RoutineView() {
       setHError(check.errors.name ?? 'Nome inválido.');
       return;
     }
+    const normalizedDays = normalizeHabitDaysOfWeek(hDaysOfWeek);
+    if (hCadence === 'dias_especificos' && normalizedDays.length === 0) {
+      setHError('Selecione pelo menos um dia da semana.');
+      return;
+    }
     const payload = {
       name: hName,
       description: hDesc,
       areaId: hAreaId || null,
       cadence: hCadence,
-      targetPerWeek: hCadence === 'diario' ? 7 : hTarget,
+      targetPerWeek:
+        hCadence === 'diario'
+          ? 7
+          : hCadence === 'dias_especificos'
+            ? normalizedDays.length
+            : hTarget,
+      daysOfWeek: hCadence === 'dias_especificos' ? normalizedDays : undefined,
       preferredPeriod: hPeriod,
     };
     if (editingHabit) {
@@ -218,13 +268,15 @@ export function RoutineView() {
   const renderMetaLine = (rec: KnowledgeRecord) => {
     const parts: string[] = [];
     parts.push(
-      rec.recordType === 'compromisso' && !rec.isFlexible
-        ? 'Compromisso fixo'
-        : 'Atividade flexível'
+      !rec.isFlexible && (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
+        ? 'Horário fixo'
+        : 'Tarefa flexível'
     );
-    if (rec.scheduledDate) {
+    if (rec.scheduledDate && (!rec.startDate || rec.startDate === rec.endDate)) {
       const dateStr = formatShortDate(rec.scheduledDate);
       parts.push(rec.scheduledTime ? `${dateStr} · ${rec.scheduledTime}` : dateStr);
+    } else if (rec.scheduledTime) {
+      parts.push(rec.scheduledTime);
     }
     if (rec.projectId && projectById.get(rec.projectId)) {
       parts.push(projectById.get(rec.projectId)!);
@@ -234,21 +286,26 @@ export function RoutineView() {
     return parts.join(' · ');
   };
 
-  const doneHabitsToday = useMemo(
+  const scheduledHabitsToday = useMemo(
     () =>
       habits.filter(
-        (h) =>
-          !h.archived &&
-          !h.paused &&
-          habitLogs.some((l) => l.habitId === h.id && l.date === todayYmd)
+        (h) => !h.archived && !h.paused && isHabitScheduledOnYmd(h, todayYmd)
+      ),
+    [habits, todayYmd]
+  );
+
+  const doneHabitsToday = useMemo(
+    () =>
+      scheduledHabitsToday.filter((h) =>
+        habitLogs.some((l) => l.habitId === h.id && l.date === todayYmd)
       ).length,
-    [habits, habitLogs, todayYmd]
+    [scheduledHabitsToday, habitLogs, todayYmd]
   );
 
   const nonPausedHabitCount = habits.filter((h) => !h.archived && !h.paused).length;
   const openActionCount = records.filter(
     (r) =>
-      (r.recordType === 'acao' || r.recordType === 'compromisso') &&
+      isTaskRecordType(r.recordType) &&
       r.status === 'ativo' &&
       r.archivedAt === null
   ).length;
@@ -263,11 +320,11 @@ export function RoutineView() {
         <div>
           <p className="font-mono-tabular text-xs text-[var(--muted)]">{formatTodayLong()}</p>
           <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight">
-            Rotina e hábitos
+            Tarefas e hábitos
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Planejamento sereno: compromissos fixos convivem com atividades flexíveis que nunca
-            ficam marcadas como atrasadas automaticamente.
+            Planejamento sereno: compromissos com horário fixo convivem com tarefas de um ou
+            vários dias e com seus hábitos e rotina sem marcação de atraso.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -296,7 +353,7 @@ export function RoutineView() {
       <div className="overflow-x-auto border-b border-[var(--border)] pb-4">
         <div
           role="tablist"
-          aria-label="Visões de rotina e hábitos"
+          aria-label="Visões de tarefas e hábitos"
           className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1"
         >
           <button
@@ -310,7 +367,7 @@ export function RoutineView() {
                 : 'text-[var(--muted)] hover:text-[var(--foreground)]'
             }`}
           >
-            Hoje ({partition.fixedToday.length + partition.flexibleToday.length})
+            Tarefas de hoje ({partition.fixedToday.length + partition.flexibleToday.length})
           </button>
           <button
             type="button"
@@ -336,7 +393,7 @@ export function RoutineView() {
                 : 'text-[var(--muted)] hover:text-[var(--foreground)]'
             }`}
           >
-            Todas as ações ({openActionCount})
+            Todas as tarefas ({openActionCount})
           </button>
           <button
             type="button"
@@ -349,7 +406,7 @@ export function RoutineView() {
                 : 'text-[var(--muted)] hover:text-[var(--foreground)]'
             }`}
           >
-            Hábitos ({doneHabitsToday}/{nonPausedHabitCount})
+            Hábitos e rotina ({doneHabitsToday}/{nonPausedHabitCount})
           </button>
         </div>
       </div>
@@ -364,31 +421,51 @@ export function RoutineView() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
               <label htmlFor="routine-quick-title" className="text-xs font-medium text-[var(--muted)]">
-                Adicionar à rotina
+                Adicionar em Tarefas de hoje
               </label>
-              <div className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-subtle)] p-0.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setQuickKind('flexivel')}
-                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                    quickKind === 'flexivel'
-                      ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                      : 'text-[var(--muted)]'
+                  onClick={() => {
+                    const next = !quickMultiDay;
+                    setQuickMultiDay(next);
+                    if (next && (!quickEndDate || quickEndDate < (quickDate || todayYmd))) {
+                      setQuickEndDate(shiftYmd(quickDate || todayYmd, 2));
+                    }
+                  }}
+                  aria-pressed={quickMultiDay}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    quickMultiDay
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]'
                   }`}
                 >
-                  Atividade flexível
+                  Vários dias
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setQuickKind('compromisso')}
-                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                    quickKind === 'compromisso'
-                      ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                      : 'text-[var(--muted)]'
-                  }`}
-                >
-                  Compromisso fixo
-                </button>
+                <div className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-subtle)] p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setQuickKind('flexivel')}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                      quickKind === 'flexivel'
+                        ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                        : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    Tarefa flexível
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickKind('compromisso')}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                      quickKind === 'compromisso'
+                        ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                        : 'text-[var(--muted)]'
+                    }`}
+                  >
+                    Horário fixo
+                  </button>
+                </div>
               </div>
             </div>
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -403,25 +480,43 @@ export function RoutineView() {
                 placeholder={
                   quickKind === 'compromisso'
                     ? 'Ex.: Consulta médica ou audiência pública...'
-                    : 'Ex.: Revisar rascunho da coluna...'
+                    : quickMultiDay
+                      ? 'Ex.: Fechar relatório trimestral durante a semana...'
+                      : 'Ex.: Revisar rascunho da coluna...'
                 }
-                className="min-h-[42px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-sm text-[var(--foreground)]"
+                className="min-h-[42px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-base text-[var(--foreground)] sm:text-sm"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="date"
                   value={quickDate}
-                  onChange={(e) => setQuickDate(e.target.value)}
-                  aria-label="Data planejada"
-                  className="min-h-[42px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-xs text-[var(--foreground)]"
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setQuickDate(v);
+                    if (quickMultiDay && v && quickEndDate < v) {
+                      setQuickEndDate(v);
+                    }
+                  }}
+                  aria-label={quickMultiDay ? 'Data inicial da tarefa' : 'Data planejada'}
+                  className="min-h-[42px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-base text-[var(--foreground)] sm:text-xs"
                 />
+                {quickMultiDay && (
+                  <input
+                    type="date"
+                    value={quickEndDate}
+                    min={quickDate || todayYmd}
+                    onChange={(e) => setQuickEndDate(e.target.value)}
+                    aria-label="Data final da tarefa"
+                    className="min-h-[42px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-base text-[var(--foreground)] sm:text-xs"
+                  />
+                )}
                 {quickKind === 'compromisso' && (
                   <input
                     type="time"
                     value={quickTime}
                     onChange={(e) => setQuickTime(e.target.value)}
                     aria-label="Horário do compromisso"
-                    className="min-h-[42px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-xs text-[var(--foreground)]"
+                    className="min-h-[42px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-base text-[var(--foreground)] sm:text-xs"
                   />
                 )}
                 <button
@@ -440,13 +535,13 @@ export function RoutineView() {
             )}
           </form>
 
-          {/* 2-column Hoje layout: Compromissos fixos + Atividades flexíveis */}
+          {/* 2-column Hoje layout: Horário fixo + Tarefas de hoje */}
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
             <section className="lg:col-span-5">
               <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
                 <h2 className="flex items-center gap-2 font-display text-xl font-semibold">
                   <Clock className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                  Compromissos fixos
+                  Horário fixo
                 </h2>
                 <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
                   {partition.fixedToday.length}
@@ -458,38 +553,46 @@ export function RoutineView() {
                 </p>
               ) : (
                 <ul className="divide-y divide-[var(--border)]">
-                  {partition.fixedToday.map((rec) => (
-                    <li key={rec.id} className="flex items-start gap-3 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleDone(rec)}
-                        aria-label={`Concluir "${rec.title}"`}
-                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setOpenRecordId(rec.id)}
-                            className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
-                          >
-                            {rec.title}
-                          </button>
-                          {rec.scheduledTime && (
-                            <span className="font-mono-tabular shrink-0 text-xs font-medium text-[var(--accent)]">
-                              {rec.scheduledTime}
-                            </span>
-                          )}
+                  {partition.fixedToday.map((rec) => {
+                    const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                    return (
+                      <li key={rec.id} className="flex items-start gap-3 py-3.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleDone(rec)}
+                          aria-label={`Concluir "${rec.title}"`}
+                          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setOpenRecordId(rec.id)}
+                              className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                            >
+                              {rec.title}
+                            </button>
+                            {rec.scheduledTime && (
+                              <span className="font-mono-tabular shrink-0 text-xs font-medium text-[var(--accent)]">
+                                {rec.scheduledTime}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                            <span>{renderMetaLine(rec)}</span>
+                            {periodBadge && (
+                              <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
+                                {periodBadge}
+                              </span>
+                            )}
+                            {calendarLinkedRecordIds.has(rec.id) && (
+                              <span className="text-[var(--accent)]">· Calendar</span>
+                            )}
+                          </p>
                         </div>
-                        <p className="mt-0.5 text-xs text-[var(--muted)]">
-                          {renderMetaLine(rec)}
-                          {calendarLinkedRecordIds.has(rec.id) && (
-                            <span className="text-[var(--accent)]"> · Calendar</span>
-                          )}
-                        </p>
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
 
@@ -506,24 +609,27 @@ export function RoutineView() {
                     </span>
                   </div>
                   <ul className="divide-y divide-[var(--border)]">
-                    {partition.upcoming.slice(0, 5).map((rec) => (
-                      <li key={rec.id} className="py-3">
-                        <button
-                          type="button"
-                          onClick={() => setOpenRecordId(rec.id)}
-                          className="group flex w-full items-baseline justify-between gap-3 text-left"
-                        >
-                          <span className="truncate text-sm text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                            {rec.title}
-                          </span>
-                          <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                            {rec.scheduledDate ? formatShortDate(rec.scheduledDate) : ''}
-                            {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
-                            {calendarLinkedRecordIds.has(rec.id) ? ' · Calendar' : ''}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
+                    {partition.upcoming.slice(0, 5).map((rec) => {
+                      const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                      return (
+                        <li key={rec.id} className="py-3">
+                          <button
+                            type="button"
+                            onClick={() => setOpenRecordId(rec.id)}
+                            className="group flex w-full items-baseline justify-between gap-3 text-left"
+                          >
+                            <span className="truncate text-sm text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                              {rec.title}
+                            </span>
+                            <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                              {periodBadge ?? (rec.scheduledDate ? formatShortDate(rec.scheduledDate) : '')}
+                              {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
+                              {calendarLinkedRecordIds.has(rec.id) ? ' · Calendar' : ''}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
@@ -532,52 +638,62 @@ export function RoutineView() {
             <section className="space-y-8 lg:col-span-7">
               <div>
                 <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-                  <h2 className="font-display text-xl font-semibold">Atividades flexíveis de hoje</h2>
+                  <h2 className="font-display text-xl font-semibold">Tarefas de hoje</h2>
                   <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
                     {partition.flexibleToday.length}
                   </span>
                 </div>
                 {partition.flexibleToday.length === 0 ? (
                   <p className="py-6 text-sm text-[var(--muted)]">
-                    Dia leve. Puxe uma atividade abaixo ou adicione algo no campo acima quando
-                    fizer sentido.
+                    Dia leve. Puxe uma tarefa abaixo ou adicione algo no campo acima quando fizer
+                    sentido.
                   </p>
                 ) : (
                   <ul className="divide-y divide-[var(--border)]">
-                    {partition.flexibleToday.map((rec) => (
-                      <li
-                        key={rec.id}
-                        className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-start"
-                      >
-                        <div className="flex min-w-0 items-start gap-3">
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleDone(rec)}
-                            aria-label={`Concluir "${rec.title}"`}
-                            className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
-                          />
-                          <div className="min-w-0">
+                    {partition.flexibleToday.map((rec) => {
+                      const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                      return (
+                        <li
+                          key={rec.id}
+                          className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-start"
+                        >
+                          <div className="flex min-w-0 items-start gap-3">
                             <button
                               type="button"
-                              onClick={() => setOpenRecordId(rec.id)}
-                              className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
-                            >
-                              {rec.title}
-                            </button>
-                            <p className="mt-0.5 text-xs text-[var(--muted)]">
-                              {renderMetaLine(rec)}
-                            </p>
+                              onClick={() => void handleToggleDone(rec)}
+                              aria-label={`Concluir "${rec.title}"`}
+                              className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
+                            />
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => setOpenRecordId(rec.id)}
+                                className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                              >
+                                {rec.title}
+                              </button>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                                <span>{renderMetaLine(rec)}</span>
+                                {periodBadge && (
+                                  <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
+                                    {periodBadge}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleMoveToDate(rec, tomorrowYmd, 'amanhã')}
-                          className="ml-8 self-start text-xs text-[var(--muted)] hover:text-[var(--foreground)] sm:ml-0 sm:shrink-0"
-                        >
-                          Passar para amanhã
-                        </button>
-                      </li>
-                    ))}
+                          {!periodBadge && (
+                            <button
+                              type="button"
+                              onClick={() => void handleMoveToDate(rec, tomorrowYmd, 'amanhã')}
+                              className="ml-8 self-start text-xs text-[var(--muted)] hover:text-[var(--foreground)] sm:ml-0 sm:shrink-0"
+                            >
+                              Passar para amanhã
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -657,20 +773,23 @@ export function RoutineView() {
                 <div>
                   <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-2.5">
                     <h3 className="text-sm font-semibold text-[var(--foreground)]">
-                      Hábitos de hoje
+                      Hábitos e rotina
                     </h3>
                     <button
                       type="button"
                       onClick={() => setTab('habitos')}
                       className="text-xs font-medium text-[var(--accent)] hover:underline"
                     >
-                      Ver evolução ({doneHabitsToday}/{nonPausedHabitCount})
+                      Ver evolução ({doneHabitsToday}/{scheduledHabitsToday.length})
                     </button>
                   </div>
-                  <ul className="divide-y divide-[var(--border)]">
-                    {habits
-                      .filter((h) => !h.archived && !h.paused)
-                      .map((habit) => {
+                  {scheduledHabitsToday.length === 0 ? (
+                    <p className="py-3 text-xs text-[var(--muted)]">
+                      Nenhum hábito programado para hoje.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[var(--border)]">
+                      {scheduledHabitsToday.map((habit) => {
                         const stats = computeHabitStats(habit, habitLogs, todayYmd);
                         return (
                           <li
@@ -708,7 +827,8 @@ export function RoutineView() {
                           </li>
                         );
                       })}
-                  </ul>
+                    </ul>
+                  )}
                 </div>
               )}
 
@@ -757,7 +877,7 @@ export function RoutineView() {
           onToggleHabitLog={toggleHabitLog}
           onQuickCreateForDate={async ({ title, isFixed, date, time }) => {
             await createRecord({
-              recordType: isFixed ? 'compromisso' : 'acao',
+              recordType: 'tarefa',
               title,
               content: '',
               isFlexible: !isFixed,
@@ -765,7 +885,7 @@ export function RoutineView() {
               scheduledTime: isFixed && time ? time : null,
             });
             notify(
-              isFixed ? 'Compromisso fixo registrado.' : 'Atividade flexível adicionada.',
+              isFixed ? 'Tarefa com horário fixo registrada.' : 'Tarefa adicionada.',
               'ok'
             );
           }}
@@ -831,12 +951,13 @@ export function RoutineView() {
 
           {allActions.length === 0 ? (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center text-sm text-[var(--muted)]">
-              Nenhuma ação encontrada neste filtro.
+              Nenhuma tarefa encontrada neste filtro.
             </div>
           ) : (
             <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
               {allActions.map((rec) => {
                 const done = rec.status === 'concluido';
+                const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
                 return (
                   <li
                     key={rec.id}
@@ -865,11 +986,18 @@ export function RoutineView() {
                         >
                           {rec.title}
                         </button>
-                        <p className="mt-0.5 text-xs text-[var(--muted)]">{renderMetaLine(rec)}</p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                          <span>{renderMetaLine(rec)}</span>
+                          {periodBadge && (
+                            <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
+                              {periodBadge}
+                            </span>
+                          )}
+                        </p>
                       </div>
                     </div>
                     <div className="ml-8 flex shrink-0 items-center gap-3 text-xs sm:ml-0">
-                      {!done && rec.scheduledDate !== todayYmd && (
+                      {!done && rec.scheduledDate !== todayYmd && !periodBadge && (
                         <button
                           type="button"
                           onClick={() => void handleMoveToDate(rec, todayYmd, 'hoje')}
@@ -879,7 +1007,7 @@ export function RoutineView() {
                         </button>
                       )}
                       <span className="font-mono-tabular text-[var(--muted-soft)]">
-                        {rec.scheduledDate ? formatShortDate(rec.scheduledDate) : 'Sem data'}
+                        {periodBadge ?? (rec.scheduledDate ? formatShortDate(rec.scheduledDate) : 'Sem data')}
                       </span>
                     </div>
                   </li>
@@ -932,9 +1060,7 @@ export function RoutineView() {
                     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                       <div className="min-w-0 flex-1">
                         <p className="text-xs text-[var(--muted)]">
-                          {habit.cadence === 'diario'
-                            ? 'Diário'
-                            : `${habit.targetPerWeek}x por semana`}
+                          {formatHabitCadenceLabel(habit)}
                           {' · '}
                           {HABIT_PERIOD_LABELS[habit.preferredPeriod]}
                           {areaName ? ` · ${areaName}` : ''}
@@ -1001,13 +1127,19 @@ export function RoutineView() {
                               onClick={() => void toggleHabitLog(habit.id, day.ymd)}
                               aria-pressed={day.completed}
                               aria-label={`${habit.name} em ${formatShortDate(day.ymd)}`}
-                              title={formatShortDate(day.ymd)}
+                              title={
+                                day.scheduled
+                                  ? formatShortDate(day.ymd)
+                                  : `${formatShortDate(day.ymd)} (folga prevista)`
+                              }
                               className={`flex min-h-[52px] min-w-[42px] flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[11px] transition-colors sm:min-w-[54px] ${
                                 day.completed
                                   ? 'border-[var(--status-ok)] bg-[var(--status-ok-soft)] font-medium text-[var(--status-ok)]'
-                                  : isToday
-                                    ? 'border-[var(--accent)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
-                                    : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                                  : !day.scheduled
+                                    ? 'border-dashed border-[var(--border)] bg-[var(--surface-subtle)]/50 text-[var(--muted-soft)] opacity-70 hover:opacity-100'
+                                    : isToday
+                                      ? 'border-[var(--accent)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                                      : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
                               }`}
                             >
                               <span>{getWeekdayShort(day.ymd)}</span>
@@ -1095,7 +1227,7 @@ export function RoutineView() {
                     if (hError) setHError('');
                   }}
                   placeholder="Ex.: Escrever 15 minutos por dia"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                 />
                 {hError && (
                   <p className="mt-1 text-xs text-[var(--status-alert)]" role="alert">
@@ -1114,11 +1246,11 @@ export function RoutineView() {
                   value={hDesc}
                   onChange={(e) => setHDesc(e.target.value)}
                   placeholder="Qual é a versão mínima sustentável?"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="hab-cadence" className="mb-1 block text-xs text-[var(--muted)]">
                     Cadência
@@ -1126,11 +1258,19 @@ export function RoutineView() {
                   <select
                     id="hab-cadence"
                     value={hCadence}
-                    onChange={(e) => setHCadence(e.target.value as HabitCadence)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                    onChange={(e) => {
+                      const next = e.target.value as HabitCadence;
+                      setHCadence(next);
+                      if (next === 'dias_especificos' && hDaysOfWeek.length === 0) {
+                        setHDaysOfWeek([1, 3, 5]);
+                      }
+                      if (hError) setHError('');
+                    }}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                   >
                     <option value="diario">Diário (7x/sem)</option>
                     <option value="semanal">Semanal flexível</option>
+                    <option value="dias_especificos">Dias específicos</option>
                   </select>
                 </div>
                 {hCadence === 'semanal' ? (
@@ -1145,7 +1285,7 @@ export function RoutineView() {
                       max={7}
                       value={hTarget}
                       onChange={(e) => setHTarget(Number(e.target.value))}
-                      className="font-mono-tabular w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                      className="font-mono-tabular w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                     />
                   </div>
                 ) : (
@@ -1157,7 +1297,7 @@ export function RoutineView() {
                       id="hab-period-1"
                       value={hPeriod}
                       onChange={(e) => setHPeriod(e.target.value as Habit['preferredPeriod'])}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                     >
                       {(Object.keys(HABIT_PERIOD_LABELS) as Habit['preferredPeriod'][]).map((p) => (
                         <option key={p} value={p}>
@@ -1169,6 +1309,34 @@ export function RoutineView() {
                 )}
               </div>
 
+              {hCadence === 'dias_especificos' && (
+                <div>
+                  <span className="mb-1.5 block text-xs text-[var(--muted)]">
+                    Dias da semana ({hDaysOfWeek.length} selecionado{hDaysOfWeek.length === 1 ? '' : 's'})
+                  </span>
+                  <div className="grid grid-cols-7 gap-1.5" role="group" aria-label="Dias da semana do hábito">
+                    {HABIT_WEEKDAY_LABELS.map((label, dayIdx) => {
+                      const active = hDaysOfWeek.includes(dayIdx);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => toggleHabitWeekday(dayIdx)}
+                          aria-pressed={active}
+                          className={`flex min-h-[44px] items-center justify-center rounded-lg border text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="hab-area" className="mb-1 block text-xs text-[var(--muted)]">
@@ -1178,7 +1346,7 @@ export function RoutineView() {
                     id="hab-area"
                     value={hAreaId}
                     onChange={(e) => setHAreaId(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                   >
                     <option value="">Opcional</option>
                     {activeAreas.map((a) => (
@@ -1197,7 +1365,7 @@ export function RoutineView() {
                       id="hab-period-2"
                       value={hPeriod}
                       onChange={(e) => setHPeriod(e.target.value as Habit['preferredPeriod'])}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                     >
                       {(Object.keys(HABIT_PERIOD_LABELS) as Habit['preferredPeriod'][]).map((p) => (
                         <option key={p} value={p}>

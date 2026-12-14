@@ -1,3 +1,16 @@
+export interface ShoppingList {
+  id: string;
+  ownerUid: string;
+  coupleId: string;
+  name: string;
+  isShared: boolean;
+  isDefault: boolean;
+  sortOrder: number;
+  archived: boolean;
+  clientCreatedAt: string;
+  clientUpdatedAt: string;
+}
+
 export interface ShoppingCategory {
   id: string;
   ownerUid: string;
@@ -12,6 +25,7 @@ export interface ShoppingCategory {
 
 export interface ShoppingItem {
   id: string;
+  listId: string;
   ownerUid: string;
   coupleId: string;
   name: string;
@@ -45,10 +59,11 @@ export interface ShoppingCatalogEntry {
 
 export interface ShoppingPendingOp {
   opKey: string;
-  entity: 'category' | 'item' | 'catalog';
+  entity: 'list' | 'category' | 'item' | 'catalog';
   action: 'upsert' | 'delete';
   scope: 'personal' | 'shared';
   docId: string;
+  listId?: string;
   coupleId?: string;
   queuedAt: string;
 }

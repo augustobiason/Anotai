@@ -14,6 +14,7 @@ import type {
   ReviewPeriodType,
 } from '../types/anotai';
 import { FINANCE_STATUS_LABELS, REVIEW_RHYTHM_LABELS } from '../types/anotai';
+import { isHabitScheduledOnYmd } from './domain';
 
 const SHORT_MONTHS_PT = [
   'jan',
@@ -153,7 +154,7 @@ export function buildDefaultReviewChecklist(periodType: ReviewPeriodType): Revie
   if (periodType === 'semanal') {
     return [
       { id: 'chk-inbox', label: 'Zerar ou triar capturas acumuladas na Entrada', done: false, targetModule: 'entrada' },
-      { id: 'chk-routine', label: 'Rever compromissos fixos e atividades flexíveis em aberto', done: false, targetModule: 'rotina' },
+      { id: 'chk-routine', label: 'Rever tarefas agendadas e flexíveis em aberto', done: false, targetModule: 'rotina' },
       { id: 'chk-projects', label: 'Confirmar a próxima ação dos projetos ativos', done: false, targetModule: 'projetos' },
       { id: 'chk-radar', label: 'Avaliar sugestões pendentes no Radar', done: false, targetModule: 'radar' },
       { id: 'chk-next', label: 'Escolher de 3 a 4 prioridades realistas para a próxima semana', done: false },
@@ -162,7 +163,7 @@ export function buildDefaultReviewChecklist(periodType: ReviewPeriodType): Revie
   return [
     { id: 'chk-m-obj', label: 'Revisar avanço e horizonte dos objetivos ativos', done: false, targetModule: 'objetivos' },
     { id: 'chk-m-proj', label: 'Encerrar, pausar ou ajustar projetos de longa duração', done: false, targetModule: 'projetos' },
-    { id: 'chk-m-hab', label: 'Observar a constância gentil dos hábitos no mês', done: false, targetModule: 'rotina' },
+    { id: 'chk-m-hab', label: 'Observar a constância gentil dos hábitos e rotina no mês', done: false, targetModule: 'rotina' },
     { id: 'chk-m-fin', label: 'Atualizar o resumo mensal na integração financeira', done: false },
     { id: 'chk-m-backup', label: 'Fazer uma cópia de segurança JSON em Configurações', done: false, targetModule: 'configuracoes' },
   ];
@@ -211,7 +212,7 @@ export function computeReviewMetrics(input: ComputeReviewMetricsInput): ReviewMe
     if (rec.recordType === 'entrada' && !isArchived) {
       inboxPendingNow += 1;
     }
-    if (rec.recordType === 'oportunidade' && !isArchived && rec.status !== 'concluido') {
+    if ((rec.recordType === 'oportunidade' || Boolean(rec.opportunityMeta)) && !isArchived && rec.status !== 'concluido') {
       opportunitiesOpen += 1;
     }
     if (inRange(createdYmd, startDate, endDate)) {
@@ -262,7 +263,7 @@ export function computeReviewMetrics(input: ComputeReviewMetricsInput): ReviewMe
   ).length;
   const weeksFactor = daysCount / 7;
   const habitTargetCount = activeHabits.reduce(
-    (sum, h) => sum + Math.max(1, Math.round(h.targetPerWeek * weeksFactor)),
+    (sum, h) => sum + computeHabitTargetInWindow(h, startDate, endDate, weeksFactor),
     0
   );
 
@@ -335,6 +336,28 @@ export function computeAreaActivityBreakdown(
     .sort((a, b) => b.periodCount - a.periodCount || b.totalActiveCount - a.totalActiveCount);
 }
 
+function computeHabitTargetInWindow(
+  habit: Habit,
+  startDate: string,
+  endDate: string,
+  weeksFactor: number
+): number {
+  if (habit.cadence === 'dias_especificos') {
+    let count = 0;
+    let cursor = startDate;
+    let guard = 0;
+    while (cursor <= endDate && guard < 400) {
+      if (isHabitScheduledOnYmd(habit, cursor)) {
+        count += 1;
+      }
+      cursor = addDaysYmd(cursor, 1);
+      guard += 1;
+    }
+    return count;
+  }
+  return Math.max(1, Math.round(habit.targetPerWeek * weeksFactor));
+}
+
 export function computeHabitPeriodConsistency(
   habits: Habit[],
   habitLogs: HabitLog[],
@@ -346,9 +369,9 @@ export function computeHabitPeriodConsistency(
     const done = habitLogs.filter(
       (log) => log.habitId === habit.id && inRange(log.date, window.startDate, window.endDate)
     ).length;
-    const target = Math.max(1, Math.round(habit.targetPerWeek * weeksFactor));
-    const pct = Math.min(100, Math.round((done / target) * 100));
-    return { habit, done, target, pct };
+    const target = computeHabitTargetInWindow(habit, window.startDate, window.endDate, weeksFactor);
+    const pct = target > 0 ? Math.min(100, Math.round((done / target) * 100)) : done > 0 ? 100 : 0;
+    return { habit, done, target: Math.max(1, target), pct };
   });
 }
 

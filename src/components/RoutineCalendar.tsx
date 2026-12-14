@@ -22,6 +22,7 @@ import {
   type DayActivitySummary,
 } from '../utils/routineCalendar';
 import { formatShortDate, getWeekdayShort, parseFlexibleDate } from '../utils/format';
+import { isHabitScheduledOnYmd } from '../utils/domain';
 
 interface RoutineCalendarProps {
   todayYmd: string;
@@ -93,6 +94,16 @@ export function RoutineCalendar({
   const activeHabits = useMemo(
     () => habits.filter((h) => !h.archived && !h.paused),
     [habits]
+  );
+
+  const selectedDayHabits = useMemo(
+    () =>
+      activeHabits.filter(
+        (h) =>
+          isHabitScheduledOnYmd(h, selectedYmd) ||
+          habitLogs.some((l) => l.habitId === h.id && l.date === selectedYmd)
+      ),
+    [activeHabits, selectedYmd, habitLogs]
   );
 
   const anchorDate = useMemo(
@@ -259,8 +270,8 @@ export function RoutineCalendar({
             aria-label="Filtrar camada do calendário"
             className="min-h-[34px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs text-[var(--foreground)]"
           >
-            <option value="all">Tudo (rotina e hábitos)</option>
-            <option value="actions">Apenas compromissos e ações</option>
+            <option value="all">Tudo (tarefas e hábitos)</option>
+            <option value="actions">Apenas tarefas e compromissos</option>
             <option value="habits">Apenas hábitos</option>
             {activeHabits.length > 0 && (
               <optgroup label="Hábito específico">
@@ -402,7 +413,9 @@ export function RoutineCalendar({
                   {/* Desktop rich preview */}
                   <div className="mt-2 hidden w-full flex-1 space-y-1 overflow-hidden md:block">
                     {combined.slice(0, 4).map((rec) => {
-                      const isFixed = rec.recordType === 'compromisso' && !rec.isFlexible;
+                      const isFixed =
+                        !rec.isFlexible &&
+                        (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
                       const done = rec.status === 'concluido';
                       return (
                         <div
@@ -533,7 +546,8 @@ export function RoutineCalendar({
                         className={`truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
                           rec.status === 'concluido'
                             ? 'text-[var(--muted-soft)] line-through'
-                            : rec.recordType === 'compromisso' && !rec.isFlexible
+                            : !rec.isFlexible &&
+                                (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
                               ? 'border-l-2 border-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
                               : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
                         }`}
@@ -653,7 +667,8 @@ export function RoutineCalendar({
                         className={`truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
                           rec.status === 'concluido'
                             ? 'text-[var(--muted-soft)] line-through'
-                            : rec.recordType === 'compromisso' && !rec.isFlexible
+                            : !rec.isFlexible &&
+                                (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
                               ? 'border-l-2 border-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
                               : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
                         }`}
@@ -800,12 +815,12 @@ export function RoutineCalendar({
           {/* Scheduled items for selected day */}
           <div className="space-y-4 lg:col-span-7">
             <p className="text-xs font-medium text-[var(--muted)]">
-              Compromissos e atividades planejadas
+              Tarefas e compromissos planejados
             </p>
 
             {selectedFullSummary.totalActionsCount === 0 ? (
               <p className="text-sm text-[var(--muted)]">
-                Nenhum compromisso ou atividade planejada para esta data.
+                Nenhuma tarefa ou compromisso planejado para esta data.
               </p>
             ) : (
               <ul className="divide-y divide-[var(--border)]">
@@ -815,7 +830,9 @@ export function RoutineCalendar({
                   ...selectedFullSummary.completedActions,
                 ].map((rec) => {
                   const done = rec.status === 'concluido';
-                  const isFixed = rec.recordType === 'compromisso' && !rec.isFlexible;
+                  const isFixed =
+                    !rec.isFlexible &&
+                    (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
                   return (
                     <li key={rec.id} className="flex items-start justify-between gap-3 py-2.5">
                       <div className="flex min-w-0 items-start gap-2.5">
@@ -842,7 +859,7 @@ export function RoutineCalendar({
                             {rec.title}
                           </button>
                           <p className="text-xs text-[var(--muted)]">
-                            {isFixed ? 'Compromisso fixo' : 'Atividade flexível'}
+                            {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
                             {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
                             {calendarLinkedRecordIds.has(rec.id) ? ' · Calendar' : ''}
                           </p>
@@ -916,11 +933,15 @@ export function RoutineCalendar({
             <p className="text-xs font-medium text-[var(--muted)]">
               Hábitos em {formatShortDate(selectedYmd)}
             </p>
-            {activeHabits.length === 0 ? (
-              <p className="text-sm text-[var(--muted)]">Nenhum hábito ativo cadastrado.</p>
+            {selectedDayHabits.length === 0 ? (
+              <p className="text-sm text-[var(--muted)]">
+                {activeHabits.length > 0
+                  ? 'Nenhum hábito programado para esta data.'
+                  : 'Nenhum hábito ativo cadastrado.'}
+              </p>
             ) : (
               <ul className="divide-y divide-[var(--border)]">
-                {activeHabits.map((habit) => {
+                {selectedDayHabits.map((habit) => {
                   const done = isSelectedDoneHabit(habit.id);
                   return (
                     <li key={habit.id} className="py-2">

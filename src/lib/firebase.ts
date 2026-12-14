@@ -33,10 +33,11 @@ const firebaseConfig = {
     readEnvVar('VITE_FIREBASE_MEASUREMENT_ID') || bundledFirebaseConfig.measurementId || '',
 };
 
-const firestoreDatabaseId =
+const firestoreDatabaseId = (
   readEnvVar('VITE_FIREBASE_FIRESTORE_DATABASE_ID') ||
   (bundledFirebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-  '';
+  ''
+).trim();
 
 export const firebaseApp =
   getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);

@@ -23,7 +23,6 @@ import { useFinance } from '../../context/FinanceContext';
 import type { Modality, Transaction, TxKind } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
 import { CategoryIcon } from '../CategoryIcon';
-import { FinanceTipsStrip } from '../FinanceTipCard';
 import { TxEditModal } from '../modals/TxEditModal';
 import { computeIrrData, isExcludedRow } from '../../utils/analytics';
 import { copyTsv, exportCsv, exportXlsx } from '../../utils/exporters';
@@ -1281,14 +1280,6 @@ export const TransactionsView: React.FC = () => {
           })
         )}
       </div>
-
-      <FinanceTipsStrip
-        tipIds={[
-          'financeiro-lancamento-contas',
-          'financeiro-regras-tags',
-          'financeiro-escopo',
-        ]}
-      />
 
       {editingTx && <TxEditModal tx={editingTx} onClose={() => setEditingTx(null)} />}
     </div>

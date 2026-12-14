@@ -41,6 +41,7 @@ import {
   toggleAiScope,
 } from '../utils/aiPrivacy';
 import { createId } from '../utils/format';
+import { normalizeRecordType } from '../utils/domain';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MissingGeminiKeyNotice } from './MissingGeminiKeyNotice';
 
@@ -307,7 +308,7 @@ export function AiAssistantDrawer() {
         : null;
 
     const created = await createRecord({
-      recordType: draft.kind,
+      recordType: normalizeRecordType(draft.kind),
       title: draft.title,
       content: draft.content,
       areaIds: validAreaId ? [validAreaId] : [],

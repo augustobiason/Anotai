@@ -15,6 +15,7 @@ import {
   HardDrive,
   KeyRound,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Pencil,
@@ -24,11 +25,13 @@ import {
   ShieldCheck,
   Trash2,
   Unlink,
+  Unlock,
   Upload,
   Users,
   X,
 } from 'lucide-react';
 import { GoogleCalendarSelector } from '../../../../components/GoogleCalendarSelector';
+import { useAnotai } from '../../../../context/AnotaiContext';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
 import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
 import {
@@ -42,7 +45,6 @@ import { sanitizeExternalUrl } from '../../../../utils/googleWorkspace';
 import { useFinance } from '../../context/FinanceContext';
 import type { BankFormat, CustomRule, Modality, ThemePreference, TxKind } from '../../types/finance';
 import { CategoryIcon } from '../CategoryIcon';
-import { FinanceTipsStrip } from '../FinanceTipCard';
 import { CalendarBillingSyncModal } from '../modals/CalendarBillingSyncModal';
 import { CategoryPickerModal } from '../modals/CategoryPickerModal';
 import { DriveBackupPreviewModal } from '../modals/DriveBackupPreviewModal';
@@ -118,9 +120,18 @@ export const SettingsView: React.FC = () => {
   );
   const [pickerCat, setPickerCat] = useState<{ group: 'out' | 'inn' | 'neu'; name: string } | null>(null);
 
+  const {
+    vaultConfigured,
+    isVaultUnlocked,
+    encryptedGeminiKeyConfigured,
+    openVaultModal,
+    lockVault,
+    syncEncryptedGeminiKey,
+  } = useAnotai();
   const geminiKey = useGeminiKeyStatus(user.uid);
   const [geminiDraft, setGeminiDraft] = useState(geminiKey.deviceKey);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [savingGemini, setSavingGemini] = useState(false);
 
   useEffect(() => {
     setGeminiDraft(geminiKey.deviceKey);
@@ -973,8 +984,6 @@ export const SettingsView: React.FC = () => {
               ))}
             </div>
           </div>
-
-          <FinanceTipsStrip tipIds={['financeiro-regras-tags']} />
         </div>
       )}
 
@@ -1354,7 +1363,7 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Chave da API Gemini (Client-Side) */}
+          {/* Chave da API Gemini (Client-Side + Sincronização Cifrada no Cofre) */}
           <div id="finance-settings-ia" className="card space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1370,23 +1379,41 @@ export const SettingsView: React.FC = () => {
                   ? `Ativa (${geminiKey.maskedKey})`
                   : geminiKey.source === 'env'
                     ? 'Ativa (ambiente)'
-                    : 'Não configurada'}
+                    : encryptedGeminiKeyConfigured
+                      ? 'Cifrada na nuvem'
+                      : 'Não configurada'}
               </span>
             </div>
             <p className="text-xs text-[var(--muted)]">
-              Usada no Lançamento Rápido com IA e no Assistente Financeiro diretamente do seu navegador. Fica salva apenas neste dispositivo para a sua conta{role === 'admin' ? ', sincronizada com Configurações → IA do Anotaí' : ''}.
+              Usada no Lançamento Rápido com IA e no Assistente Financeiro diretamente do seu navegador. Com o cofre desbloqueado, a chave é cifrada (AES-256-GCM) e sincronizada na sua conta{role === 'admin' ? ', integrada com Configurações → IA do Anotaí' : ''}.
             </p>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const trimmed = geminiDraft.trim();
-                if (!trimmed) {
-                  geminiKey.removeKey();
-                  showToast('Chave da API Gemini removida deste dispositivo.');
-                  return;
+                if (savingGemini) return;
+                setSavingGemini(true);
+                try {
+                  const trimmed = geminiDraft.trim();
+                  if (!trimmed) {
+                    geminiKey.removeKey();
+                    await syncEncryptedGeminiKey(null);
+                    showToast('Chave da API Gemini removida deste dispositivo e da nuvem.');
+                    return;
+                  }
+                  geminiKey.saveKey(trimmed);
+                  const syncStatus = await syncEncryptedGeminiKey(trimmed);
+                  if (syncStatus === 'cloud_encrypted') {
+                    showToast('Chave salva e cifrada no cofre (AES-256-GCM) para sincronização.');
+                  } else {
+                    showToast(
+                      vaultConfigured
+                        ? 'Chave salva localmente. Desbloqueie o cofre para sincronizar na nuvem.'
+                        : 'Chave salva localmente. Ative o cofre para sincronizar entre dispositivos.'
+                    );
+                  }
+                } finally {
+                  setSavingGemini(false);
                 }
-                geminiKey.saveKey(trimmed);
-                showToast('Chave da API Gemini salva localmente neste dispositivo.');
               }}
               className="flex flex-col gap-2 sm:flex-row sm:items-center"
             >
@@ -1416,26 +1443,90 @@ export const SettingsView: React.FC = () => {
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <button
                   type="submit"
-                  disabled={geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
-                  className="btn btn-primary btn--sm"
+                  disabled={savingGemini || geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
+                  className="btn btn-primary btn--sm min-h-[44px] sm:min-h-[36px]"
                 >
-                  <span>Salvar chave</span>
+                  <span>{savingGemini ? 'Salvando...' : 'Salvar chave'}</span>
                 </button>
                 {geminiKey.deviceKey && (
                   <button
                     type="button"
-                    onClick={() => {
-                      geminiKey.removeKey();
-                      setGeminiDraft('');
-                      showToast('Chave da API Gemini removida deste dispositivo.');
+                    disabled={savingGemini}
+                    onClick={async () => {
+                      if (savingGemini) return;
+                      setSavingGemini(true);
+                      try {
+                        geminiKey.removeKey();
+                        setGeminiDraft('');
+                        await syncEncryptedGeminiKey(null);
+                        showToast('Chave da API Gemini removida deste dispositivo e da nuvem.');
+                      } finally {
+                        setSavingGemini(false);
+                      }
                     }}
-                    className="btn btn-secondary btn--sm"
+                    className="btn btn-secondary btn--sm min-h-[44px] sm:min-h-[36px]"
                   >
                     <span>Remover chave</span>
                   </button>
                 )}
               </div>
             </form>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5 text-xs">
+              <div className="flex items-start gap-2">
+                {vaultConfigured && isVaultUnlocked ? (
+                  <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[var(--status-ok)]" />
+                ) : (
+                  <Lock size={14} className="mt-0.5 shrink-0 text-[var(--muted)]" />
+                )}
+                <span className="leading-relaxed text-[var(--muted)]">
+                  {!vaultConfigured
+                    ? 'Ative o cofre criptográfico (AES-256-GCM) para sincronizar sua chave Gemini entre dispositivos.'
+                    : !isVaultUnlocked
+                      ? encryptedGeminiKeyConfigured && !geminiKey.deviceKey
+                        ? 'Existe uma chave Gemini cifrada na sua conta. Desbloqueie o cofre para importá-la neste dispositivo.'
+                        : 'Cofre trancado. Desbloqueie para sincronizar ou atualizar a chave cifrada na nuvem.'
+                      : encryptedGeminiKeyConfigured
+                        ? 'Sincronização cifrada ativa (AES-256-GCM) via cofre para sua conta.'
+                        : 'Cofre desbloqueado. Ao salvar sua chave, ela será cifrada e sincronizada automaticamente.'}
+                </span>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {!vaultConfigured ? (
+                  <button
+                    type="button"
+                    onClick={() => openVaultModal('setup')}
+                    className="btn btn-secondary btn--sm min-h-[44px] sm:min-h-[34px]"
+                  >
+                    <Lock size={13} />
+                    <span>Ativar cofre para sincronizar</span>
+                  </button>
+                ) : !isVaultUnlocked ? (
+                  <button
+                    type="button"
+                    onClick={() => openVaultModal('unlock')}
+                    className="btn btn-secondary btn--sm min-h-[44px] sm:min-h-[34px]"
+                  >
+                    <Unlock size={13} />
+                    <span>
+                      {encryptedGeminiKeyConfigured && !geminiKey.deviceKey
+                        ? 'Desbloquear cofre e importar chave'
+                        : 'Desbloquear cofre para sincronizar'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void lockVault('Cofre trancado nesta sessão.')}
+                    className="btn btn-secondary btn--sm min-h-[44px] sm:min-h-[34px]"
+                  >
+                    <Lock size={13} />
+                    <span>Trancar cofre</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             <p className="text-[11px] text-[var(--muted)]">
               Obtenha sua chave em{' '}
               <a

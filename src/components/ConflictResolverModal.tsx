@@ -144,7 +144,7 @@ export function ConflictResolverModal() {
         <dd className="text-[var(--foreground)]">{PRIVACY_LABELS[snap.privacyLevel]}</dd>
       </div>
       <div>
-        <dt className="text-[var(--muted-soft)]">Rotina</dt>
+        <dt className="text-[var(--muted-soft)]">Tarefas</dt>
         <dd className="font-mono-tabular text-[var(--foreground)]">
           {snap.scheduledDate ? formatShortDate(snap.scheduledDate) : 'Sem data'}
         </dd>

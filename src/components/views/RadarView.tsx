@@ -37,18 +37,16 @@ import {
   sanitizeRecordForAiPayload,
 } from '../../utils/aiPrivacy';
 import { formatShortDate } from '../../utils/format';
+import { normalizeRecordType } from '../../utils/domain';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { MissingGeminiKeyNotice } from '../MissingGeminiKeyNotice';
 
 type ConvertibleType = Exclude<RecordType, 'entrada' | 'compromisso'>;
 
 const CONVERT_TYPES: Array<{ value: ConvertibleType; label: string }> = [
-  { value: 'acao', label: 'Ação' },
-  { value: 'ideia', label: 'Ideia' },
+  { value: 'tarefa', label: 'Tarefa' },
   { value: 'nota', label: 'Nota' },
   { value: 'referencia', label: 'Referência' },
-  { value: 'decisao', label: 'Decisão' },
-  { value: 'oportunidade', label: 'Oportunidade' },
 ];
 
 const STATUS_TABS: Array<{ id: RadarItemStatus; label: string }> = [
@@ -296,8 +294,11 @@ export function RadarView() {
     }
   };
 
-  const getTargetType = (item: RadarItem): ConvertibleType =>
-    targetTypeById[item.id] ?? item.suggestedRecordType;
+  const getTargetType = (item: RadarItem): ConvertibleType => {
+    const raw = targetTypeById[item.id] ?? item.suggestedRecordType;
+    const normalized = normalizeRecordType(raw);
+    return (normalized === 'entrada' ? 'nota' : normalized) as ConvertibleType;
+  };
 
   return (
     <div className="space-y-8">

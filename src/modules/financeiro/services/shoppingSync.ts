@@ -26,15 +26,20 @@ import type {
   ShoppingCatalogEntry,
   ShoppingCategory,
   ShoppingItem,
+  ShoppingList,
 } from '../types/shopping';
 import {
+  DEFAULT_PRIVATE_LIST_ID,
+  DEFAULT_SHARED_LIST_ID,
   buildDeterministicCoupleId,
   cleanDisplayShoppingName,
   normalizeShoppingName,
+  resolveItemListId,
   sanitizeFirestoreId,
 } from '../utils/shoppingHelpers';
 
 const SHOPPING_QUERY_LIMIT = 300;
+const SHOPPING_LIST_LIMIT = 50;
 const VALID_ID_RX = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function canUseShoppingFirestore(
@@ -48,6 +53,27 @@ function canUseShoppingFirestore(
   if (requireVerified && !auth.currentUser.emailVerified) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   return true;
+}
+
+function mapListDoc(
+  docId: string,
+  data: Record<string, unknown>,
+  expectShared: boolean
+): ShoppingList | null {
+  const name = cleanDisplayShoppingName(String(data.name || '')).slice(0, 80);
+  if (!name) return null;
+  return {
+    id: sanitizeFirestoreId(String(data.id || docId), 'lst'),
+    ownerUid: String(data.ownerUid || ''),
+    coupleId: expectShared ? String(data.coupleId || '') : '',
+    name,
+    isShared: expectShared,
+    isDefault: Boolean(data.isDefault),
+    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 100,
+    archived: Boolean(data.archived),
+    clientCreatedAt: String(data.clientCreatedAt || new Date().toISOString()),
+    clientUpdatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
+  };
 }
 
 function mapCategoryDoc(
@@ -73,13 +99,21 @@ function mapCategoryDoc(
 function mapItemDoc(
   docId: string,
   data: Record<string, unknown>,
-  expectShared: boolean
+  expectShared: boolean,
+  fallbackListId?: string
 ): ShoppingItem | null {
   const name = cleanDisplayShoppingName(String(data.name || ''));
   if (!name) return null;
   const categoryId = sanitizeFirestoreId(String(data.categoryId || 'cat_outros'), 'cat');
+  const rawListId = String(data.listId || fallbackListId || '').trim();
+  const listId = rawListId
+    ? sanitizeFirestoreId(rawListId, 'lst')
+    : expectShared
+      ? DEFAULT_SHARED_LIST_ID
+      : DEFAULT_PRIVATE_LIST_ID;
   return {
     id: sanitizeFirestoreId(String(data.id || docId), 'shp'),
+    listId,
     ownerUid: String(data.ownerUid || ''),
     coupleId: expectShared ? String(data.coupleId || '') : '',
     name,
@@ -122,6 +156,12 @@ function mapCatalogDoc(
   };
 }
 
+function listRef(uid: string, listId: string, isShared: boolean, coupleId: string) {
+  return isShared
+    ? doc(db, 'shared_finances', coupleId, 'shopping_lists', listId)
+    : doc(db, 'users', uid, 'shopping_lists', listId);
+}
+
 function categoryRef(uid: string, category: ShoppingCategory, coupleId: string) {
   return category.isShared
     ? doc(db, 'shared_finances', coupleId, 'shopping_categories', category.id)
@@ -129,9 +169,10 @@ function categoryRef(uid: string, category: ShoppingCategory, coupleId: string) 
 }
 
 function itemRef(uid: string, item: ShoppingItem, coupleId: string) {
+  const listId = resolveItemListId(item);
   return item.isShared
-    ? doc(db, 'shared_finances', coupleId, 'shopping_items', item.id)
-    : doc(db, 'users', uid, 'shopping_items', item.id);
+    ? doc(db, 'shared_finances', coupleId, 'shopping_lists', listId, 'items', item.id)
+    : doc(db, 'users', uid, 'shopping_lists', listId, 'items', item.id);
 }
 
 function catalogRef(uid: string, entry: ShoppingCatalogEntry, coupleId: string) {
@@ -140,16 +181,28 @@ function catalogRef(uid: string, entry: ShoppingCatalogEntry, coupleId: string) 
     : doc(db, 'users', uid, 'shopping_catalog', entry.id);
 }
 
+function listDocPath(uid: string, id: string, isShared: boolean, coupleId: string): string {
+  return isShared
+    ? `shared_finances/${coupleId}/shopping_lists/${id}`
+    : `users/${uid}/shopping_lists/${id}`;
+}
+
 function categoryDocPath(uid: string, id: string, isShared: boolean, coupleId: string): string {
   return isShared
     ? `shared_finances/${coupleId}/shopping_categories/${id}`
     : `users/${uid}/shopping_categories/${id}`;
 }
 
-function itemDocPath(uid: string, id: string, isShared: boolean, coupleId: string): string {
+function itemDocPath(
+  uid: string,
+  listId: string,
+  id: string,
+  isShared: boolean,
+  coupleId: string
+): string {
   return isShared
-    ? `shared_finances/${coupleId}/shopping_items/${id}`
-    : `users/${uid}/shopping_items/${id}`;
+    ? `shared_finances/${coupleId}/shopping_lists/${listId}/items/${id}`
+    : `users/${uid}/shopping_lists/${listId}/items/${id}`;
 }
 
 function catalogDocPath(uid: string, id: string, isShared: boolean, coupleId: string): string {
@@ -225,7 +278,6 @@ export async function resolveCoupleSpaceForShopping(
       return null;
     }
 
-    // No explicit partnerLink locally yet, check if the partner already created a couple space including this uid
     const sharedWithPartner = existingSpaces.find((s) => s.members.length >= 2);
     return sharedWithPartner ? sharedWithPartner.id : null;
   } catch (err) {
@@ -237,6 +289,7 @@ export function subscribePersonalShopping(
   uid: string,
   isTestMode: boolean,
   callbacks: {
+    onLists: (lists: ShoppingList[]) => void;
     onCategories: (categories: ShoppingCategory[]) => void;
     onItems: (items: ShoppingItem[]) => void;
     onCatalog: (entries: ShoppingCatalogEntry[]) => void;
@@ -245,6 +298,105 @@ export function subscribePersonalShopping(
   if (!canUseShoppingFirestore(uid, isTestMode, false)) return () => {};
 
   const unsubs: Unsubscribe[] = [];
+  const itemUnsubsByList = new Map<string, Unsubscribe>();
+  const itemsByList = new Map<string, ShoppingItem[]>();
+  let legacyItems: ShoppingItem[] = [];
+  let disposed = false;
+
+  const emitMergedItems = () => {
+    if (disposed) return;
+    const byId = new Map<string, ShoppingItem>();
+    for (const item of legacyItems) {
+      byId.set(item.id, item);
+    }
+    for (const listItems of itemsByList.values()) {
+      for (const item of listItems) {
+        byId.set(item.id, item);
+      }
+    }
+    callbacks.onItems(Array.from(byId.values()));
+  };
+
+  const syncListItemListeners = (activeListIds: string[]) => {
+    const desired = new Set([DEFAULT_PRIVATE_LIST_ID, ...activeListIds]);
+    for (const [listId, unsub] of itemUnsubsByList.entries()) {
+      if (!desired.has(listId)) {
+        unsub();
+        itemUnsubsByList.delete(listId);
+        itemsByList.delete(listId);
+      }
+    }
+    for (const listId of desired) {
+      if (itemUnsubsByList.has(listId)) continue;
+      const itemsPath = `users/${uid}/shopping_lists/${listId}/items`;
+      const unsub = onSnapshot(
+        query(
+          collection(db, 'users', uid, 'shopping_lists', listId, 'items'),
+          where('ownerUid', '==', uid),
+          limit(SHOPPING_QUERY_LIMIT)
+        ),
+        (snap) => {
+          const parsedList: ShoppingItem[] = [];
+          snap.forEach((d) => {
+            const parsed = mapItemDoc(d.id, d.data() as Record<string, unknown>, false, listId);
+            if (parsed) parsedList.push(parsed);
+          });
+          itemsByList.set(listId, parsedList);
+          emitMergedItems();
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, itemsPath)
+      );
+      itemUnsubsByList.set(listId, unsub);
+    }
+  };
+
+  // Start default private list items listener immediately
+  syncListItemListeners([]);
+
+  // Subscribe to legacy top-level personal items collection for backwards compatibility
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'users', uid, 'shopping_items'),
+        where('ownerUid', '==', uid),
+        limit(SHOPPING_QUERY_LIMIT)
+      ),
+      (snap) => {
+        const list: ShoppingItem[] = [];
+        snap.forEach((d) => {
+          const parsed = mapItemDoc(
+            d.id,
+            d.data() as Record<string, unknown>,
+            false,
+            DEFAULT_PRIVATE_LIST_ID
+          );
+          if (parsed) list.push(parsed);
+        });
+        legacyItems = list;
+        emitMergedItems();
+      },
+      () => {
+        // Ignore if legacy path unused
+      }
+    )
+  );
+
+  const listsPath = `users/${uid}/shopping_lists`;
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'users', uid, 'shopping_lists'), where('ownerUid', '==', uid), limit(SHOPPING_LIST_LIMIT)),
+      (snap) => {
+        const list: ShoppingList[] = [];
+        snap.forEach((d) => {
+          const parsed = mapListDoc(d.id, d.data() as Record<string, unknown>, false);
+          if (parsed && !parsed.archived) list.push(parsed);
+        });
+        callbacks.onLists(list);
+        syncListItemListeners(list.map((l) => l.id));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, listsPath)
+    )
+  );
 
   const catPath = `users/${uid}/shopping_categories`;
   unsubs.push(
@@ -259,26 +411,6 @@ export function subscribePersonalShopping(
         callbacks.onCategories(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, catPath)
-    )
-  );
-
-  const itemPath = `users/${uid}/shopping_items`;
-  unsubs.push(
-    onSnapshot(
-      query(
-        collection(db, 'users', uid, 'shopping_items'),
-        where('ownerUid', '==', uid),
-        limit(SHOPPING_QUERY_LIMIT)
-      ),
-      (snap) => {
-        const list: ShoppingItem[] = [];
-        snap.forEach((d) => {
-          const parsed = mapItemDoc(d.id, d.data() as Record<string, unknown>, false);
-          if (parsed) list.push(parsed);
-        });
-        callbacks.onItems(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, itemPath)
     )
   );
 
@@ -303,7 +435,10 @@ export function subscribePersonalShopping(
   );
 
   return () => {
+    disposed = true;
     unsubs.forEach((u) => u());
+    itemUnsubsByList.forEach((u) => u());
+    itemUnsubsByList.clear();
   };
 }
 
@@ -312,6 +447,7 @@ export function subscribeSharedShopping(
   coupleId: string,
   isTestMode: boolean,
   callbacks: {
+    onLists: (lists: ShoppingList[]) => void;
     onCategories: (categories: ShoppingCategory[]) => void;
     onItems: (items: ShoppingItem[]) => void;
     onCatalog: (entries: ShoppingCatalogEntry[]) => void;
@@ -321,6 +457,102 @@ export function subscribeSharedShopping(
   if (!canUseShoppingFirestore(uid, isTestMode, false)) return () => {};
 
   const unsubs: Unsubscribe[] = [];
+  const itemUnsubsByList = new Map<string, Unsubscribe>();
+  const itemsByList = new Map<string, ShoppingItem[]>();
+  let legacyItems: ShoppingItem[] = [];
+  let disposed = false;
+
+  const emitMergedItems = () => {
+    if (disposed) return;
+    const byId = new Map<string, ShoppingItem>();
+    for (const item of legacyItems) {
+      byId.set(item.id, item);
+    }
+    for (const listItems of itemsByList.values()) {
+      for (const item of listItems) {
+        byId.set(item.id, item);
+      }
+    }
+    callbacks.onItems(Array.from(byId.values()));
+  };
+
+  const syncListItemListeners = (activeListIds: string[]) => {
+    const desired = new Set([DEFAULT_SHARED_LIST_ID, ...activeListIds]);
+    for (const [listId, unsub] of itemUnsubsByList.entries()) {
+      if (!desired.has(listId)) {
+        unsub();
+        itemUnsubsByList.delete(listId);
+        itemsByList.delete(listId);
+      }
+    }
+    for (const listId of desired) {
+      if (itemUnsubsByList.has(listId)) continue;
+      const itemsPath = `shared_finances/${coupleId}/shopping_lists/${listId}/items`;
+      const unsub = onSnapshot(
+        query(
+          collection(db, 'shared_finances', coupleId, 'shopping_lists', listId, 'items'),
+          limit(SHOPPING_QUERY_LIMIT)
+        ),
+        (snap) => {
+          const parsedList: ShoppingItem[] = [];
+          snap.forEach((d) => {
+            const parsed = mapItemDoc(d.id, d.data() as Record<string, unknown>, true, listId);
+            if (parsed) parsedList.push(parsed);
+          });
+          itemsByList.set(listId, parsedList);
+          emitMergedItems();
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, itemsPath)
+      );
+      itemUnsubsByList.set(listId, unsub);
+    }
+  };
+
+  syncListItemListeners([]);
+
+  // Legacy shared items backwards compatibility
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'shared_finances', coupleId, 'shopping_items'),
+        limit(SHOPPING_QUERY_LIMIT)
+      ),
+      (snap) => {
+        const list: ShoppingItem[] = [];
+        snap.forEach((d) => {
+          const parsed = mapItemDoc(
+            d.id,
+            d.data() as Record<string, unknown>,
+            true,
+            DEFAULT_SHARED_LIST_ID
+          );
+          if (parsed) list.push(parsed);
+        });
+        legacyItems = list;
+        emitMergedItems();
+      },
+      () => {
+        // Ignore if legacy path unused
+      }
+    )
+  );
+
+  const listsPath = `shared_finances/${coupleId}/shopping_lists`;
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'shared_finances', coupleId, 'shopping_lists'), limit(SHOPPING_LIST_LIMIT)),
+      (snap) => {
+        const list: ShoppingList[] = [];
+        snap.forEach((d) => {
+          const parsed = mapListDoc(d.id, d.data() as Record<string, unknown>, true);
+          if (parsed && !parsed.archived) list.push(parsed);
+        });
+        callbacks.onLists(list);
+        syncListItemListeners(list.map((l) => l.id));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, listsPath)
+    )
+  );
 
   const catPath = `shared_finances/${coupleId}/shopping_categories`;
   unsubs.push(
@@ -335,25 +567,6 @@ export function subscribeSharedShopping(
         callbacks.onCategories(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, catPath)
-    )
-  );
-
-  const itemPath = `shared_finances/${coupleId}/shopping_items`;
-  unsubs.push(
-    onSnapshot(
-      query(
-        collection(db, 'shared_finances', coupleId, 'shopping_items'),
-        limit(SHOPPING_QUERY_LIMIT)
-      ),
-      (snap) => {
-        const list: ShoppingItem[] = [];
-        snap.forEach((d) => {
-          const parsed = mapItemDoc(d.id, d.data() as Record<string, unknown>, true);
-          if (parsed) list.push(parsed);
-        });
-        callbacks.onItems(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, itemPath)
     )
   );
 
@@ -377,8 +590,81 @@ export function subscribeSharedShopping(
   );
 
   return () => {
+    disposed = true;
     unsubs.forEach((u) => u());
+    itemUnsubsByList.forEach((u) => u());
+    itemUnsubsByList.clear();
   };
+}
+
+export async function upsertShoppingListCloud(
+  uid: string,
+  coupleId: string,
+  list: ShoppingList,
+  isTestMode: boolean
+): Promise<void> {
+  if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
+  if (list.isShared && !coupleId) return;
+  const ref = listRef(uid, list.id, list.isShared, coupleId);
+  const path = listDocPath(uid, list.id, list.isShared, coupleId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        id: list.id,
+        ownerUid: uid,
+        coupleId: list.isShared ? coupleId : '',
+        name: cleanDisplayShoppingName(list.name).slice(0, 80),
+        isShared: list.isShared,
+        isDefault: Boolean(list.isDefault),
+        sortOrder: Math.max(0, Math.min(1000, Math.round(list.sortOrder))),
+        archived: Boolean(list.archived),
+        clientCreatedAt: list.clientCreatedAt.slice(0, 40),
+        clientUpdatedAt: list.clientUpdatedAt.slice(0, 40),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        name: cleanDisplayShoppingName(list.name).slice(0, 80),
+        sortOrder: Math.max(0, Math.min(1000, Math.round(list.sortOrder))),
+        archived: Boolean(list.archived),
+        clientUpdatedAt: list.clientUpdatedAt.slice(0, 40),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteShoppingListCloud(
+  uid: string,
+  coupleId: string,
+  listId: string,
+  isShared: boolean,
+  isTestMode: boolean
+): Promise<void> {
+  if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
+  if (isShared && !coupleId) return;
+  const path = listDocPath(uid, listId, isShared, coupleId);
+  const itemsCol = isShared
+    ? collection(db, 'shared_finances', coupleId, 'shopping_lists', listId, 'items')
+    : collection(db, 'users', uid, 'shopping_lists', listId, 'items');
+  const ref = listRef(uid, listId, isShared, coupleId);
+  try {
+    const snap = await getDocs(query(itemsCol, limit(SHOPPING_QUERY_LIMIT)));
+    for (let i = 0; i < snap.docs.length; i += 350) {
+      const batch = writeBatch(db);
+      for (const d of snap.docs.slice(i, i + 350)) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+    }
+    await deleteDoc(ref);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
 }
 
 export async function upsertShoppingCategoryCloud(
@@ -448,13 +734,15 @@ export async function upsertShoppingItemCloud(
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
   if (item.isShared && !coupleId) return;
+  const listId = resolveItemListId(item);
   const ref = itemRef(uid, item, coupleId);
-  const path = itemDocPath(uid, item.id, item.isShared, coupleId);
+  const path = itemDocPath(uid, listId, item.id, item.isShared, coupleId);
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
         id: item.id,
+        listId,
         ownerUid: uid,
         coupleId: item.isShared ? coupleId : '',
         name: cleanDisplayShoppingName(item.name).slice(0, 160),
@@ -494,17 +782,23 @@ export async function deleteShoppingItemCloud(
   uid: string,
   coupleId: string,
   itemId: string,
+  listId: string,
   isShared: boolean,
   isTestMode: boolean
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
   if (isShared && !coupleId) return;
-  const path = itemDocPath(uid, itemId, isShared, coupleId);
-  const ref = isShared
+  const resolvedListId = listId || (isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
+  const path = itemDocPath(uid, resolvedListId, itemId, isShared, coupleId);
+  const nestedRef = isShared
+    ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', itemId)
+    : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', itemId);
+  const legacyRef = isShared
     ? doc(db, 'shared_finances', coupleId, 'shopping_items', itemId)
     : doc(db, 'users', uid, 'shopping_items', itemId);
   try {
-    await deleteDoc(ref);
+    await deleteDoc(nestedRef);
+    await deleteDoc(legacyRef).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -513,21 +807,27 @@ export async function deleteShoppingItemCloud(
 export async function deleteShoppingItemsBatchCloud(
   uid: string,
   coupleId: string,
-  items: Array<{ id: string; isShared: boolean }>,
+  items: Array<{ id: string; listId: string; isShared: boolean }>,
   isTestMode: boolean
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true) || items.length === 0) return;
   const targets = items.filter((item) => !item.isShared || Boolean(coupleId));
   if (targets.length === 0) return;
 
-  for (let i = 0; i < targets.length; i += 350) {
-    const chunk = targets.slice(i, i + 350);
+  for (let i = 0; i < targets.length; i += 175) {
+    const chunk = targets.slice(i, i + 175);
     const batch = writeBatch(db);
     for (const item of chunk) {
+      const resolvedListId =
+        item.listId || (item.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
       const ref = item.isShared
+        ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', item.id)
+        : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', item.id);
+      batch.delete(ref);
+      const legacyRef = item.isShared
         ? doc(db, 'shared_finances', coupleId, 'shopping_items', item.id)
         : doc(db, 'users', uid, 'shopping_items', item.id);
-      batch.delete(ref);
+      batch.delete(legacyRef);
     }
     try {
       await batch.commit();

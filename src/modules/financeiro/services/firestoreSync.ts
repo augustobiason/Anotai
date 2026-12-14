@@ -1,6 +1,7 @@
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -14,6 +15,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import type { FinanceInboxItem, FinanceInboxStatus } from '../../../types/anotai';
 import {
   auth,
   db,
@@ -218,6 +220,7 @@ export async function publishEmailLookupIndex(
   isTestMode: boolean
 ): Promise<void> {
   if (!canUseFirestore(uid, isTestMode, true) || !email.trim()) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   const key = await hashEmailKey(email);
   if (!key) return;
   const path = `email_index/${key}`;
@@ -237,7 +240,7 @@ export async function publishEmailLookupIndex(
       });
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+    console.warn(`[Painel Financeiro] Falha não-bloqueante ao indexar ${path}:`, err);
   }
 }
 
@@ -653,6 +656,134 @@ export function buildShareRefPayload(params: {
     partnerVal: Math.round(partnerVal * 100) / 100,
     status: 'pending',
   };
+}
+
+function mapFinanceInboxDoc(docId: string, data: Record<string, unknown>): FinanceInboxItem | null {
+  const txDate = String(data.txDate || '');
+  const amount = Number(data.amount);
+  const desc = String(data.description || '').trim();
+  if (!VALID_DATE_RX.test(txDate) || !Number.isFinite(amount) || amount <= 0 || !desc) {
+    return null;
+  }
+  const st = String(data.status || 'pending');
+  const status: FinanceInboxStatus =
+    st === 'confirmed' || st === 'discarded' ? st : 'pending';
+  const sharedChoice =
+    data.sharedChoice === 'individual' || data.sharedChoice === 'compartilhado'
+      ? data.sharedChoice
+      : null;
+
+  return {
+    id: String(data.id || docId),
+    ownerUid: String(data.ownerUid || ''),
+    amount: Math.round(amount * 100) / 100,
+    description: desc,
+    txDate,
+    status,
+    linkedRecordId:
+      typeof data.linkedRecordId === 'string' && data.linkedRecordId ? data.linkedRecordId : null,
+    confirmedTxId:
+      typeof data.confirmedTxId === 'number' && Number.isFinite(data.confirmedTxId)
+        ? data.confirmedTxId
+        : null,
+    sharedChoice,
+    bank: typeof data.bank === 'string' && data.bank ? data.bank : null,
+    cat: typeof data.cat === 'string' && data.cat ? data.cat : null,
+    createdAt: String(data.clientCreatedAt || new Date().toISOString()),
+    updatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
+  };
+}
+
+export function subscribeFinanceInbox(
+  uid: string,
+  isTestMode: boolean,
+  onData: (items: FinanceInboxItem[]) => void
+): Unsubscribe {
+  if (!canUseFirestore(uid, isTestMode)) return () => {};
+  const path = `users/${uid}/financeiro/inbox/items`;
+  const q = query(collection(db, 'users', uid, 'financeiro', 'inbox', 'items'), where('ownerUid', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: FinanceInboxItem[] = [];
+      snap.forEach((d) => {
+        const mapped = mapFinanceInboxDoc(d.id, d.data() as Record<string, unknown>);
+        if (mapped) rows.push(mapped);
+      });
+      rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onData(rows);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function upsertFinanceInboxItemFirestore(
+  uid: string,
+  item: FinanceInboxItem,
+  isTestMode: boolean
+): Promise<void> {
+  if (!canUseFirestore(uid, isTestMode, true)) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const safeId = cleanId(item.id);
+  const path = `users/${uid}/financeiro/inbox/items/${safeId}`;
+  const ref = doc(db, 'users', uid, 'financeiro', 'inbox', 'items', safeId);
+  const payload = {
+    id: safeId,
+    ownerUid: cleanId(uid),
+    amount: Math.round(Math.abs(item.amount) * 100) / 100,
+    description: (String(item.description || '').trim() || 'Gasto rápido').slice(0, 300),
+    txDate: VALID_DATE_RX.test(item.txDate) ? item.txDate : new Date().toISOString().slice(0, 10),
+    status: item.status === 'confirmed' || item.status === 'discarded' ? item.status : 'pending',
+    linkedRecordId: item.linkedRecordId ? cleanId(item.linkedRecordId) : null,
+    confirmedTxId:
+      typeof item.confirmedTxId === 'number' && Number.isFinite(item.confirmedTxId)
+        ? Math.round(item.confirmedTxId)
+        : null,
+    sharedChoice:
+      item.sharedChoice === 'individual' || item.sharedChoice === 'compartilhado'
+        ? item.sharedChoice
+        : null,
+    bank: item.bank ? String(item.bank).slice(0, 80) : null,
+    cat: item.cat ? String(item.cat).slice(0, 80) : null,
+    clientCreatedAt: String(item.createdAt || new Date().toISOString()).slice(0, 40),
+    clientUpdatedAt: String(item.updatedAt || new Date().toISOString()).slice(0, 40),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteFinanceInboxItemFirestore(
+  uid: string,
+  itemId: string,
+  isTestMode: boolean
+): Promise<void> {
+  if (!canUseFirestore(uid, isTestMode, true)) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const safeId = cleanId(itemId);
+  const path = `users/${uid}/financeiro/inbox/items/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'financeiro', 'inbox', 'items', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
 }
 
 export { Timestamp };

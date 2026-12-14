@@ -4,9 +4,11 @@ import type {
   AnotaiBackupPayload,
   AutoRule,
   DashboardBlockConfig,
+  EncryptedEnvelope,
   ExternalRef,
   FinanceEntry,
   FinanceHookConfig,
+  FinanceInboxItem,
   Habit,
   HabitLog,
   KnowledgeRecord,
@@ -28,6 +30,7 @@ import {
   DEFAULT_FINANCE_HOOK_CONFIG,
 } from '../types/anotai';
 import { loadSandboxSeedData } from '../data/seed';
+import { normalizeRecordType } from '../utils/domain';
 import { createId } from '../utils/format';
 import {
   buildUserIndexedDbName,
@@ -35,13 +38,14 @@ import {
   SANDBOX_TEST_UID,
 } from '../utils/rbac';
 
-const DB_VERSION = 9;
+const DB_VERSION = 11;
 const META_SEEDED_V1_KEY = 'anotai_seeded_v1';
 const META_DASHBOARD_KEY = 'anotai_dashboard_config';
 const META_ALERTS_KEY = 'anotai_alert_prefs';
 const META_DISMISSED_ALERTS_KEY = 'anotai_dismissed_alerts';
 const META_VAULT_KEY = 'anotai_vault_metadata';
 const META_VAULT_AUTOLOCK_KEY = 'anotai_vault_autolock_min';
+const META_ENCRYPTED_GEMINI_KEY = 'anotai_encrypted_gemini_key';
 const META_DEVICE_ID_KEY = 'anotai_device_id';
 const META_DEVICE_LABEL_KEY = 'anotai_device_label';
 const META_AI_AUTONOMY_KEY = 'anotai_ai_autonomy_level';
@@ -65,6 +69,8 @@ type StoreName =
   | 'finance_entries'
   | 'fin_transactions'
   | 'fin_configs'
+  | 'fin_inbox'
+  | 'shopping_lists'
   | 'shopping_categories'
   | 'shopping_items'
   | 'shopping_catalog'
@@ -89,6 +95,8 @@ const STORES: StoreName[] = [
   'finance_entries',
   'fin_transactions',
   'fin_configs',
+  'fin_inbox',
+  'shopping_lists',
   'shopping_categories',
   'shopping_items',
   'shopping_catalog',
@@ -260,6 +268,7 @@ export interface LoadedDatabaseState {
   dismissedAlertIds: string[];
   vaultMetadata: VaultMetadata | null;
   vaultAutoLockMinutes: number;
+  encryptedGeminiKey: EncryptedEnvelope | null;
   deviceId: string;
   deviceLabel: string;
   storageEngine: 'indexeddb' | 'memory';
@@ -341,6 +350,7 @@ function buildEmptyDatabaseState(
     dismissedAlertIds: [],
     vaultMetadata: null,
     vaultAutoLockMinutes: 15,
+    encryptedGeminiKey: null,
     deviceId,
     deviceLabel,
     storageEngine,
@@ -478,6 +488,7 @@ export const localRepo = {
         dismissedMeta,
         vaultMeta,
         autoLockMeta,
+        encryptedGeminiMeta,
         aiAutonomyMeta,
         financeHookMeta,
       ] = await Promise.all([
@@ -501,6 +512,7 @@ export const localRepo = {
         getMeta<string[]>(db, META_DISMISSED_ALERTS_KEY),
         getMeta<VaultMetadata | null>(db, META_VAULT_KEY),
         getMeta<number>(db, META_VAULT_AUTOLOCK_KEY),
+        getMeta<EncryptedEnvelope | null>(db, META_ENCRYPTED_GEMINI_KEY),
         getMeta<number>(db, META_AI_AUTONOMY_KEY),
         getMeta<Partial<FinanceHookConfig>>(db, META_FINANCE_HOOK_KEY),
       ]);
@@ -511,16 +523,32 @@ export const localRepo = {
           ? rawAutonomy
           : 2;
 
+      const normalizedRecords = records
+        .map((r) => ({
+          ...r,
+          recordType: normalizeRecordType(r.recordType),
+          startDate: r.startDate ?? null,
+          endDate: r.endDate ?? null,
+        }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+      const normalizedRules = rules.map((rule) => ({
+        ...rule,
+        suggestRecordType: rule.suggestRecordType
+          ? normalizeRecordType(rule.suggestRecordType)
+          : null,
+      }));
+
       return {
         areas: areas.sort((a, b) => a.order - b.order),
         objectives: objectives.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         projects,
         milestones: milestones.sort((a, b) => a.order - b.order),
-        records: records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+        records: normalizedRecords,
         versions: versions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
         habits: habits.sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
         habitLogs,
-        rules,
+        rules: normalizedRules,
         externalRefs: externalRefs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         radarItems: radarItems.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         reviews: reviews.sort((a, b) => b.startDate.localeCompare(a.startDate)),
@@ -541,6 +569,7 @@ export const localRepo = {
         vaultMetadata: vaultMeta?.value ?? null,
         vaultAutoLockMinutes:
           typeof autoLockMeta?.value === 'number' ? autoLockMeta.value : 15,
+        encryptedGeminiKey: encryptedGeminiMeta?.value ?? null,
         deviceId,
         deviceLabel,
         storageEngine: 'indexeddb',
@@ -571,6 +600,7 @@ export const localRepo = {
           dismissedAlertIds: [],
           vaultMetadata: null,
           vaultAutoLockMinutes: 15,
+          encryptedGeminiKey: null,
           deviceId: 'dev-sandbox-memory',
           deviceLabel: detectDefaultDeviceLabel(),
           storageEngine: 'memory',
@@ -624,6 +654,64 @@ export const localRepo = {
       await deleteOneFromStore(db, 'finance_entries', entryId);
     } catch {
       // ignore
+    }
+  },
+
+  async loadFinanceInbox(uid: string): Promise<FinanceInboxItem[]> {
+    try {
+      setActiveUid(uid);
+      const db = await getDb();
+      const rows = await getAllFromStore<FinanceInboxItem>(db, 'fin_inbox');
+      return rows
+        .filter((r) => r.ownerUid === uid)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch {
+      return [];
+    }
+  },
+
+  async saveFinanceInboxItem(item: FinanceInboxItem): Promise<void> {
+    try {
+      setActiveUid(item.ownerUid);
+      const db = await getDb();
+      await putOneInStore(db, 'fin_inbox', item);
+    } catch {
+      // ignore
+    }
+  },
+
+  async saveFinanceInboxBatch(uid: string, items: FinanceInboxItem[]): Promise<void> {
+    try {
+      setActiveUid(uid);
+      const db = await getDb();
+      await putManyInStore(
+        db,
+        'fin_inbox',
+        items.filter((item) => item.ownerUid === uid)
+      );
+    } catch {
+      // ignore
+    }
+  },
+
+  async deleteFinanceInboxItem(uid: string, itemId: string): Promise<void> {
+    try {
+      setActiveUid(uid);
+      const db = await getDb();
+      await deleteOneFromStore(db, 'fin_inbox', itemId);
+    } catch {
+      // ignore
+    }
+  },
+
+  async getRecordById(uid: string, recordId: string): Promise<KnowledgeRecord | null> {
+    try {
+      setActiveUid(uid);
+      const db = await getDb();
+      const rows = await getAllFromStore<KnowledgeRecord>(db, 'records');
+      return rows.find((r) => r.id === recordId) ?? null;
+    } catch {
+      return null;
     }
   },
 
@@ -1053,6 +1141,15 @@ export const localRepo = {
     }
   },
 
+  async appendSyncQueue(item: SyncQueueItem): Promise<void> {
+    try {
+      const db = await getDb();
+      await putOneInStore(db, 'sync_queue', item);
+    } catch {
+      // ignore
+    }
+  },
+
   async saveVaultMetadata(metadata: VaultMetadata | null): Promise<void> {
     try {
       const db = await getDb();
@@ -1066,6 +1163,15 @@ export const localRepo = {
     try {
       const db = await getDb();
       await putOneInStore(db, 'meta', { key: META_VAULT_AUTOLOCK_KEY, value: minutes });
+    } catch {
+      // ignore
+    }
+  },
+
+  async saveEncryptedGeminiKey(envelope: EncryptedEnvelope | null): Promise<void> {
+    try {
+      const db = await getDb();
+      await putOneInStore(db, 'meta', { key: META_ENCRYPTED_GEMINI_KEY, value: envelope });
     } catch {
       // ignore
     }
@@ -1088,12 +1194,24 @@ export const localRepo = {
   async importBackup(payload: AnotaiBackupPayload): Promise<void> {
     const db = await getDb();
     const nowIso = new Date().toISOString();
+    const normalizedBackupRecords = payload.records.map((r) => ({
+      ...r,
+      recordType: normalizeRecordType(r.recordType),
+      startDate: r.startDate ?? null,
+      endDate: r.endDate ?? null,
+    }));
+    const normalizedBackupRules = payload.rules.map((rule) => ({
+      ...rule,
+      suggestRecordType: rule.suggestRecordType
+        ? normalizeRecordType(rule.suggestRecordType)
+        : null,
+    }));
     const tasks: Promise<void>[] = [
       replaceStore(db, 'areas', payload.areas),
       replaceStore(db, 'projects', payload.projects),
-      replaceStore(db, 'records', payload.records),
+      replaceStore(db, 'records', normalizedBackupRecords),
       replaceStore(db, 'versions', payload.versions),
-      replaceStore(db, 'rules', payload.rules),
+      replaceStore(db, 'rules', normalizedBackupRules),
       replaceStore(db, 'conflicts', []),
       putOneInStore(db, 'meta', { key: META_SEEDED_V1_KEY, value: nowIso }),
     ];
@@ -1187,6 +1305,8 @@ export const localRepo = {
         replaceStore(db, 'finance_entries', []),
         replaceStore(db, 'fin_transactions', []),
         replaceStore(db, 'fin_configs', []),
+        replaceStore(db, 'fin_inbox', []),
+        replaceStore(db, 'shopping_lists', []),
         replaceStore(db, 'shopping_categories', []),
         replaceStore(db, 'shopping_items', []),
         replaceStore(db, 'shopping_catalog', []),
@@ -1198,6 +1318,7 @@ export const localRepo = {
         putOneInStore(db, 'meta', { key: META_DISMISSED_ALERTS_KEY, value: [] }),
         putOneInStore(db, 'meta', { key: META_VAULT_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_VAULT_AUTOLOCK_KEY, value: 15 }),
+        putOneInStore(db, 'meta', { key: META_ENCRYPTED_GEMINI_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_AI_AUTONOMY_KEY, value: 2 }),
         putOneInStore(db, 'meta', {
           key: META_FINANCE_HOOK_KEY,
@@ -1248,6 +1369,8 @@ export const localRepo = {
         replaceStore(db, 'finance_entries', sandbox.financeEntries),
         replaceStore(db, 'fin_transactions', []),
         replaceStore(db, 'fin_configs', []),
+        replaceStore(db, 'fin_inbox', []),
+        replaceStore(db, 'shopping_lists', []),
         replaceStore(db, 'shopping_categories', []),
         replaceStore(db, 'shopping_items', []),
         replaceStore(db, 'shopping_catalog', []),
@@ -1259,6 +1382,7 @@ export const localRepo = {
         putOneInStore(db, 'meta', { key: META_DISMISSED_ALERTS_KEY, value: [] }),
         putOneInStore(db, 'meta', { key: META_VAULT_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_VAULT_AUTOLOCK_KEY, value: 15 }),
+        putOneInStore(db, 'meta', { key: META_ENCRYPTED_GEMINI_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_AI_AUTONOMY_KEY, value: 2 }),
         putOneInStore(db, 'meta', {
           key: META_FINANCE_HOOK_KEY,
@@ -1294,6 +1418,7 @@ export const localRepo = {
       dismissedAlertIds: [],
       vaultMetadata: null,
       vaultAutoLockMinutes: 15,
+      encryptedGeminiKey: null,
       deviceId,
       deviceLabel,
       storageEngine: 'indexeddb',

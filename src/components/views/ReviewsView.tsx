@@ -379,7 +379,7 @@ export function ReviewsView() {
   const handleSyncBridgeToSnapshot = async (targetMonthKey: string) => {
     const summary = getMonthlyFinanceBridgeSummary(targetMonthKey);
     if (!summary || summary.txCount === 0) {
-      notify('Nenhum lançamento encontrado no módulo Financeiro para este mês.', 'alert');
+      notify('Nenhum lançamento encontrado no Painel Financeiro para este mês.', 'alert');
       return;
     }
     const existing = financeSnapshots.find((s) => s.monthKey === targetMonthKey);
@@ -387,7 +387,7 @@ export function ReviewsView() {
       id: existing?.id,
       monthKey: targetMonthKey,
       status: summary.qualitativeStatus,
-      sourceApp: 'Anotaí Financeiro',
+      sourceApp: 'Anotaí — Painel Financeiro',
       savingsRatePct: summary.savingsRatePct,
       reserveProgressPct: summary.reserveProgressPct,
       incomeTotal: Math.round(summary.incomeTotal),
@@ -397,11 +397,11 @@ export function ReviewsView() {
         existing?.note ||
         (summary.budgetsExceeded.length > 0
           ? `Atenção em: ${summary.budgetsExceeded.map((b) => b.cat).slice(0, 2).join(', ')}.`
-          : 'Consolidado automaticamente do módulo Financeiro.'),
+          : 'Consolidado automaticamente do Painel Financeiro.'),
       privacyLevel: 'restrito',
       importedVia: 'json',
     });
-    notify(`Indicador de ${formatMonthLabelPt(targetMonthKey)} sincronizado do Financeiro.`, 'ok');
+    notify(`Indicador de ${formatMonthLabelPt(targetMonthKey)} sincronizado do Painel Financeiro.`, 'ok');
   };
 
   // Handlers — Review Editor
@@ -579,7 +579,7 @@ export function ReviewsView() {
     if (!clean) return;
     try {
       await createRecord({
-        recordType: 'acao',
+        recordType: 'tarefa',
         title: clean,
         content: `Prioridade definida na revisão ${activeWindow.periodType} (${activeWindow.periodLabel}).`,
         isFlexible: true,
@@ -588,7 +588,7 @@ export function ReviewsView() {
         privacyLevel: 'pessoal',
       });
       setConvertedPriorityIdx((prev) => ({ ...prev, [idx]: true }));
-      notify(`Ação flexível criada: "${clean}".`, 'ok');
+      notify(`Tarefa flexível criada: "${clean}".`, 'ok');
     } catch {
       notify('Não foi possível converter a prioridade em ação.', 'alert');
     }
@@ -1151,7 +1151,7 @@ export function ReviewsView() {
                     onClick={() => setActiveModule('rotina')}
                     className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
                   >
-                    Rotina
+                    Tarefas e hábitos
                     <ArrowUpRight className="h-3 w-3" />
                   </button>
                 </div>
@@ -1195,7 +1195,7 @@ export function ReviewsView() {
                     </h2>
                     {liveBridgeSummary && liveBridgeSummary.txCount > 0 && (
                       <span className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
-                        Módulo Financeiro
+                        Painel Financeiro
                       </span>
                     )}
                   </div>
@@ -1206,7 +1206,7 @@ export function ReviewsView() {
                         onClick={() => setActiveModule('financeiro')}
                         className="inline-flex items-center gap-1 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)]"
                       >
-                        Financeiro
+                        Painel Financeiro
                         <ArrowUpRight className="h-3 w-3" />
                       </button>
                     )}
@@ -1371,7 +1371,7 @@ export function ReviewsView() {
                     </p>
                     <p>
                       Para evitar duplicar lançamentos diários, o Anotaí armazena apenas o resumo
-                      mensal consolidado do Financeiro ou importado manualmente.
+                      mensal consolidado do Painel Financeiro ou importado manualmente.
                     </p>
                   </div>
                 )}
@@ -1846,7 +1846,7 @@ export function ReviewsView() {
               <Wallet className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
               <div className="space-y-1">
                 <p className="font-medium text-[var(--foreground)]">
-                  Consolidação financeira integrada ao módulo Financeiro
+                  Consolidação financeira integrada ao Painel Financeiro
                 </p>
                 <p>
                   Os indicadores mensais abaixo são salvos localmente como{' '}
@@ -1874,7 +1874,7 @@ export function ReviewsView() {
                   onClick={() => setActiveModule('financeiro')}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
                 >
-                  Abrir Financeiro
+                  Abrir Painel Financeiro
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
               </div>

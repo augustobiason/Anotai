@@ -15,6 +15,7 @@ import type {
   AutoRule,
   DashboardBlockConfig,
   DashboardBlockId,
+  EncryptedEnvelope,
   EpistemicType,
   ExternalRef,
   FinanceHookConfig,
@@ -59,6 +60,8 @@ import {
   applyVersionRestore,
   createVersionSnapshot,
   deriveTitleFromCapture,
+  normalizeHabitDaysOfWeek,
+  normalizeRecordType,
 } from '../utils/domain';
 import { generateLocalRadarSignals } from '../utils/aiPrivacy';
 import {
@@ -72,7 +75,9 @@ import {
 import {
   changeVaultPassword,
   decryptSensitivePayload,
+  decryptVaultSecret,
   encryptSensitivePayload,
+  encryptVaultSecret,
   hydrateRecordFromStorage,
   regenerateRecoveryKey,
   resetPasswordWithRecoveryKey,
@@ -80,6 +85,11 @@ import {
   setupVault,
   unlockVaultWithPassword,
 } from '../utils/crypto';
+import {
+  clearGeminiApiKey,
+  getStoredGeminiApiKey,
+  saveGeminiApiKey,
+} from '../services/geminiKey';
 import {
   buildMergedRecord,
   detectRecordConflicts,
@@ -260,6 +270,8 @@ export interface CreateRecordInput {
   isFlexible?: boolean;
   scheduledDate?: string | null;
   scheduledTime?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
   dueDate?: string | null;
 }
 
@@ -282,6 +294,8 @@ export interface UpdateRecordPatch {
   isFlexible?: boolean;
   scheduledDate?: string | null;
   scheduledTime?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
   dueDate?: string | null;
 }
 
@@ -330,17 +344,22 @@ export interface CreateHabitInput {
   areaId: string | null;
   cadence: HabitCadence;
   targetPerWeek: number;
+  daysOfWeek?: number[];
   preferredPeriod: Habit['preferredPeriod'];
 }
 
 export interface QuickCaptureDefaults {
+  captureMode?: 'entrada' | 'tarefa' | 'gasto';
   recordType?: RecordType;
   areaIds?: string[];
   projectId?: string | null;
   frontName?: string | null;
   epistemicType?: EpistemicType;
+  opportunityMeta?: OpportunityMeta;
   isFlexible?: boolean;
   scheduledDate?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
 }
 
 interface AnotaiContextValue {
@@ -464,6 +483,18 @@ interface AnotaiContextValue {
   vaultConfigured: boolean;
   isVaultUnlocked: boolean;
   vaultAutoLockMinutes: number;
+  encryptedGeminiKey: EncryptedEnvelope | null;
+  encryptedGeminiKeyConfigured: boolean;
+  syncEncryptedGeminiKey: (
+    plainKey: string | null
+  ) => Promise<'cloud_encrypted' | 'local_only' | 'removed'>;
+  applyCloudVaultAndGeminiConfig: (remote: {
+    vaultMetadata: VaultMetadata | null;
+    encryptedGeminiKey: EncryptedEnvelope | null;
+  }) => Promise<{
+    vaultMetadataToPush: VaultMetadata | null;
+    encryptedGeminiKeyToPush: EncryptedEnvelope | null;
+  }>;
   vaultModalMode: VaultModalMode;
   openVaultModal: (mode: Exclude<VaultModalMode, null>) => void;
   closeVaultModal: () => void;
@@ -639,6 +670,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [deviceLabel, setDeviceLabel] = useState<string>('Este dispositivo');
   const [vaultMetadata, setVaultMetadata] = useState<VaultMetadata | null>(null);
   const [vaultAutoLockMinutes, setVaultAutoLockMinutes] = useState<number>(15);
+  const [encryptedGeminiKey, setEncryptedGeminiKey] = useState<EncryptedEnvelope | null>(null);
   const [isVaultUnlocked, setIsVaultUnlocked] = useState<boolean>(false);
   const [vaultModalMode, setVaultModalMode] = useState<VaultModalMode>(null);
   // DEK resides strictly in JS memory — never written to localStorage, sessionStorage or IndexedDB.
@@ -785,6 +817,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setVaultModalMode(null);
     setVaultMetadata(null);
     setVaultAutoLockMinutes(15);
+    setEncryptedGeminiKey(null);
     setAreas([]);
     setObjectives([]);
     setProjects([]);
@@ -869,6 +902,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setDismissedAlertIds(data.dismissedAlertIds);
       setVaultMetadata(data.vaultMetadata);
       setVaultAutoLockMinutes(data.vaultAutoLockMinutes);
+      setEncryptedGeminiKey(data.encryptedGeminiKey ?? null);
       setDeviceId(data.deviceId);
       setDeviceLabel(data.deviceLabel);
       setStorageEngine(data.storageEngine);
@@ -1076,6 +1110,48 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     };
   }, [isVaultUnlocked, vaultAutoLockMinutes, lockVault]);
 
+  const syncGeminiKeyWithDek = useCallback(
+    async (
+      dek: CryptoKey,
+      currentEnvelope: EncryptedEnvelope | null
+    ): Promise<EncryptedEnvelope | null> => {
+      const uidScope = user?.uid ?? null;
+      if (currentEnvelope) {
+        try {
+          const decrypted = (await decryptVaultSecret(currentEnvelope, dek)).trim();
+          if (decrypted) {
+            saveGeminiApiKey(decrypted, uidScope);
+          }
+        } catch {
+          // Keep existing local state if decryption fails
+        }
+        return currentEnvelope;
+      }
+      const localPlain = getStoredGeminiApiKey(uidScope).trim();
+      if (!localPlain) return null;
+      const sealedEnvelope = await encryptVaultSecret(localPlain, dek);
+      const nowIso = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'vault',
+        entityId: 'encrypted_gemini_key',
+        operation: 'update',
+        baseVersion: 0,
+        queuedAt: nowIso,
+        deviceId,
+        summary: 'Chave Gemini cifrada no cofre para sincronização',
+      };
+      await Promise.all([
+        localRepo.saveEncryptedGeminiKey(sealedEnvelope),
+        localRepo.appendSyncQueue(queueItem),
+      ]);
+      setEncryptedGeminiKey(sealedEnvelope);
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      return sealedEnvelope;
+    },
+    [deviceId, user?.uid]
+  );
+
   const initializeVault = useCallback(
     async (
       masterPassword: string
@@ -1120,6 +1196,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         localRepo.saveVaultMetadata(metadata),
         localRepo.saveRecordsBatch(sealedRecords),
         localRepo.saveVersionsBatch(sealedVersions),
+        localRepo.appendSyncQueue(queueItem),
       ]);
 
       setVaultMetadata(metadata);
@@ -1152,9 +1229,11 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       );
       setSyncQueue((prev) => [queueItem, ...prev]);
 
+      await syncGeminiKeyWithDek(dek, encryptedGeminiKey);
+
       return { recoveryKeyFormatted, sealedCount: sealedRecords.length };
     },
-    [records, versions, deviceId]
+    [records, versions, deviceId, encryptedGeminiKey, syncGeminiKeyWithDek]
   );
 
   const unlockVault = useCallback(
@@ -1164,9 +1243,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       vaultDekRef.current = dek;
       setIsVaultUnlocked(true);
       await hydrateAllWithDek(dek);
+      await syncGeminiKeyWithDek(dek, encryptedGeminiKey);
       notify('Cofre desbloqueado nesta sessão.', 'ok');
     },
-    [vaultMetadata, hydrateAllWithDek, notify]
+    [vaultMetadata, hydrateAllWithDek, encryptedGeminiKey, syncGeminiKeyWithDek, notify]
   );
 
   const recoverVaultPassword = useCallback(
@@ -1177,14 +1257,30 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         newPassword,
         vaultMetadata
       );
-      await localRepo.saveVaultMetadata(metadata);
+      const nowIso = new Date().toISOString();
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'vault',
+        entityId: 'vault_metadata',
+        operation: 'update',
+        baseVersion: 0,
+        queuedAt: nowIso,
+        deviceId,
+        summary: 'Senha-mestra do cofre redefinida',
+      };
+      await Promise.all([
+        localRepo.saveVaultMetadata(metadata),
+        localRepo.appendSyncQueue(queueItem),
+      ]);
       vaultDekRef.current = dek;
       setVaultMetadata(metadata);
+      setSyncQueue((prev) => [queueItem, ...prev]);
       setIsVaultUnlocked(true);
       await hydrateAllWithDek(dek);
+      await syncGeminiKeyWithDek(dek, encryptedGeminiKey);
       notify('Senha-mestra redefinida e cofre desbloqueado.', 'ok');
     },
-    [vaultMetadata, hydrateAllWithDek, notify]
+    [vaultMetadata, deviceId, hydrateAllWithDek, encryptedGeminiKey, syncGeminiKeyWithDek, notify]
   );
 
   const changeMasterPassword = useCallback(
@@ -1228,6 +1324,124 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       await localRepo.saveVaultAutoLockMinutes(clamped);
     },
     []
+  );
+
+  const syncEncryptedGeminiKey = useCallback(
+    async (
+      plainKey: string | null
+    ): Promise<'cloud_encrypted' | 'local_only' | 'removed'> => {
+      const clean = (plainKey ?? '').trim();
+      const nowIso = new Date().toISOString();
+      if (!clean) {
+        const queueItem: SyncQueueItem = {
+          id: createId('sq'),
+          entityType: 'vault',
+          entityId: 'encrypted_gemini_key',
+          operation: 'delete',
+          baseVersion: 0,
+          queuedAt: nowIso,
+          deviceId,
+          summary: 'Chave Gemini removida da nuvem',
+        };
+        await Promise.all([
+          localRepo.saveEncryptedGeminiKey(null),
+          localRepo.appendSyncQueue(queueItem),
+        ]);
+        setEncryptedGeminiKey(null);
+        setSyncQueue((prev) => [queueItem, ...prev]);
+        return 'removed';
+      }
+
+      const dek = vaultDekRef.current;
+      if (!dek) {
+        return 'local_only';
+      }
+
+      const sealedEnvelope = await encryptVaultSecret(clean, dek);
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'vault',
+        entityId: 'encrypted_gemini_key',
+        operation: 'update',
+        baseVersion: 0,
+        queuedAt: nowIso,
+        deviceId,
+        summary: 'Chave Gemini cifrada atualizada',
+      };
+      await Promise.all([
+        localRepo.saveEncryptedGeminiKey(sealedEnvelope),
+        localRepo.appendSyncQueue(queueItem),
+      ]);
+      setEncryptedGeminiKey(sealedEnvelope);
+      setSyncQueue((prev) => [queueItem, ...prev]);
+      return 'cloud_encrypted';
+    },
+    [deviceId]
+  );
+
+  const applyCloudVaultAndGeminiConfig = useCallback(
+    async (remote: {
+      vaultMetadata: VaultMetadata | null;
+      encryptedGeminiKey: EncryptedEnvelope | null;
+    }): Promise<{
+      vaultMetadataToPush: VaultMetadata | null;
+      encryptedGeminiKeyToPush: EncryptedEnvelope | null;
+    }> => {
+      const hasPendingVaultMeta = syncQueue.some(
+        (q) => q.entityType === 'vault' && q.entityId === 'vault_metadata'
+      );
+      const hasPendingGeminiKey = syncQueue.some(
+        (q) => q.entityType === 'vault' && q.entityId === 'encrypted_gemini_key'
+      );
+
+      let nextVaultMetadata = vaultMetadata;
+      if (
+        !hasPendingVaultMeta &&
+        remote.vaultMetadata &&
+        (!vaultMetadata || remote.vaultMetadata.updatedAt > vaultMetadata.updatedAt)
+      ) {
+        nextVaultMetadata = remote.vaultMetadata;
+        await localRepo.saveVaultMetadata(remote.vaultMetadata);
+        setVaultMetadata(remote.vaultMetadata);
+      }
+
+      let nextEncryptedGeminiKey = encryptedGeminiKey;
+      if (!hasPendingGeminiKey) {
+        if (remote.encryptedGeminiKey) {
+          const sameCipher =
+            encryptedGeminiKey &&
+            encryptedGeminiKey.iv === remote.encryptedGeminiKey.iv &&
+            encryptedGeminiKey.ciphertext === remote.encryptedGeminiKey.ciphertext;
+          if (!sameCipher) {
+            await localRepo.saveEncryptedGeminiKey(remote.encryptedGeminiKey);
+            setEncryptedGeminiKey(remote.encryptedGeminiKey);
+          }
+          nextEncryptedGeminiKey = remote.encryptedGeminiKey;
+          const dek = vaultDekRef.current;
+          if (dek) {
+            try {
+              const plain = (await decryptVaultSecret(remote.encryptedGeminiKey, dek)).trim();
+              if (plain) {
+                saveGeminiApiKey(plain, user?.uid ?? null);
+              }
+            } catch {
+              // Keep current local key if DEK doesn't match
+            }
+          }
+        } else if (encryptedGeminiKey !== null) {
+          await localRepo.saveEncryptedGeminiKey(null);
+          setEncryptedGeminiKey(null);
+          clearGeminiApiKey(user?.uid ?? null);
+          nextEncryptedGeminiKey = null;
+        }
+      }
+
+      return {
+        vaultMetadataToPush: nextVaultMetadata ?? null,
+        encryptedGeminiKeyToPush: nextEncryptedGeminiKey ?? null,
+      };
+    },
+    [encryptedGeminiKey, syncQueue, user?.uid, vaultMetadata]
   );
 
   const updateDeviceLabel = useCallback(
@@ -1345,8 +1559,12 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         input.content ?? '',
         input.sourceUrl ?? ''
       );
-      const recordType = input.recordType ?? 'entrada';
+      const rawRecordType = input.recordType ?? 'entrada';
+      const recordType = normalizeRecordType(rawRecordType);
       const privacyLevel = input.privacyLevel ?? 'pessoal';
+      const startDate = input.startDate ?? null;
+      const endDate = input.endDate ?? null;
+      const scheduledDate = input.scheduledDate ?? startDate ?? null;
       const baseRecord: KnowledgeRecord = {
         id: createId('rec'),
         recordType,
@@ -1355,7 +1573,11 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         areaIds: input.areaIds ?? [],
         projectId: input.projectId ?? null,
         frontName: input.frontName ?? null,
-        status: input.status ?? (recordType === 'oportunidade' ? 'aguardando' : 'ativo'),
+        status:
+          input.status ??
+          (rawRecordType === 'oportunidade' || Boolean(input.opportunityMeta)
+            ? 'aguardando'
+            : 'ativo'),
         epistemicType: input.epistemicType ?? 'nao_definido',
         privacyLevel,
         tags: input.tags ?? [],
@@ -1366,9 +1588,11 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           ? Array.from(new Set(input.linkedRecordIds))
           : [],
         opportunityMeta: input.opportunityMeta,
-        isFlexible: input.isFlexible ?? recordType !== 'compromisso',
-        scheduledDate: input.scheduledDate ?? null,
+        isFlexible: input.isFlexible ?? rawRecordType !== 'compromisso',
+        scheduledDate,
         scheduledTime: input.scheduledTime ?? null,
+        startDate,
+        endDate,
         dueDate: input.dueDate ?? null,
         deviceId,
         version: 1,
@@ -1435,9 +1659,14 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         : rawSnapshot;
 
       const nextStatus = patch.status ?? current.status;
+      const nextRecordType =
+        patch.recordType !== undefined
+          ? normalizeRecordType(patch.recordType)
+          : normalizeRecordType(current.recordType);
       const updatedBase: KnowledgeRecord = {
         ...current,
         ...patch,
+        recordType: nextRecordType,
         title: patch.title !== undefined ? patch.title.trim() || current.title : current.title,
         content: patch.content !== undefined ? patch.content.trim() : current.content,
         sourceUrl: patch.sourceUrl !== undefined ? patch.sourceUrl.trim() : current.sourceUrl,
@@ -2060,16 +2289,24 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const createHabit = useCallback(
     async (input: CreateHabitInput): Promise<Habit> => {
       const now = new Date().toISOString();
+      const normalizedDays =
+        input.cadence === 'dias_especificos'
+          ? normalizeHabitDaysOfWeek(input.daysOfWeek)
+          : undefined;
+      const targetPerWeek =
+        input.cadence === 'diario'
+          ? 7
+          : input.cadence === 'dias_especificos'
+            ? Math.max(1, normalizedDays?.length ?? 1)
+            : Math.max(1, Math.min(7, Math.round(input.targetPerWeek)));
       const habit: Habit = {
         id: createId('hab'),
         name: input.name.trim(),
         description: input.description.trim(),
         areaId: input.areaId || null,
         cadence: input.cadence,
-        targetPerWeek:
-          input.cadence === 'diario'
-            ? 7
-            : Math.max(1, Math.min(7, Math.round(input.targetPerWeek))),
+        targetPerWeek,
+        ...(normalizedDays ? { daysOfWeek: normalizedDays } : {}),
         preferredPeriod: input.preferredPeriod,
         paused: false,
         archived: false,
@@ -2102,14 +2339,22 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       if (!current) return;
       const now = new Date().toISOString();
       const cadence = patch.cadence ?? current.cadence;
+      const normalizedDays =
+        cadence === 'dias_especificos'
+          ? normalizeHabitDaysOfWeek(patch.daysOfWeek !== undefined ? patch.daysOfWeek : current.daysOfWeek)
+          : undefined;
+      const targetPerWeek =
+        cadence === 'diario'
+          ? 7
+          : cadence === 'dias_especificos'
+            ? Math.max(1, normalizedDays?.length ?? 1)
+            : Math.max(1, Math.min(7, Math.round(patch.targetPerWeek ?? current.targetPerWeek)));
       const updated: Habit = {
         ...current,
         ...patch,
         cadence,
-        targetPerWeek:
-          cadence === 'diario'
-            ? 7
-            : Math.max(1, Math.min(7, Math.round(patch.targetPerWeek ?? current.targetPerWeek))),
+        targetPerWeek,
+        daysOfWeek: normalizedDays,
         name: patch.name !== undefined ? patch.name.trim() || current.name : current.name,
         description:
           patch.description !== undefined ? patch.description.trim() : current.description,
@@ -2913,7 +3158,19 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
       const activeDek = sameVault ? vaultDekRef.current : null;
       const [hydratedRecords, hydratedVersions] = await Promise.all([
-        Promise.all(payload.records.map((r) => hydrateRecordFromStorage(r, activeDek))),
+        Promise.all(
+          payload.records.map((r) =>
+            hydrateRecordFromStorage(
+              {
+                ...r,
+                recordType: normalizeRecordType(r.recordType),
+                startDate: r.startDate ?? null,
+                endDate: r.endDate ?? null,
+              },
+              activeDek
+            )
+          )
+        ),
         Promise.all(
           (Array.isArray(payload.versions) ? payload.versions : []).map((v) =>
             hydrateVersionFromStorage(v, activeDek)
@@ -2935,7 +3192,14 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setVersions(hydratedVersions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       if (Array.isArray(payload.habits)) setHabits(payload.habits);
       if (Array.isArray(payload.habitLogs)) setHabitLogs(payload.habitLogs);
-      setRules(payload.rules);
+      setRules(
+        payload.rules.map((rule) => ({
+          ...rule,
+          suggestRecordType: rule.suggestRecordType
+            ? normalizeRecordType(rule.suggestRecordType)
+            : null,
+        }))
+      );
       if (Array.isArray(payload.externalRefs)) {
         setExternalRefs(
           [...payload.externalRefs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -2989,7 +3253,17 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const isCloudSync = Boolean(cloudContext?.isCloudSync);
 
       const hydratedIncoming = await Promise.all(
-        payload.records.map((r) => hydrateRecordFromStorage(r, dek))
+        payload.records.map((r) =>
+          hydrateRecordFromStorage(
+            {
+              ...r,
+              recordType: normalizeRecordType(r.recordType),
+              startDate: r.startDate ?? null,
+              endDate: r.endDate ?? null,
+            },
+            dek
+          )
+        )
       );
 
       const dirtyRecordIds = new Set<string>();
@@ -3200,6 +3474,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           a.name === b.name &&
           a.cadence === b.cadence &&
           a.targetPerWeek === b.targetPerWeek &&
+          JSON.stringify(normalizeHabitDaysOfWeek(a.daysOfWeek)) ===
+            JSON.stringify(normalizeHabitDaysOfWeek(b.daysOfWeek)) &&
           a.paused === b.paused &&
           a.archived === b.archived,
         isCloudSync
@@ -3538,6 +3814,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setDismissedAlertIds(fresh.dismissedAlertIds);
     setVaultMetadata(fresh.vaultMetadata);
     setVaultAutoLockMinutes(fresh.vaultAutoLockMinutes);
+    setEncryptedGeminiKey(fresh.encryptedGeminiKey ?? null);
     setDeviceId(fresh.deviceId);
     setDeviceLabel(fresh.deviceLabel);
     setOpenRecordId(null);
@@ -3672,6 +3949,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       vaultConfigured,
       isVaultUnlocked,
       vaultAutoLockMinutes,
+      encryptedGeminiKey,
+      encryptedGeminiKeyConfigured: Boolean(encryptedGeminiKey),
+      syncEncryptedGeminiKey,
+      applyCloudVaultAndGeminiConfig,
       vaultModalMode,
       openVaultModal,
       closeVaultModal,
@@ -3822,6 +4103,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       vaultConfigured,
       isVaultUnlocked,
       vaultAutoLockMinutes,
+      encryptedGeminiKey,
+      syncEncryptedGeminiKey,
+      applyCloudVaultAndGeminiConfig,
       vaultModalMode,
       openVaultModal,
       closeVaultModal,

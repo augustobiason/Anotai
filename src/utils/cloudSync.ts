@@ -27,6 +27,7 @@ import {
   DEFAULT_DASHBOARD_CONFIG,
   DEFAULT_FINANCE_HOOK_CONFIG,
 } from '../types/anotai';
+import { normalizeHabitDaysOfWeek, normalizeRecordType } from './domain';
 
 const ALLOWED_AREA_ICONS = new Set<string>(AREA_ICON_KEYS);
 
@@ -92,6 +93,16 @@ export function isValidEnvelopeShape(env: unknown): env is EncryptedEnvelope {
     e.ciphertext.length >= 16 &&
     e.ciphertext.length <= 300000
   );
+}
+
+export function cleanEncryptedEnvelope(env: unknown): EncryptedEnvelope | null {
+  if (!isValidEnvelopeShape(env)) return null;
+  return {
+    v: 1,
+    alg: 'AES-256-GCM',
+    iv: env.iv,
+    ciphertext: env.ciphertext,
+  };
 }
 
 /**
@@ -181,12 +192,14 @@ export function serializeWorkspaceConfigForCloud(input: {
   ownerUid: string;
   aiAutonomyLevel: AiAutonomyLevel;
   vaultMetadata: VaultMetadata | null;
+  encryptedGeminiKey?: EncryptedEnvelope | null;
   dashboardConfig: DashboardBlockConfig[];
   alertPreferences: AlertPreferences;
   financeHookConfig: FinanceHookConfig;
   clientUpdatedAt: string;
 }) {
   const cleanedVault = cleanVaultMetadata(input.vaultMetadata);
+  const cleanedEncryptedGeminiKey = cleanEncryptedEnvelope(input.encryptedGeminiKey);
   const alerts = { ...DEFAULT_ALERT_PREFERENCES, ...input.alertPreferences };
   const fin = { ...DEFAULT_FINANCE_HOOK_CONFIG, ...input.financeHookConfig };
   return {
@@ -194,6 +207,7 @@ export function serializeWorkspaceConfigForCloud(input: {
     aiAutonomyLevel: clampInt(input.aiAutonomyLevel, 1, 4, 2),
     hasVault: cleanedVault !== null,
     vaultMetadata: cleanedVault,
+    encryptedGeminiKey: cleanedEncryptedGeminiKey,
     dashboardConfig: (input.dashboardConfig ?? DEFAULT_DASHBOARD_CONFIG)
       .slice(0, 20)
       .map((b) => ({ id: clampStr(b.id, 40), visible: Boolean(b.visible) })),
@@ -236,7 +250,7 @@ export function serializeRecordForCloud(ownerUid: string, rec: KnowledgeRecord) 
   const docData = {
     ownerUid,
     id: safeId,
-    recordType: rec.recordType,
+    recordType: normalizeRecordType(rec.recordType),
     title: clampStr(rec.title, 500),
     content: isSens ? '' : clampStr(rec.content, 60000),
     areaIds: clampStrList(rec.areaIds, 20, 128),
@@ -259,6 +273,8 @@ export function serializeRecordForCloud(ownerUid: string, rec: KnowledgeRecord) 
     isFlexible: Boolean(rec.isFlexible),
     scheduledDate: clampOptStr(rec.scheduledDate, 20),
     scheduledTime: clampOptStr(rec.scheduledTime, 10),
+    startDate: clampOptStr(rec.startDate, 20),
+    endDate: clampOptStr(rec.endDate, 20),
     dueDate: clampOptStr(rec.dueDate, 20),
     deviceId: clampStr(rec.deviceId, 128),
     version: clampInt(rec.version, 1, 100000, 1),
@@ -274,7 +290,7 @@ export function deserializeRecordFromCloud(raw: Record<string, unknown>): Knowle
   const isEncrypted = Boolean(raw.isEncrypted && isValidEnvelopeShape(raw.encryptedPayload));
   return {
     id: String(raw.id ?? ''),
-    recordType: (raw.recordType as KnowledgeRecord['recordType']) ?? 'nota',
+    recordType: normalizeRecordType(raw.recordType as string),
     title: String(raw.title ?? ''),
     content: String(raw.content ?? ''),
     areaIds: Array.isArray(raw.areaIds) ? raw.areaIds.map(String) : [],
@@ -297,6 +313,8 @@ export function deserializeRecordFromCloud(raw: Record<string, unknown>): Knowle
     isFlexible: Boolean(raw.isFlexible),
     scheduledDate: typeof raw.scheduledDate === 'string' ? raw.scheduledDate : null,
     scheduledTime: typeof raw.scheduledTime === 'string' ? raw.scheduledTime : null,
+    startDate: typeof raw.startDate === 'string' ? raw.startDate : null,
+    endDate: typeof raw.endDate === 'string' ? raw.endDate : null,
     dueDate: typeof raw.dueDate === 'string' ? raw.dueDate : null,
     deviceId: typeof raw.deviceId === 'string' && raw.deviceId ? raw.deviceId : undefined,
     version: typeof raw.version === 'number' ? raw.version : 1,
@@ -458,6 +476,10 @@ export function deserializeMilestoneFromCloud(raw: Record<string, unknown>): Pro
 
 export function serializeHabitForCloud(ownerUid: string, h: Habit) {
   const safeId = toFirestoreSafeId(h.id, 'hab');
+  const cadence: Habit['cadence'] =
+    h.cadence === 'semanal' || h.cadence === 'dias_especificos' ? h.cadence : 'diario';
+  const daysOfWeek =
+    cadence === 'dias_especificos' ? normalizeHabitDaysOfWeek(h.daysOfWeek) : [];
   return {
     docId: safeId,
     docData: {
@@ -466,8 +488,14 @@ export function serializeHabitForCloud(ownerUid: string, h: Habit) {
       name: clampStr(h.name, 160, 'Hábito'),
       description: clampStr(h.description, 1000),
       areaId: clampOptStr(h.areaId, 128),
-      cadence: h.cadence,
-      targetPerWeek: clampInt(h.targetPerWeek, 1, 7, 3),
+      cadence,
+      targetPerWeek:
+        cadence === 'diario'
+          ? 7
+          : cadence === 'dias_especificos'
+            ? Math.max(1, daysOfWeek.length)
+            : clampInt(h.targetPerWeek, 1, 7, 3),
+      daysOfWeek,
       preferredPeriod: h.preferredPeriod,
       paused: Boolean(h.paused),
       archived: Boolean(h.archived),
@@ -478,13 +506,26 @@ export function serializeHabitForCloud(ownerUid: string, h: Habit) {
 }
 
 export function deserializeHabitFromCloud(raw: Record<string, unknown>): Habit {
+  const cadence: Habit['cadence'] =
+    raw.cadence === 'semanal'
+      ? 'semanal'
+      : raw.cadence === 'dias_especificos'
+        ? 'dias_especificos'
+        : 'diario';
+  const daysOfWeek = normalizeHabitDaysOfWeek(raw.daysOfWeek);
   return {
     id: String(raw.id ?? ''),
     name: String(raw.name ?? ''),
     description: String(raw.description ?? ''),
     areaId: typeof raw.areaId === 'string' ? raw.areaId : null,
-    cadence: raw.cadence === 'semanal' ? 'semanal' : 'diario',
-    targetPerWeek: typeof raw.targetPerWeek === 'number' ? raw.targetPerWeek : 3,
+    cadence,
+    targetPerWeek:
+      cadence === 'dias_especificos' && daysOfWeek.length > 0
+        ? daysOfWeek.length
+        : typeof raw.targetPerWeek === 'number'
+          ? raw.targetPerWeek
+          : 3,
+    daysOfWeek: cadence === 'dias_especificos' ? daysOfWeek : undefined,
     preferredPeriod: (raw.preferredPeriod as Habit['preferredPeriod']) ?? 'qualquer',
     paused: Boolean(raw.paused),
     archived: Boolean(raw.archived),
@@ -548,7 +589,10 @@ export function deserializeRuleFromCloud(raw: Record<string, unknown>): AutoRule
     suggestAreaId: typeof raw.suggestAreaId === 'string' ? raw.suggestAreaId : null,
     suggestProjectId: typeof raw.suggestProjectId === 'string' ? raw.suggestProjectId : null,
     suggestFrontName: typeof raw.suggestFrontName === 'string' ? raw.suggestFrontName : null,
-    suggestRecordType: (raw.suggestRecordType as AutoRule['suggestRecordType']) ?? null,
+    suggestRecordType:
+      typeof raw.suggestRecordType === 'string' && raw.suggestRecordType
+        ? normalizeRecordType(raw.suggestRecordType)
+        : null,
     suggestEpistemicType: (raw.suggestEpistemicType as AutoRule['suggestEpistemicType']) ?? null,
     suggestTags: Array.isArray(raw.suggestTags) ? raw.suggestTags.map(String) : [],
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
@@ -701,7 +745,10 @@ export function deserializeRadarItemFromCloud(raw: Record<string, unknown>): Rad
     sourceRecordIds: Array.isArray(raw.sourceRecordIds) ? raw.sourceRecordIds.map(String) : [],
     areaIds: Array.isArray(raw.areaIds) ? raw.areaIds.map(String) : [],
     projectId: typeof raw.projectId === 'string' ? raw.projectId : null,
-    suggestedRecordType: (raw.suggestedRecordType as RadarItem['suggestedRecordType']) ?? 'nota',
+    suggestedRecordType: (() => {
+      const norm = normalizeRecordType(raw.suggestedRecordType as string);
+      return norm === 'entrada' ? 'nota' : norm;
+    })(),
     convertedRecordId: typeof raw.convertedRecordId === 'string' ? raw.convertedRecordId : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),

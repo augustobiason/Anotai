@@ -45,6 +45,8 @@ import {
   computeProjectMilestoneProgress,
   extractFirstSafeUrl,
   extractUrlHostname,
+  formatTaskPeriodBadge,
+  isHabitScheduledOnYmd,
   matchAutoRules,
   partitionRoutineItems,
   validateCaptureInput,
@@ -59,6 +61,36 @@ function formatRecordingClock(totalSeconds: number): string {
   const ss = String(totalSeconds % 60).padStart(2, '0');
   return `${mm}:${ss}`;
 }
+
+function isInteractiveClickTarget(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const interactive = target.closest(
+    'button, a, input, select, textarea, label, [role="button"], [role="link"]'
+  );
+  return Boolean(interactive && interactive !== boundary);
+}
+
+function getCardNavProps(onNavigate: () => void, label: string) {
+  return {
+    role: 'link' as const,
+    tabIndex: 0,
+    'aria-label': label,
+    onClick: (e: React.MouseEvent<HTMLElement>) => {
+      if (isInteractiveClickTarget(e.target, e.currentTarget)) return;
+      onNavigate();
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onNavigate();
+      }
+    },
+  };
+}
+
+const CLICKABLE_SECTION_CLASS =
+  'cursor-pointer rounded-xl border border-transparent p-3 -m-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [@media(hover:hover)]:hover:border-[var(--border)] [@media(hover:hover)]:hover:bg-[var(--surface)]/60';
 
 export function HomeView() {
   const {
@@ -196,7 +228,7 @@ export function HomeView() {
     () =>
       records.filter(
         (r) =>
-          r.recordType === 'oportunidade' &&
+          (r.recordType === 'oportunidade' || Boolean(r.opportunityMeta)) &&
           r.status !== 'arquivado' &&
           r.status !== 'concluido' &&
           r.archivedAt === null
@@ -226,12 +258,17 @@ export function HomeView() {
     [habits]
   );
 
+  const scheduledHabitsToday = useMemo(
+    () => activeHabits.filter((h) => isHabitScheduledOnYmd(h, todayYmd)),
+    [activeHabits, todayYmd]
+  );
+
   const doneHabitsToday = useMemo(
     () =>
-      activeHabits.filter((h) =>
+      scheduledHabitsToday.filter((h) =>
         habitLogs.some((l) => l.habitId === h.id && l.date === todayYmd)
       ).length,
-    [activeHabits, habitLogs, todayYmd]
+    [scheduledHabitsToday, habitLogs, todayYmd]
   );
 
   const routine = useMemo(
@@ -844,7 +881,7 @@ export function HomeView() {
                 <span>Hábitos hoje</span>
               </div>
               <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                {doneHabitsToday}/{activeHabits.length}
+                {doneHabitsToday}/{scheduledHabitsToday.length}
               </p>
             </button>
           </div>
@@ -942,8 +979,11 @@ export function HomeView() {
         return (
           <section
             key={id}
-            aria-label="Resumo financeiro do mês"
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+            {...getCardNavProps(
+              () => setActiveModule('financeiro'),
+              'Resumo financeiro do mês — abrir Painel Financeiro'
+            )}
+            className="cursor-pointer rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [@media(hover:hover)]:hover:border-[var(--border-strong)] sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
@@ -976,7 +1016,7 @@ export function HomeView() {
                   onClick={() => setActiveModule('financeiro')}
                   className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
                 >
-                  Abrir Financeiro
+                  Abrir Painel Financeiro
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -1045,26 +1085,35 @@ export function HomeView() {
         const todayItems = [...routine.fixedToday, ...routine.flexibleToday];
         return (
           <section key={id} className="grid grid-cols-1 gap-10 lg:grid-cols-12">
-            <div className="lg:col-span-7">
+            <div
+              {...getCardNavProps(
+                () => setActiveModule('rotina'),
+                'Tarefas de hoje — abrir Tarefas e hábitos'
+              )}
+              className={`lg:col-span-7 ${CLICKABLE_SECTION_CLASS}`}
+            >
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-                <h2 className="font-display text-xl font-semibold">Rotina de hoje</h2>
+                <h2 className="font-display text-xl font-semibold">Tarefas de hoje</h2>
                 <button
                   type="button"
                   onClick={() => setActiveModule('rotina')}
                   className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
                 >
-                  Abrir rotina
+                  Abrir tarefas
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
               {todayItems.length === 0 ? (
                 <p className="py-6 text-sm text-[var(--muted)]">
-                  Sem itens planejados para hoje.
+                  Sem tarefas planejadas para hoje.
                 </p>
               ) : (
                 <ul className="divide-y divide-[var(--border)]">
                   {todayItems.slice(0, 5).map((rec) => {
-                    const isFixed = rec.recordType === 'compromisso' && !rec.isFlexible;
+                    const isFixed =
+                      !rec.isFlexible &&
+                      (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
+                    const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
                     return (
                       <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
                         <div className="flex min-w-0 items-start gap-3">
@@ -1088,8 +1137,13 @@ export function HomeView() {
                             >
                               {rec.title}
                             </button>
-                            <p className="mt-0.5 text-xs text-[var(--muted)]">
-                              {isFixed ? 'Compromisso fixo' : 'Atividade flexível'}
+                            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                              <span>{isFixed ? 'Horário fixo' : 'Tarefa flexível'}</span>
+                              {periodBadge && (
+                                <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
+                                  {periodBadge}
+                                </span>
+                              )}
                             </p>
                           </div>
                         </div>
@@ -1115,26 +1169,36 @@ export function HomeView() {
                       {routine.carryoverFlexible.length}
                     </strong>{' '}
                     {routine.carryoverFlexible.length === 1
-                      ? 'atividade em aberto de dias anteriores (sem atraso)'
-                      : 'atividades em aberto de dias anteriores (sem atraso)'}
+                      ? 'tarefa em aberto de dias anteriores (sem atraso)'
+                      : 'tarefas em aberto de dias anteriores (sem atraso)'}
                   </span>
                   <ArrowRight className="h-3 w-3" />
                 </button>
               )}
             </div>
 
-            <div className="lg:col-span-5">
+            <div
+              {...getCardNavProps(
+                () => setActiveModule('rotina'),
+                'Hábitos e rotina — abrir Tarefas e hábitos'
+              )}
+              className={`lg:col-span-5 ${CLICKABLE_SECTION_CLASS}`}
+            >
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-                <h2 className="font-display text-xl font-semibold">Hábitos</h2>
+                <h2 className="font-display text-xl font-semibold">Hábitos e rotina</h2>
                 <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                  {doneHabitsToday}/{activeHabits.length} hoje
+                  {doneHabitsToday}/{scheduledHabitsToday.length} hoje
                 </span>
               </div>
-              {activeHabits.length === 0 ? (
-                <p className="py-6 text-sm text-[var(--muted)]">Nenhum hábito ativo.</p>
+              {scheduledHabitsToday.length === 0 ? (
+                <p className="py-6 text-sm text-[var(--muted)]">
+                  {activeHabits.length > 0
+                    ? 'Nenhum hábito programado para hoje.'
+                    : 'Nenhum hábito ativo.'}
+                </p>
               ) : (
                 <ul className="divide-y divide-[var(--border)]">
-                  {activeHabits.slice(0, 5).map((habit) => {
+                  {scheduledHabitsToday.slice(0, 5).map((habit) => {
                     const stats = computeHabitStats(habit, habitLogs, todayYmd);
                     return (
                       <li key={habit.id} className="flex items-center justify-between gap-3 py-3">
@@ -1180,7 +1244,13 @@ export function HomeView() {
         return (
           <div key={id} className="grid grid-cols-1 gap-10 lg:grid-cols-12">
             {/* Entrada Recente */}
-            <section className="lg:col-span-5">
+            <section
+              {...getCardNavProps(
+                () => setActiveModule('entrada'),
+                'Entrada recente — abrir Entrada'
+              )}
+              className={`lg:col-span-5 ${CLICKABLE_SECTION_CLASS}`}
+            >
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
                 <h2 className="font-display text-xl font-semibold">Entrada recente</h2>
                 <button
@@ -1230,7 +1300,13 @@ export function HomeView() {
             </section>
 
             {/* Projetos em destaque */}
-            <section className="lg:col-span-7">
+            <section
+              {...getCardNavProps(
+                () => setActiveModule('projetos'),
+                'Projetos em destaque — abrir Projetos'
+              )}
+              className={`lg:col-span-7 ${CLICKABLE_SECTION_CLASS}`}
+            >
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
                 <h2 className="font-display text-xl font-semibold">Projetos em destaque</h2>
                 <button
@@ -1298,7 +1374,14 @@ export function HomeView() {
 
       case 'objetivos':
         return (
-          <section key={id}>
+          <section
+            key={id}
+            {...getCardNavProps(
+              () => setActiveModule('objetivos'),
+              'Objetivos em foco — abrir Objetivos'
+            )}
+            className={CLICKABLE_SECTION_CLASS}
+          >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Objetivos em foco</h2>
               <button
@@ -1353,7 +1436,14 @@ export function HomeView() {
 
       case 'oportunidades':
         return (
-          <section key={id}>
+          <section
+            key={id}
+            {...getCardNavProps(
+              openOpportunitiesView,
+              'Oportunidades em análise — abrir Oportunidades'
+            )}
+            className={CLICKABLE_SECTION_CLASS}
+          >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Oportunidades em análise</h2>
               <button
@@ -1403,7 +1493,14 @@ export function HomeView() {
 
       case 'biblioteca':
         return (
-          <section key={id}>
+          <section
+            key={id}
+            {...getCardNavProps(
+              () => setActiveModule('biblioteca'),
+              'Atualizados na Biblioteca — abrir Biblioteca'
+            )}
+            className={CLICKABLE_SECTION_CLASS}
+          >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Atualizados na Biblioteca</h2>
               <button
@@ -1458,7 +1555,14 @@ export function HomeView() {
 
       case 'areas':
         return (
-          <section key={id}>
+          <section
+            key={id}
+            {...getCardNavProps(
+              () => setActiveModule('areas'),
+              'Áreas da vida — abrir Áreas da vida'
+            )}
+            className={CLICKABLE_SECTION_CLASS}
+          >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Áreas da vida</h2>
               <button

@@ -62,15 +62,15 @@ interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { id: 'inicio', label: 'Início', icon: Home },
   { id: 'entrada', label: 'Entrada', icon: Inbox },
+  { id: 'financeiro', label: 'Painel Financeiro', icon: Wallet },
   { id: 'areas', label: 'Áreas da vida', icon: Compass },
   { id: 'objetivos', label: 'Objetivos', icon: Target },
   { id: 'projetos', label: 'Projetos', icon: FolderKanban },
-  { id: 'rotina', label: 'Rotina e hábitos', icon: CalendarCheck2 },
+  { id: 'rotina', label: 'Tarefas e hábitos', icon: CalendarCheck2 },
   { id: 'biblioteca', label: 'Biblioteca', icon: BookMarked },
   { id: 'integracoes', label: 'Integrações', icon: Plug },
   { id: 'radar', label: 'Radar', icon: Radar },
   { id: 'revisoes', label: 'Revisões', icon: ClipboardList },
-  { id: 'financeiro', label: 'Financeiro', icon: Wallet },
   { id: 'configuracoes', label: 'Configurações', icon: Settings },
 ];
 
@@ -80,12 +80,12 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   areas: 'Áreas da vida',
   objetivos: 'Objetivos',
   projetos: 'Projetos',
-  rotina: 'Rotina e hábitos',
+  rotina: 'Tarefas e hábitos',
   biblioteca: 'Biblioteca',
   integracoes: 'Integrações',
   radar: 'Radar',
   revisoes: 'Revisões',
-  financeiro: 'Financeiro',
+  financeiro: 'Painel Financeiro',
   configuracoes: 'Configurações',
 };
 
@@ -227,7 +227,9 @@ export function Layout({ children }: LayoutProps) {
               <span className="text-[var(--muted-soft)]" aria-hidden="true">
                 ·
               </span>
-              <span className="truncate text-xs font-medium text-[var(--accent)]">Financeiro</span>
+              <span className="truncate text-xs font-medium text-[var(--accent)]">
+                Painel Financeiro
+              </span>
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
@@ -475,14 +477,22 @@ export function Layout({ children }: LayoutProps) {
                       selectedProjectId === entry.id) ||
                     (entry.kind === 'area' &&
                       activeModule === 'areas' &&
-                      selectedAreaId === entry.id);
+                      selectedAreaId === entry.id) ||
+                    (entry.kind === 'module' &&
+                      entry.id === 'financeiro' &&
+                      activeModule === 'financeiro');
                   return (
                     <li key={entry.key}>
                       <button
                         type="button"
                         onClick={() => {
-                          if (entry.kind === 'project') openProjectWorkspace(entry.id);
-                          else openAreaDetail(entry.id);
+                          if (entry.kind === 'module') {
+                            if (entry.id === 'financeiro') setActiveModule('financeiro');
+                          } else if (entry.kind === 'project') {
+                            openProjectWorkspace(entry.id);
+                          } else {
+                            openAreaDetail(entry.id);
+                          }
                         }}
                         className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
                           isEntryActive
@@ -491,6 +501,14 @@ export function Layout({ children }: LayoutProps) {
                         }`}
                       >
                         <span className="flex min-w-0 items-center gap-2">
+                          {entry.kind === 'module' && entry.id === 'financeiro' && (
+                            <Wallet
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                          )}
                           {entry.kind === 'area' && entry.areaIcon && (
                             <AreaIcon
                               icon={entry.areaIcon}
@@ -959,11 +977,19 @@ export function Layout({ children }: LayoutProps) {
                         type="button"
                         onClick={() => {
                           setMoreOpen(false);
-                          if (entry.kind === 'project') openProjectWorkspace(entry.id);
-                          else openAreaDetail(entry.id);
+                          if (entry.kind === 'module') {
+                            if (entry.id === 'financeiro') setActiveModule('financeiro');
+                          } else if (entry.kind === 'project') {
+                            openProjectWorkspace(entry.id);
+                          } else {
+                            openAreaDetail(entry.id);
+                          }
                         }}
                         className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]"
                       >
+                        {entry.kind === 'module' && entry.id === 'financeiro' && (
+                          <Wallet className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                        )}
                         {entry.kind === 'area' && entry.areaIcon && (
                           <AreaIcon
                             icon={entry.areaIcon}
