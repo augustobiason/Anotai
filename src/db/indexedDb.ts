@@ -35,7 +35,7 @@ import {
   SANDBOX_TEST_UID,
 } from '../utils/rbac';
 
-const DB_VERSION = 8;
+const DB_VERSION = 9;
 const META_SEEDED_V1_KEY = 'anotai_seeded_v1';
 const META_DASHBOARD_KEY = 'anotai_dashboard_config';
 const META_ALERTS_KEY = 'anotai_alert_prefs';
@@ -65,6 +65,9 @@ type StoreName =
   | 'finance_entries'
   | 'fin_transactions'
   | 'fin_configs'
+  | 'shopping_categories'
+  | 'shopping_items'
+  | 'shopping_catalog'
   | 'sync_queue'
   | 'conflicts'
   | 'meta';
@@ -86,6 +89,9 @@ const STORES: StoreName[] = [
   'finance_entries',
   'fin_transactions',
   'fin_configs',
+  'shopping_categories',
+  'shopping_items',
+  'shopping_catalog',
   'sync_queue',
   'conflicts',
   'meta',
@@ -1181,6 +1187,9 @@ export const localRepo = {
         replaceStore(db, 'finance_entries', []),
         replaceStore(db, 'fin_transactions', []),
         replaceStore(db, 'fin_configs', []),
+        replaceStore(db, 'shopping_categories', []),
+        replaceStore(db, 'shopping_items', []),
+        replaceStore(db, 'shopping_catalog', []),
         replaceStore(db, 'sync_queue', []),
         replaceStore(db, 'conflicts', []),
         putOneInStore(db, 'meta', { key: META_FIN_SYNC_STATE_KEY, value: null }),
@@ -1239,6 +1248,9 @@ export const localRepo = {
         replaceStore(db, 'finance_entries', sandbox.financeEntries),
         replaceStore(db, 'fin_transactions', []),
         replaceStore(db, 'fin_configs', []),
+        replaceStore(db, 'shopping_categories', []),
+        replaceStore(db, 'shopping_items', []),
+        replaceStore(db, 'shopping_catalog', []),
         replaceStore(db, 'sync_queue', []),
         replaceStore(db, 'conflicts', []),
         putOneInStore(db, 'meta', { key: META_FIN_SYNC_STATE_KEY, value: null }),

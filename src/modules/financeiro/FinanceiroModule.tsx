@@ -16,6 +16,7 @@ import { ComparisonView } from './components/views/ComparisonView';
 import { InsightsView } from './components/views/InsightsView';
 import { AssistantView } from './components/views/AssistantView';
 import { SettingsView } from './components/views/SettingsView';
+import { ShoppingListView } from './components/views/ShoppingListView';
 
 const FinanceiroRoutes: React.FC = () => {
   const { ready, configs } = useFinance();
@@ -63,6 +64,7 @@ const FinanceiroRoutes: React.FC = () => {
           <Route path="comparativo" element={<ComparisonView />} />
           <Route path="insights" element={<InsightsView />} />
           <Route path="ia" element={<AssistantView />} />
+          <Route path="compras" element={<ShoppingListView />} />
           <Route path="configuracoes" element={<SettingsView />} />
         </Route>
         <Route path="*" element={<Navigate to="/financeiro" replace />} />

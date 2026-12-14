@@ -30,6 +30,7 @@ import {
   createSandboxDemoIncomingShares,
   type SyncMetaRecord,
 } from '../storage/idbStore';
+import { ShoppingIdbStore } from '../storage/shoppingIdbStore';
 import {
   buildShareRefPayload,
   publishEmailLookupIndex,
@@ -919,6 +920,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const resetSandboxData = useCallback(async () => {
     if (!isTestMode || !storeRef.current) return;
     await storeRef.current.clearFinanceStores();
+    await new ShoppingIdbStore(effectiveUser.uid, true).clearShoppingStores();
     storeRef.current.close();
     await storeRef.current.open();
     const reloaded = await storeRef.current.loadAll();
@@ -932,12 +934,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (storeRef.current) {
       await storeRef.current.clearFinanceStores();
     }
+    await new ShoppingIdbStore(effectiveUser.uid, isTestMode).clearShoppingStores();
     setAllTransactions([]);
     const defaults = createDefaultConfigs();
     setConfigs(defaults);
     syncMetaRef.current = createDefaultSyncMeta();
     showToast('Dados financeiros locais no IndexedDB foram zerados.');
-  }, [showToast]);
+  }, [effectiveUser.uid, isTestMode, showToast]);
 
   const navigateToAnotai = useCallback(() => {
     if (role !== 'admin') return;

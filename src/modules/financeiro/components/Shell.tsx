@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShoppingCart,
   Sparkles,
   Sun,
   Target,
@@ -42,6 +43,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/financeiro/comparativo': 'Comparativo mensal',
   '/financeiro/insights': 'Insights e assinaturas',
   '/financeiro/ia': 'Assistente de IA',
+  '/financeiro/compras': 'Lista de Compras',
   '/financeiro/configuracoes': 'Configurações',
 };
 
@@ -105,6 +107,9 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
 
   const currentPath = location.pathname.replace(/\/+$/, '') || '/financeiro';
   const pageTitle = ROUTE_TITLES[currentPath] || 'Painel Financeiro';
+  const isOverviewOrShopping =
+    currentPath === '/financeiro' || currentPath === '/financeiro/compras';
+  const isShoppingRoute = currentPath === '/financeiro/compras';
 
   const openSearch = () => {
     navigate('/financeiro/lancamentos?focus=search');
@@ -112,6 +117,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
 
   const navItems = [
     { to: '/financeiro', label: 'Visão geral', icon: LayoutDashboard, end: true },
+    { to: '/financeiro/compras', label: 'Lista de compras', icon: ShoppingCart },
     {
       to: '/financeiro/lancamentos',
       label: 'Lançamentos',
@@ -327,7 +333,9 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               <Lightbulb size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>Dicas</span>
             </button>
-            <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
+            {!isShoppingRoute && (
+              <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
+            )}
           </div>
         </header>
 
@@ -391,16 +399,54 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
         </header>
 
         {/* Mobile Period Strip */}
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 lg:hidden">
-          <span className="text-[11px] font-medium text-[var(--muted)] truncate">
-            Período de análise
-          </span>
-          <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
-        </div>
+        {!isShoppingRoute && (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 lg:hidden">
+            <span className="text-[11px] font-medium text-[var(--muted)] truncate">
+              Período de análise
+            </span>
+            <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
+          </div>
+        )}
 
         {/* Main View Area */}
         <main className="anotai-main">
-          <AnalysisPeriodNotice ap={ap} />
+          {isOverviewOrShopping && (
+            <div className="mb-4 flex items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+              <nav
+                aria-label="Subnavegação do painel financeiro"
+                className="seg"
+              >
+                <NavLink
+                  to="/financeiro"
+                  end
+                  className={({ isActive }) =>
+                    `inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'bg-[var(--surface)] font-semibold text-[var(--foreground)] shadow-[var(--sh)]'
+                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                    }`
+                  }
+                >
+                  <LayoutDashboard size={14} />
+                  <span>Visão Geral</span>
+                </NavLink>
+                <NavLink
+                  to="/financeiro/compras"
+                  className={({ isActive }) =>
+                    `inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'bg-[var(--surface)] font-semibold text-[var(--foreground)] shadow-[var(--sh)]'
+                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                    }`
+                  }
+                >
+                  <ShoppingCart size={14} />
+                  <span>Lista de Compras</span>
+                </NavLink>
+              </nav>
+            </div>
+          )}
+          {!isShoppingRoute && <AnalysisPeriodNotice ap={ap} />}
           <Outlet
             context={
               {

@@ -1,0 +1,866 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { auth, FIREBASE_CONFIGURED } from '../../../lib/firebase';
+import { useFinance } from '../context/FinanceContext';
+import {
+  deleteShoppingCatalogCloud,
+  deleteShoppingCategoryCloud,
+  deleteShoppingItemCloud,
+  deleteShoppingItemsBatchCloud,
+  resolveCoupleSpaceForShopping,
+  subscribePersonalShopping,
+  subscribeSharedShopping,
+  upsertShoppingCatalogCloud,
+  upsertShoppingCategoryCloud,
+  upsertShoppingItemCloud,
+} from '../services/shoppingSync';
+import { ShoppingIdbStore } from '../storage/shoppingIdbStore';
+import type {
+  ShoppingCatalogEntry,
+  ShoppingCategory,
+  ShoppingItem,
+  ShoppingPendingOp,
+} from '../types/shopping';
+import {
+  DEFAULT_CATEGORY_ID,
+  buildShoppingCatalogId,
+  buildShoppingCategoryId,
+  buildShoppingItemId,
+  cleanDisplayShoppingName,
+  mergeCategoriesWithDefaults,
+  normalizeShoppingName,
+} from '../utils/shoppingHelpers';
+
+function mergeScopeWithPending<T extends { id: string; isShared: boolean }>(
+  cloudList: T[],
+  localAll: T[],
+  isShared: boolean,
+  entity: ShoppingPendingOp['entity'],
+  pendingOps: ShoppingPendingOp[]
+): T[] {
+  const scope = isShared ? 'shared' : 'personal';
+  const deletedIds = new Set(
+    pendingOps
+      .filter((op) => op.entity === entity && op.scope === scope && op.action === 'delete')
+      .map((op) => op.docId)
+  );
+  const upsertIds = new Set(
+    pendingOps
+      .filter((op) => op.entity === entity && op.scope === scope && op.action === 'upsert')
+      .map((op) => op.docId)
+  );
+
+  const byId = new Map<string, T>();
+  for (const row of cloudList) {
+    if (!deletedIds.has(row.id)) {
+      byId.set(row.id, row);
+    }
+  }
+  for (const localRow of localAll) {
+    if (localRow.isShared === isShared && upsertIds.has(localRow.id) && !deletedIds.has(localRow.id)) {
+      byId.set(localRow.id, localRow);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export function useShoppingList() {
+  const { user, partnerLink, isTestMode, showToast } = useFinance();
+
+  const [ready, setReady] = useState(false);
+  const [rawCategories, setRawCategories] = useState<ShoppingCategory[]>([]);
+  const [items, setItems] = useState<ShoppingItem[]>([]);
+  const [catalog, setCatalog] = useState<ShoppingCatalogEntry[]>([]);
+  const [coupleId, setCoupleId] = useState('');
+
+  const storeRef = useRef<ShoppingIdbStore | null>(null);
+  const categoriesRef = useRef<ShoppingCategory[]>([]);
+  const itemsRef = useRef<ShoppingItem[]>([]);
+  const catalogRef = useRef<ShoppingCatalogEntry[]>([]);
+  const pendingOpsRef = useRef<ShoppingPendingOp[]>([]);
+  const coupleIdRef = useRef<string>('');
+  const flushingRef = useRef(false);
+
+  categoriesRef.current = rawCategories;
+  itemsRef.current = items;
+  catalogRef.current = catalog;
+  coupleIdRef.current = coupleId;
+
+  const categories = useMemo(
+    () => mergeCategoriesWithDefaults(rawCategories, user.uid, coupleId),
+    [rawCategories, user.uid, coupleId]
+  );
+
+  const enqueuePendingOp = useCallback(async (op: ShoppingPendingOp) => {
+    const filtered = pendingOpsRef.current.filter((p) => p.opKey !== op.opKey);
+    const next = [...filtered, op];
+    pendingOpsRef.current = next;
+    await storeRef.current?.savePendingOps(next);
+  }, []);
+
+  const removePendingOp = useCallback(async (opKey: string) => {
+    const next = pendingOpsRef.current.filter((p) => p.opKey !== opKey);
+    pendingOpsRef.current = next;
+    await storeRef.current?.savePendingOps(next);
+  }, []);
+
+  const flushPendingOps = useCallback(async () => {
+    if (isTestMode || !FIREBASE_CONFIGURED || flushingRef.current) return;
+    if (!auth.currentUser || auth.currentUser.uid !== user.uid || !auth.currentUser.emailVerified) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (pendingOpsRef.current.length === 0) return;
+
+    flushingRef.current = true;
+    try {
+      const ops = [...pendingOpsRef.current];
+      const activeCoupleId = coupleIdRef.current;
+
+      for (const op of ops) {
+        if (op.scope === 'shared' && !activeCoupleId) continue;
+        const targetCoupleId = op.scope === 'shared' ? activeCoupleId : '';
+
+        try {
+          if (op.entity === 'category') {
+            if (op.action === 'delete') {
+              await deleteShoppingCategoryCloud(
+                user.uid,
+                targetCoupleId,
+                op.docId,
+                op.scope === 'shared',
+                isTestMode
+              );
+            } else {
+              const cat = categoriesRef.current.find((c) => c.id === op.docId);
+              if (cat) {
+                await upsertShoppingCategoryCloud(
+                  user.uid,
+                  targetCoupleId,
+                  { ...cat, coupleId: targetCoupleId },
+                  isTestMode
+                );
+              }
+            }
+          } else if (op.entity === 'item') {
+            if (op.action === 'delete') {
+              await deleteShoppingItemCloud(
+                user.uid,
+                targetCoupleId,
+                op.docId,
+                op.scope === 'shared',
+                isTestMode
+              );
+            } else {
+              const item = itemsRef.current.find((i) => i.id === op.docId);
+              if (item) {
+                await upsertShoppingItemCloud(
+                  user.uid,
+                  targetCoupleId,
+                  { ...item, coupleId: targetCoupleId },
+                  isTestMode
+                );
+              }
+            }
+          } else if (op.entity === 'catalog') {
+            if (op.action === 'delete') {
+              await deleteShoppingCatalogCloud(
+                user.uid,
+                targetCoupleId,
+                op.docId,
+                op.scope === 'shared',
+                isTestMode
+              );
+            } else {
+              const entry = catalogRef.current.find((e) => e.id === op.docId);
+              if (entry) {
+                await upsertShoppingCatalogCloud(
+                  user.uid,
+                  targetCoupleId,
+                  { ...entry, coupleId: targetCoupleId },
+                  isTestMode
+                );
+              }
+            }
+          }
+          await removePendingOp(op.opKey);
+        } catch {
+          // Keep pending op in IndexedDB for next retry when online/authenticated
+        }
+      }
+    } finally {
+      flushingRef.current = false;
+    }
+  }, [isTestMode, removePendingOp, user.uid]);
+
+  useEffect(() => {
+    let active = true;
+    let unsubPersonal: (() => void) | null = null;
+    let unsubShared: (() => void) | null = null;
+
+    setReady(false);
+    if (storeRef.current) {
+      storeRef.current.close();
+      storeRef.current = null;
+    }
+
+    const store = new ShoppingIdbStore(user.uid, isTestMode);
+    storeRef.current = store;
+
+    const applyCloudSnapshot = <T extends { id: string; isShared: boolean }>(
+      isShared: boolean,
+      entity: ShoppingPendingOp['entity'],
+      cloudList: T[],
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      currentRef: React.MutableRefObject<T[]>,
+      persistFn: (sharedFlag: boolean, nextScopeItems: T[]) => Promise<void>
+    ) => {
+      if (!active) return;
+      const mergedScope = mergeScopeWithPending(
+        cloudList,
+        currentRef.current,
+        isShared,
+        entity,
+        pendingOpsRef.current
+      );
+      const otherScope = currentRef.current.filter((row) => row.isShared !== isShared);
+      const combined = [...otherScope, ...mergedScope];
+      currentRef.current = combined;
+      setter(combined);
+      void persistFn(isShared, mergedScope);
+    };
+
+    (async () => {
+      await store.open();
+      const loaded = await store.loadAll();
+      if (!active) return;
+
+      pendingOpsRef.current = loaded.pendingOps;
+      const initialCouple = isTestMode ? 'couple_sandbox_casal' : loaded.cachedCoupleId;
+      coupleIdRef.current = initialCouple;
+      setCoupleId(initialCouple);
+
+      categoriesRef.current = loaded.categories;
+      itemsRef.current = loaded.items;
+      catalogRef.current = loaded.catalog;
+      setRawCategories(loaded.categories);
+      setItems(loaded.items);
+      setCatalog(loaded.catalog);
+      setReady(true);
+
+      if (isTestMode) return;
+      if (!FIREBASE_CONFIGURED || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
+
+      unsubPersonal = subscribePersonalShopping(user.uid, false, {
+        onCategories: (cloudCats) =>
+          applyCloudSnapshot(
+            false,
+            'category',
+            cloudCats,
+            setRawCategories,
+            categoriesRef,
+            (s, list) => store.replaceScopeCategories(s, list)
+          ),
+        onItems: (cloudItems) =>
+          applyCloudSnapshot(
+            false,
+            'item',
+            cloudItems,
+            setItems,
+            itemsRef,
+            (s, list) => store.replaceScopeItems(s, list)
+          ),
+        onCatalog: (cloudCatalog) =>
+          applyCloudSnapshot(
+            false,
+            'catalog',
+            cloudCatalog,
+            setCatalog,
+            catalogRef,
+            (s, list) => store.replaceScopeCatalog(s, list)
+          ),
+      });
+
+      let resolvedCoupleId = initialCouple;
+      try {
+        const fetched = await resolveCoupleSpaceForShopping(user.uid, partnerLink, false);
+        if (active && fetched) {
+          resolvedCoupleId = fetched;
+          coupleIdRef.current = fetched;
+          setCoupleId(fetched);
+          await store.saveCachedCoupleId(fetched);
+        } else if (active && !fetched && !partnerLink) {
+          resolvedCoupleId = '';
+          coupleIdRef.current = '';
+          setCoupleId('');
+          await store.saveCachedCoupleId('');
+        }
+      } catch {
+        // Offline or transient read failure: keep cached coupleId locally
+      }
+
+      if (active && resolvedCoupleId) {
+        unsubShared = subscribeSharedShopping(user.uid, resolvedCoupleId, false, {
+          onCategories: (cloudCats) =>
+            applyCloudSnapshot(
+              true,
+              'category',
+              cloudCats,
+              setRawCategories,
+              categoriesRef,
+              (s, list) => store.replaceScopeCategories(s, list)
+            ),
+          onItems: (cloudItems) =>
+            applyCloudSnapshot(
+              true,
+              'item',
+              cloudItems,
+              setItems,
+              itemsRef,
+              (s, list) => store.replaceScopeItems(s, list)
+            ),
+          onCatalog: (cloudCatalog) =>
+            applyCloudSnapshot(
+              true,
+              'catalog',
+              cloudCatalog,
+              setCatalog,
+              catalogRef,
+              (s, list) => store.replaceScopeCatalog(s, list)
+            ),
+        });
+      }
+
+      if (active) {
+        void flushPendingOps();
+      }
+    })().catch((err) => {
+      console.error('Erro ao inicializar Lista de Compras:', err);
+      if (active) setReady(true);
+    });
+
+    const onOnline = () => {
+      void flushPendingOps();
+    };
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      active = false;
+      window.removeEventListener('online', onOnline);
+      if (unsubPersonal) unsubPersonal();
+      if (unsubShared) unsubShared();
+      store.close();
+    };
+  }, [user.uid, partnerLink, isTestMode, flushPendingOps]);
+
+  const upsertCatalogForAddedItem = useCallback(
+    async (name: string, category: ShoppingCategory) => {
+      const cleanName = cleanDisplayShoppingName(name);
+      const normalized = normalizeShoppingName(cleanName);
+      if (!cleanName || !normalized) return;
+
+      const nowIso = new Date().toISOString();
+      const catalogId = buildShoppingCatalogId(category.id, normalized);
+      const activeCoupleId = category.isShared ? coupleIdRef.current : '';
+      const existing = catalogRef.current.find(
+        (entry) =>
+          entry.id === catalogId ||
+          (entry.categoryId === category.id &&
+            entry.isShared === category.isShared &&
+            normalizeShoppingName(entry.name) === normalized)
+      );
+
+      const nextEntry: ShoppingCatalogEntry = existing
+        ? {
+            ...existing,
+            name: cleanName,
+            normalizedName: normalized,
+            categoryId: category.id,
+            categoryName: category.name,
+            coupleId: activeCoupleId,
+            usageCount: existing.usageCount + 1,
+            lastAddedAt: nowIso,
+            clientUpdatedAt: nowIso,
+          }
+        : {
+            id: catalogId,
+            ownerUid: user.uid,
+            coupleId: activeCoupleId,
+            name: cleanName,
+            normalizedName: normalized,
+            categoryId: category.id,
+            categoryName: category.name,
+            isShared: category.isShared,
+            usageCount: 1,
+            lastAddedAt: nowIso,
+            clientCreatedAt: nowIso,
+            clientUpdatedAt: nowIso,
+          };
+
+      const nextCatalog = [
+        ...catalogRef.current.filter((e) => e.id !== nextEntry.id),
+        nextEntry,
+      ];
+      catalogRef.current = nextCatalog;
+      setCatalog(nextCatalog);
+      await storeRef.current?.saveCatalogEntry(nextEntry);
+
+      if (!isTestMode) {
+        const opKey = `catalog:upsert:${nextEntry.id}`;
+        await enqueuePendingOp({
+          opKey,
+          entity: 'catalog',
+          action: 'upsert',
+          scope: nextEntry.isShared ? 'shared' : 'personal',
+          docId: nextEntry.id,
+          coupleId: activeCoupleId,
+          queuedAt: nowIso,
+        });
+        if (!nextEntry.isShared || activeCoupleId) {
+          try {
+            await upsertShoppingCatalogCloud(user.uid, activeCoupleId, nextEntry, false);
+            await removePendingOp(opKey);
+          } catch {
+            // stays queued in IndexedDB
+          }
+        }
+      }
+    },
+    [enqueuePendingOp, isTestMode, removePendingOp, user.uid]
+  );
+
+  const addItem = useCallback(
+    async (rawName: string, categoryId?: string): Promise<boolean> => {
+      const cleanName = cleanDisplayShoppingName(rawName);
+      const normalized = normalizeShoppingName(cleanName);
+      if (!cleanName || !normalized) return false;
+
+      const targetCategory =
+        categories.find((c) => c.id === categoryId) ||
+        categories.find((c) => c.id === DEFAULT_CATEGORY_ID) ||
+        categories[0];
+      if (!targetCategory) return false;
+
+      const nowIso = new Date().toISOString();
+      const activeCoupleId = targetCategory.isShared ? coupleIdRef.current : '';
+
+      const existingPending = itemsRef.current.find(
+        (item) =>
+          !item.checked &&
+          item.categoryId === targetCategory.id &&
+          normalizeShoppingName(item.name) === normalized
+      );
+      if (existingPending) {
+        showToast(`"${cleanName}" já está pendente em ${targetCategory.name}.`);
+        return false;
+      }
+
+      // If it was in "Pegos" (checked), reactivate it cleanly instead of creating duplicates
+      const existingChecked = itemsRef.current.find(
+        (item) =>
+          item.checked &&
+          item.categoryId === targetCategory.id &&
+          normalizeShoppingName(item.name) === normalized
+      );
+
+      const nextItem: ShoppingItem = existingChecked
+        ? {
+            ...existingChecked,
+            name: cleanName,
+            normalizedName: normalized,
+            categoryName: targetCategory.name,
+            coupleId: activeCoupleId,
+            checked: false,
+            checkedByUid: '',
+            checkedAt: '',
+            clientUpdatedAt: nowIso,
+          }
+        : {
+            id: buildShoppingItemId(),
+            ownerUid: user.uid,
+            coupleId: activeCoupleId,
+            name: cleanName,
+            normalizedName: normalized,
+            categoryId: targetCategory.id,
+            categoryName: targetCategory.name,
+            isShared: targetCategory.isShared,
+            checked: false,
+            checkedByUid: '',
+            checkedAt: '',
+            addedByUid: user.uid,
+            addedByName: user.displayName || user.email || 'Você',
+            clientCreatedAt: nowIso,
+            clientUpdatedAt: nowIso,
+          };
+
+      const nextItems = [
+        nextItem,
+        ...itemsRef.current.filter((item) => item.id !== nextItem.id),
+      ];
+      itemsRef.current = nextItems;
+      setItems(nextItems);
+      await storeRef.current?.saveItem(nextItem);
+
+      if (!isTestMode) {
+        const opKey = `item:upsert:${nextItem.id}`;
+        await enqueuePendingOp({
+          opKey,
+          entity: 'item',
+          action: 'upsert',
+          scope: nextItem.isShared ? 'shared' : 'personal',
+          docId: nextItem.id,
+          coupleId: activeCoupleId,
+          queuedAt: nowIso,
+        });
+        if (!nextItem.isShared || activeCoupleId) {
+          try {
+            await upsertShoppingItemCloud(user.uid, activeCoupleId, nextItem, false);
+            await removePendingOp(opKey);
+          } catch {
+            // stays queued in IndexedDB
+          }
+        }
+      }
+
+      await upsertCatalogForAddedItem(cleanName, targetCategory);
+      return true;
+    },
+    [
+      categories,
+      enqueuePendingOp,
+      isTestMode,
+      removePendingOp,
+      showToast,
+      upsertCatalogForAddedItem,
+      user.displayName,
+      user.email,
+      user.uid,
+    ]
+  );
+
+  const toggleItemChecked = useCallback(
+    async (itemId: string) => {
+      const target = itemsRef.current.find((item) => item.id === itemId);
+      if (!target) return;
+
+      const nowIso = new Date().toISOString();
+      const nextChecked = !target.checked;
+      const activeCoupleId = target.isShared ? target.coupleId || coupleIdRef.current : '';
+      const updated: ShoppingItem = {
+        ...target,
+        coupleId: activeCoupleId,
+        checked: nextChecked,
+        checkedByUid: nextChecked ? user.uid : '',
+        checkedAt: nextChecked ? nowIso : '',
+        clientUpdatedAt: nowIso,
+      };
+
+      const nextItems = itemsRef.current.map((item) => (item.id === itemId ? updated : item));
+      itemsRef.current = nextItems;
+      setItems(nextItems);
+      await storeRef.current?.saveItem(updated);
+
+      if (!isTestMode) {
+        const opKey = `item:upsert:${updated.id}`;
+        await enqueuePendingOp({
+          opKey,
+          entity: 'item',
+          action: 'upsert',
+          scope: updated.isShared ? 'shared' : 'personal',
+          docId: updated.id,
+          coupleId: activeCoupleId,
+          queuedAt: nowIso,
+        });
+        if (!updated.isShared || activeCoupleId) {
+          try {
+            await upsertShoppingItemCloud(user.uid, activeCoupleId, updated, false);
+            await removePendingOp(opKey);
+          } catch {
+            // stays queued in IndexedDB
+          }
+        }
+      }
+    },
+    [enqueuePendingOp, isTestMode, removePendingOp, user.uid]
+  );
+
+  const deleteItem = useCallback(
+    async (itemId: string) => {
+      const target = itemsRef.current.find((item) => item.id === itemId);
+      if (!target) return;
+
+      const nextItems = itemsRef.current.filter((item) => item.id !== itemId);
+      itemsRef.current = nextItems;
+      setItems(nextItems);
+      await storeRef.current?.deleteItem(itemId);
+
+      if (!isTestMode) {
+        const activeCoupleId = target.isShared ? target.coupleId || coupleIdRef.current : '';
+        const opKey = `item:delete:${itemId}`;
+        await enqueuePendingOp({
+          opKey,
+          entity: 'item',
+          action: 'delete',
+          scope: target.isShared ? 'shared' : 'personal',
+          docId: itemId,
+          coupleId: activeCoupleId,
+          queuedAt: new Date().toISOString(),
+        });
+        if (!target.isShared || activeCoupleId) {
+          try {
+            await deleteShoppingItemCloud(user.uid, activeCoupleId, itemId, target.isShared, false);
+            await removePendingOp(opKey);
+          } catch {
+            // stays queued
+          }
+        }
+      }
+    },
+    [enqueuePendingOp, isTestMode, removePendingOp, user.uid]
+  );
+
+  const clearCheckedItems = useCallback(
+    async (selectedCategoryId: string | 'all') => {
+      const toRemove = itemsRef.current.filter(
+        (item) =>
+          item.checked && (selectedCategoryId === 'all' || item.categoryId === selectedCategoryId)
+      );
+      if (toRemove.length === 0) return;
+
+      const removeIds = new Set(toRemove.map((i) => i.id));
+      const nextItems = itemsRef.current.filter((item) => !removeIds.has(item.id));
+      itemsRef.current = nextItems;
+      setItems(nextItems);
+      await storeRef.current?.deleteItemsBatch(toRemove.map((i) => i.id));
+
+      if (!isTestMode) {
+        const activeCoupleId = coupleIdRef.current;
+        const nowIso = new Date().toISOString();
+        for (const item of toRemove) {
+          await enqueuePendingOp({
+            opKey: `item:delete:${item.id}`,
+            entity: 'item',
+            action: 'delete',
+            scope: item.isShared ? 'shared' : 'personal',
+            docId: item.id,
+            coupleId: item.isShared ? activeCoupleId : '',
+            queuedAt: nowIso,
+          });
+        }
+        try {
+          await deleteShoppingItemsBatchCloud(
+            user.uid,
+            activeCoupleId,
+            toRemove.map((i) => ({ id: i.id, isShared: i.isShared })),
+            false
+          );
+          for (const item of toRemove) {
+            if (!item.isShared || activeCoupleId) {
+              await removePendingOp(`item:delete:${item.id}`);
+            }
+          }
+        } catch {
+          // remains queued
+        }
+      }
+
+      showToast(
+        `${toRemove.length} ${toRemove.length === 1 ? 'item removido' : 'itens removidos'} da lista.`
+      );
+    },
+    [enqueuePendingOp, isTestMode, removePendingOp, showToast, user.uid]
+  );
+
+  const createCategory = useCallback(
+    async (rawName: string, isShared: boolean): Promise<ShoppingCategory | null> => {
+      const cleanName = cleanDisplayShoppingName(rawName).slice(0, 80);
+      const normName = normalizeShoppingName(cleanName);
+      if (!cleanName || !normName) return null;
+
+      const duplicate = categories.find(
+        (cat) => normalizeShoppingName(cat.name) === normName
+      );
+      if (duplicate) {
+        showToast(`A categoria "${duplicate.name}" já existe.`);
+        return duplicate;
+      }
+
+      const nowIso = new Date().toISOString();
+      const activeCoupleId = isShared ? coupleIdRef.current : '';
+      const maxOrder = categories.reduce((mx, c) => Math.max(mx, c.sortOrder), 60);
+      const created: ShoppingCategory = {
+        id: buildShoppingCategoryId(cleanName, isShared),
+        ownerUid: user.uid,
+        coupleId: activeCoupleId,
+        name: cleanName,
+        isShared,
+        isDefault: false,
+        sortOrder: Math.min(999, maxOrder + 10),
+        clientCreatedAt: nowIso,
+        clientUpdatedAt: nowIso,
+      };
+
+      const nextCats = [...categoriesRef.current, created];
+      categoriesRef.current = nextCats;
+      setRawCategories(nextCats);
+      await storeRef.current?.saveCategory(created);
+
+      if (!isTestMode) {
+        const opKey = `category:upsert:${created.id}`;
+        await enqueuePendingOp({
+          opKey,
+          entity: 'category',
+          action: 'upsert',
+          scope: created.isShared ? 'shared' : 'personal',
+          docId: created.id,
+          coupleId: activeCoupleId,
+          queuedAt: nowIso,
+        });
+        if (!created.isShared || activeCoupleId) {
+          try {
+            await upsertShoppingCategoryCloud(user.uid, activeCoupleId, created, false);
+            await removePendingOp(opKey);
+          } catch {
+            // stays queued
+          }
+        }
+      }
+
+      showToast(`Categoria "${created.name}" criada.`);
+      return created;
+    },
+    [categories, enqueuePendingOp, isTestMode, removePendingOp, showToast, user.uid]
+  );
+
+  const deleteCategory = useCallback(
+    async (categoryId: string) => {
+      const target = categories.find((c) => c.id === categoryId);
+      if (!target || target.isDefault) return;
+
+      const fallbackCat =
+        categories.find((c) => c.id === (target.isShared ? 'cat_mercado' : 'cat_outros')) ||
+        categories[0];
+
+      const nowIso = new Date().toISOString();
+      const activeCoupleId = target.isShared ? target.coupleId || coupleIdRef.current : '';
+
+      // Reassign any existing items in that category to the matching scope fallback so nothing is orphaned
+      if (fallbackCat) {
+        const affectedItems = itemsRef.current.filter((i) => i.categoryId === categoryId);
+        if (affectedItems.length > 0) {
+          const updatedItems = itemsRef.current.map((i) =>
+            i.categoryId === categoryId
+              ? {
+                  ...i,
+                  categoryId: fallbackCat.id,
+                  categoryName: fallbackCat.name,
+                  clientUpdatedAt: nowIso,
+                }
+              : i
+          );
+          itemsRef.current = updatedItems;
+          setItems(updatedItems);
+          for (const item of affectedItems) {
+            const movedItem = updatedItems.find((u) => u.id === item.id)!;
+            await storeRef.current?.saveItem(movedItem);
+            if (!isTestMode && (!movedItem.isShared || activeCoupleId)) {
+              void upsertShoppingItemCloud(user.uid, activeCoupleId, movedItem, false).catch(() => {});
+            }
+          }
+        }
+      }
+
+      const nextCats = categoriesRef.current.filter((c) => c.id !== categoryId);
+      categoriesRef.current = nextCats;
+      setRawCategories(nextCats);
+      await storeRef.current?.deleteCategory(categoryId);
+
+      if (!isTestMode) {
+        const opKey = `category:delete:${categoryId}`;
+        await enqueuePendingOp({
+          opKey,
+          entity: 'category',
+          action: 'delete',
+          scope: target.isShared ? 'shared' : 'personal',
+          docId: categoryId,
+          coupleId: activeCoupleId,
+          queuedAt: nowIso,
+        });
+        if (!target.isShared || activeCoupleId) {
+          try {
+            await deleteShoppingCategoryCloud(
+              user.uid,
+              activeCoupleId,
+              categoryId,
+              target.isShared,
+              false
+            );
+            await removePendingOp(opKey);
+          } catch {
+            // stays queued
+          }
+        }
+      }
+
+      showToast(`Categoria "${target.name}" removida.`);
+    },
+    [categories, enqueuePendingOp, isTestMode, removePendingOp, showToast, user.uid]
+  );
+
+  const deleteCatalogSuggestion = useCallback(
+    async (catalogId: string) => {
+      const target = catalogRef.current.find((e) => e.id === catalogId);
+      if (!target) return;
+
+      const nextCatalog = catalogRef.current.filter((e) => e.id !== catalogId);
+      catalogRef.current = nextCatalog;
+      setCatalog(nextCatalog);
+      await storeRef.current?.deleteCatalogEntry(catalogId);
+
+      if (!isTestMode) {
+        const activeCoupleId = target.isShared ? target.coupleId || coupleIdRef.current : '';
+        const opKey = `catalog:delete:${catalogId}`;
+        await enqueuePendingOp({
+          opKey,
+          entity: 'catalog',
+          action: 'delete',
+          scope: target.isShared ? 'shared' : 'personal',
+          docId: catalogId,
+          coupleId: activeCoupleId,
+          queuedAt: new Date().toISOString(),
+        });
+        if (!target.isShared || activeCoupleId) {
+          try {
+            await deleteShoppingCatalogCloud(
+              user.uid,
+              activeCoupleId,
+              catalogId,
+              target.isShared,
+              false
+            );
+            await removePendingOp(opKey);
+          } catch {
+            // stays queued
+          }
+        }
+      }
+    },
+    [enqueuePendingOp, isTestMode, removePendingOp, user.uid]
+  );
+
+  return {
+    ready,
+    categories,
+    items,
+    catalog,
+    coupleId,
+    hasCoupleSpace: Boolean(coupleId) || isTestMode,
+    partnerName: partnerLink?.partnerName || '',
+    addItem,
+    toggleItemChecked,
+    deleteItem,
+    clearCheckedItems,
+    createCategory,
+    deleteCategory,
+    deleteCatalogSuggestion,
+  };
+}

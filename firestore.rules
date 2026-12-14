@@ -827,6 +827,93 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidShoppingCategory(data, scopeId, categoryId, expectShared) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'coupleId', 'name', 'isShared', 'isDefault', 'sortOrder',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'coupleId', 'name', 'isShared', 'isDefault', 'sortOrder',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == categoryId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.coupleId is string && data.coupleId.size() <= 128
+        && (expectShared ? data.coupleId == scopeId : (data.coupleId == '' && data.ownerUid == scopeId))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.isShared is bool && data.isShared == expectShared
+        && data.isDefault is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShoppingItem(data, scopeId, itemId, expectShared) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'coupleId', 'name', 'normalizedName',
+          'categoryId', 'categoryName', 'isShared', 'checked',
+          'checkedByUid', 'checkedAt', 'addedByUid', 'addedByName',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'coupleId', 'name', 'normalizedName',
+          'categoryId', 'categoryName', 'isShared', 'checked',
+          'checkedByUid', 'checkedAt', 'addedByUid', 'addedByName',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == itemId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.coupleId is string && data.coupleId.size() <= 128
+        && (expectShared ? data.coupleId == scopeId : (data.coupleId == '' && data.ownerUid == scopeId))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.normalizedName is string && data.normalizedName.size() >= 1 && data.normalizedName.size() <= 160
+        && isValidId(data.categoryId)
+        && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
+        && data.isShared is bool && data.isShared == expectShared
+        && data.checked is bool
+        && data.checkedByUid is string && data.checkedByUid.size() <= 128
+        && data.checkedAt is string && data.checkedAt.size() <= 40
+        && isValidId(data.addedByUid)
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 120
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShoppingCatalogEntry(data, scopeId, catalogId, expectShared) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'coupleId', 'name', 'normalizedName',
+          'categoryId', 'categoryName', 'isShared', 'usageCount', 'lastAddedAt',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'coupleId', 'name', 'normalizedName',
+          'categoryId', 'categoryName', 'isShared', 'usageCount', 'lastAddedAt',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == catalogId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.coupleId is string && data.coupleId.size() <= 128
+        && (expectShared ? data.coupleId == scopeId : (data.coupleId == '' && data.ownerUid == scopeId))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.normalizedName is string && data.normalizedName.size() >= 1 && data.normalizedName.size() <= 160
+        && isValidId(data.categoryId)
+        && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
+        && data.isShared is bool && data.isShared == expectShared
+        && data.usageCount is int && data.usageCount >= 1 && data.usageCount <= 1000000
+        && data.lastAddedAt is string && data.lastAddedAt.size() >= 1 && data.lastAddedAt.size() <= 40
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
 
     // Connection health probe
@@ -1386,6 +1473,92 @@ service cloud.firestore {
           && isValidId(shareId)
           && (isVerifiedOwner(userId) || existing().senderUid == request.auth.uid);
       }
+
+      // Personal Shopping Categories (strictly private per userId)
+      match /shopping_categories/{categoryId} {
+        allow get: if isOwner(userId) && isValidId(categoryId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(categoryId)
+          && isValidShoppingCategory(incoming(), userId, categoryId, false)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(categoryId)
+          && isValidShoppingCategory(incoming(), userId, categoryId, false)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().isDefault == existing().isDefault
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'sortOrder', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(categoryId) && parentUserOwned(userId);
+      }
+
+      // Personal Shopping Checklist Items (strictly private per userId)
+      match /shopping_items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidShoppingItem(incoming(), userId, itemId, false)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().addedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidShoppingItem(incoming(), userId, itemId, false)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'normalizedName', 'categoryId', 'categoryName',
+            'checked', 'checkedByUid', 'checkedAt', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && parentUserOwned(userId);
+      }
+
+      // Personal Frequent Shopping Catalog (strictly private per userId)
+      match /shopping_catalog/{catalogId} {
+        allow get: if isOwner(userId) && isValidId(catalogId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(catalogId)
+          && isValidShoppingCatalogEntry(incoming(), userId, catalogId, false)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(catalogId)
+          && isValidShoppingCatalogEntry(incoming(), userId, catalogId, false)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'normalizedName', 'categoryId', 'categoryName',
+            'usageCount', 'lastAddedAt', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(catalogId) && parentUserOwned(userId);
+      }
     }
 
     // Shared Couple Finances (authorized members only)
@@ -1440,6 +1613,98 @@ service cloud.firestore {
             'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(transactionId) && isCoupleMember(coupleId);
+      }
+
+      // Couple-Shared Shopping Categories
+      match /shopping_categories/{categoryId} {
+        allow get: if isValidId(coupleId) && isValidId(categoryId) && isCoupleMember(coupleId);
+        allow list: if isValidId(coupleId) && isCoupleMember(coupleId);
+        allow create: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(categoryId)
+          && isCoupleMember(coupleId)
+          && isValidShoppingCategory(incoming(), coupleId, categoryId, true)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(categoryId)
+          && isCoupleMember(coupleId)
+          && isValidShoppingCategory(incoming(), coupleId, categoryId, true)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().isDefault == existing().isDefault
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'sortOrder', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(coupleId) && isValidId(categoryId) && isCoupleMember(coupleId);
+      }
+
+      // Couple-Shared Shopping Checklist Items
+      match /shopping_items/{itemId} {
+        allow get: if isValidId(coupleId) && isValidId(itemId) && isCoupleMember(coupleId);
+        allow list: if isValidId(coupleId) && isCoupleMember(coupleId);
+        allow create: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(itemId)
+          && isCoupleMember(coupleId)
+          && isValidShoppingItem(incoming(), coupleId, itemId, true)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().addedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(itemId)
+          && isCoupleMember(coupleId)
+          && isValidShoppingItem(incoming(), coupleId, itemId, true)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'normalizedName', 'categoryId', 'categoryName',
+            'checked', 'checkedByUid', 'checkedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(coupleId) && isValidId(itemId) && isCoupleMember(coupleId);
+      }
+
+      // Couple-Shared Frequent Shopping Catalog
+      match /shopping_catalog/{catalogId} {
+        allow get: if isValidId(coupleId) && isValidId(catalogId) && isCoupleMember(coupleId);
+        allow list: if isValidId(coupleId) && isCoupleMember(coupleId);
+        allow create: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(catalogId)
+          && isCoupleMember(coupleId)
+          && isValidShoppingCatalogEntry(incoming(), coupleId, catalogId, true)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(catalogId)
+          && isCoupleMember(coupleId)
+          && isValidShoppingCatalogEntry(incoming(), coupleId, catalogId, true)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'normalizedName', 'categoryId', 'categoryName',
+            'usageCount', 'lastAddedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(coupleId) && isValidId(catalogId) && isCoupleMember(coupleId);
       }
     }
   }

@@ -499,6 +499,72 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["shareId", "senderUid", "senderEmail", "senderName", "targetUid", "sourceTxDocId", "date", "bank", "desc", "cat", "mod", "totalVal", "senderVal", "partnerVal", "status", "importedTxId", "createdAt", "updatedAt"]
+    },
+    "ShoppingCategory": {
+      "title": "ShoppingCategory",
+      "description": "Shopping list category with couple-shared or individual privacy scope.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isShared": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "coupleId", "name", "isShared", "isDefault", "sortOrder", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "ShoppingItem": {
+      "title": "ShoppingItem",
+      "description": "Checklist shopping item without prices or financial ledger links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "normalizedName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isShared": { "type": "boolean" },
+        "checked": { "type": "boolean" },
+        "checkedByUid": { "type": "string", "maxLength": 128 },
+        "checkedAt": { "type": "string", "maxLength": 40 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "coupleId", "name", "normalizedName", "categoryId", "categoryName", "isShared", "checked", "checkedByUid", "checkedAt", "addedByUid", "addedByName", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "ShoppingCatalogEntry": {
+      "title": "ShoppingCatalogEntry",
+      "description": "Smart frequent shopping suggestion entry tracking usage frequency by category and scope.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "normalizedName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isShared": { "type": "boolean" },
+        "usageCount": { "type": "integer" },
+        "lastAddedAt": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "coupleId", "name", "normalizedName", "categoryId", "categoryName", "isShared", "usageCount", "lastAddedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -593,6 +659,30 @@
     "/users/{userId}/financeiro/shares/incoming/{shareId}": {
       "schema": { "$ref": "#/entities/FinanceIncomingShare" },
       "description": "Punctual couple split references pending partner review."
+    },
+    "/users/{userId}/shopping_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ShoppingCategory" },
+      "description": "Private individual shopping list categories isolated per user."
+    },
+    "/users/{userId}/shopping_items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingItem" },
+      "description": "Private individual shopping list checklist items isolated per user."
+    },
+    "/users/{userId}/shopping_catalog/{catalogId}": {
+      "schema": { "$ref": "#/entities/ShoppingCatalogEntry" },
+      "description": "Private individual frequent shopping suggestions isolated per user."
+    },
+    "/shared_finances/{coupleId}/shopping_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ShoppingCategory" },
+      "description": "Couple-shared shopping list categories accessible to space members."
+    },
+    "/shared_finances/{coupleId}/shopping_items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingItem" },
+      "description": "Couple-shared shopping list checklist items synchronized between space members."
+    },
+    "/shared_finances/{coupleId}/shopping_catalog/{catalogId}": {
+      "schema": { "$ref": "#/entities/ShoppingCatalogEntry" },
+      "description": "Couple-shared frequent shopping suggestions synchronized between space members."
     }
   }
 }
