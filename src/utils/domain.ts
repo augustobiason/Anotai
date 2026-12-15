@@ -469,6 +469,37 @@ export function computeEpistemicBreakdown(
   }));
 }
 
+export function computeProjectTaskProgress(
+  projectId: string,
+  records: KnowledgeRecord[],
+  legacyMilestones: ProjectMilestone[] = []
+): { completed: number; total: number; percent: number } {
+  const projectTasks = records.filter(
+    (r) =>
+      r.projectId === projectId &&
+      isTaskRecordType(r.recordType) &&
+      r.status !== 'arquivado' &&
+      r.archivedAt === null
+  );
+  const existingIds = new Set(projectTasks.map((r) => r.id));
+  const unmigratedMilestones = legacyMilestones.filter(
+    (m) => m.projectId === projectId && !existingIds.has(`task_ms_${m.id}`)
+  );
+
+  const total = projectTasks.length + unmigratedMilestones.length;
+  if (total === 0) return { completed: 0, total: 0, percent: 0 };
+
+  const completed =
+    projectTasks.filter((r) => r.status === 'concluido').length +
+    unmigratedMilestones.filter((m) => m.completed).length;
+
+  return {
+    completed,
+    total,
+    percent: Math.round((completed / total) * 100),
+  };
+}
+
 export function computeProjectMilestoneProgress(
   projectId: string,
   milestones: ProjectMilestone[]
@@ -487,21 +518,74 @@ export function computeProjectMilestoneProgress(
 export function computeObjectiveProgress(
   objective: Objective,
   projects: Project[],
-  milestones: ProjectMilestone[]
-): { percent: number; source: 'auto' | 'manual'; completedMilestones: number; totalMilestones: number; linkedProjects: number } {
+  recordsOrMilestones: KnowledgeRecord[] | ProjectMilestone[],
+  legacyMilestones: ProjectMilestone[] = []
+): {
+  percent: number;
+  source: 'auto' | 'manual';
+  completedTasks: number;
+  totalTasks: number;
+  completedMilestones: number;
+  totalMilestones: number;
+  linkedProjects: number;
+} {
+  const isMilestoneArray =
+    recordsOrMilestones.length > 0 &&
+    !('recordType' in recordsOrMilestones[0]) &&
+    'completed' in recordsOrMilestones[0];
+
+  const records: KnowledgeRecord[] = isMilestoneArray
+    ? []
+    : (recordsOrMilestones as KnowledgeRecord[]);
+  const milestones: ProjectMilestone[] = isMilestoneArray
+    ? (recordsOrMilestones as ProjectMilestone[])
+    : legacyMilestones;
+
   const linked = projects.filter(
     (p) => p.objectiveId === objective.id && p.status !== 'arquivado'
   );
-  const linkedIds = new Set(linked.map((p) => p.id));
-  const relMilestones = milestones.filter((m) => linkedIds.has(m.projectId));
-  const completedMilestones = relMilestones.filter((m) => m.completed).length;
+  const directTasks = records.filter(
+    (r) =>
+      r.objectiveId === objective.id &&
+      isTaskRecordType(r.recordType) &&
+      r.status !== 'arquivado' &&
+      r.archivedAt === null
+  );
+  const directCompleted = directTasks.filter((r) => r.status === 'concluido').length;
 
-  if (objective.progressMode === 'auto' && relMilestones.length > 0) {
+  let projectTasksCompleted = 0;
+  let projectTasksTotal = 0;
+  const projectPercents: number[] = [];
+
+  for (const proj of linked) {
+    const prog = computeProjectTaskProgress(proj.id, records, milestones);
+    if (prog.total > 0) {
+      projectTasksCompleted += prog.completed;
+      projectTasksTotal += prog.total;
+      projectPercents.push(prog.percent);
+    }
+  }
+
+  const completedTasks = directCompleted + projectTasksCompleted;
+  const totalTasks = directTasks.length + projectTasksTotal;
+
+  if (objective.progressMode === 'auto' && totalTasks > 0) {
+    const percent =
+      directTasks.length > 0 && projectPercents.length > 0
+        ? Math.round(
+            (directTasks.reduce((acc, r) => acc + (r.status === 'concluido' ? 100 : 0), 0) +
+              projectPercents.reduce((acc, p) => acc + p, 0)) /
+              (directTasks.length + projectPercents.length)
+          )
+        : Math.round((completedTasks / totalTasks) * 100);
+
     return {
-      percent: Math.round((completedMilestones / relMilestones.length) * 100),
+      percent,
       source: 'auto',
-      completedMilestones,
-      totalMilestones: relMilestones.length,
+      completedTasks,
+      totalTasks,
+      completedMilestones: completedTasks,
+      totalMilestones: totalTasks,
       linkedProjects: linked.length,
     };
   }
@@ -509,8 +593,10 @@ export function computeObjectiveProgress(
   return {
     percent: Math.max(0, Math.min(100, Math.round(objective.manualProgress))),
     source: 'manual',
-    completedMilestones,
-    totalMilestones: relMilestones.length,
+    completedTasks,
+    totalTasks,
+    completedMilestones: completedTasks,
+    totalMilestones: totalTasks,
     linkedProjects: linked.length,
   };
 }
@@ -567,7 +653,18 @@ export function partitionRoutineItems(
     }
   }
 
-  fixedToday.sort((a, b) => (a.scheduledTime ?? '23:59').localeCompare(b.scheduledTime ?? '23:59'));
+  fixedToday.sort((a, b) => {
+    const oa = typeof a.order === 'number' ? a.order : Number.MAX_SAFE_INTEGER;
+    const ob = typeof b.order === 'number' ? b.order : Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+    return (a.scheduledTime ?? '23:59').localeCompare(b.scheduledTime ?? '23:59');
+  });
+  flexibleToday.sort((a, b) => {
+    const oa = typeof a.order === 'number' ? a.order : Number.MAX_SAFE_INTEGER;
+    const ob = typeof b.order === 'number' ? b.order : Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
   carryoverFlexible.sort((a, b) => {
     const ra = getTaskEffectiveRange(a)?.end ?? '';
     const rb = getTaskEffectiveRange(b)?.end ?? '';

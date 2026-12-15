@@ -527,8 +527,10 @@ export const localRepo = {
         .map((r) => ({
           ...r,
           recordType: normalizeRecordType(r.recordType),
+          objectiveId: r.objectiveId ?? null,
           startDate: r.startDate ?? null,
           endDate: r.endDate ?? null,
+          order: typeof r.order === 'number' ? r.order : null,
         }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
@@ -546,7 +548,11 @@ export const localRepo = {
         milestones: milestones.sort((a, b) => a.order - b.order),
         records: normalizedRecords,
         versions: versions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-        habits: habits.sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+        habits: habits.sort(
+          (a, b) =>
+            (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+            a.createdAt.localeCompare(b.createdAt)
+        ),
         habitLogs,
         rules: normalizedRules,
         externalRefs: externalRefs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -808,6 +814,19 @@ export const localRepo = {
       const db = await getDb();
       const tasks: Promise<void>[] = [putOneInStore(db, 'habits', habit)];
       if (queueItem) tasks.push(putOneInStore(db, 'sync_queue', queueItem));
+      await Promise.all(tasks);
+    } catch {
+      // ignore
+    }
+  },
+
+  async saveHabitsBatch(habits: Habit[], queueItems?: SyncQueueItem[]): Promise<void> {
+    try {
+      const db = await getDb();
+      const tasks: Promise<void>[] = [putManyInStore(db, 'habits', habits)];
+      if (queueItems && queueItems.length > 0) {
+        tasks.push(putManyInStore(db, 'sync_queue', queueItems));
+      }
       await Promise.all(tasks);
     } catch {
       // ignore
@@ -1081,10 +1100,17 @@ export const localRepo = {
     }
   },
 
-  async saveRecordsBatch(records: KnowledgeRecord[]): Promise<void> {
+  async saveRecordsBatch(
+    records: KnowledgeRecord[],
+    queueItems?: SyncQueueItem[]
+  ): Promise<void> {
     try {
       const db = await getDb();
-      await putManyInStore(db, 'records', records);
+      const tasks: Promise<void>[] = [putManyInStore(db, 'records', records)];
+      if (queueItems && queueItems.length > 0) {
+        tasks.push(putManyInStore(db, 'sync_queue', queueItems));
+      }
+      await Promise.all(tasks);
     } catch {
       // ignore
     }
@@ -1197,8 +1223,10 @@ export const localRepo = {
     const normalizedBackupRecords = payload.records.map((r) => ({
       ...r,
       recordType: normalizeRecordType(r.recordType),
+      objectiveId: r.objectiveId ?? null,
       startDate: r.startDate ?? null,
       endDate: r.endDate ?? null,
+      order: typeof r.order === 'number' ? r.order : null,
     }));
     const normalizedBackupRules = payload.rules.map((rule) => ({
       ...rule,

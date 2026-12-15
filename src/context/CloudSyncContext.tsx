@@ -48,6 +48,7 @@ export interface CloudSyncSummary {
   conflictCount: number;
   uploadedDocs: number;
   updatedDocs: number;
+  deletedDocs: number;
   skippedConflictedDocs: number;
   skippedUnencryptedSensitive: number;
   strippedAttachmentBlobs: number;
@@ -230,7 +231,11 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
             ? { ...rawLocalPayload, vaultMetadata: vaultMetadataToPush }
             : rawLocalPayload;
 
-        // 3. Push diffed newer/new items to Firestore (NEVER overwriting conflicted records/entities)
+        // 3. Push diffed newer/new items and pending deletions to Firestore (NEVER overwriting conflicted records/entities)
+        const pendingDeletes = syncQueue
+          .filter((q) => q.operation === 'delete')
+          .map((q) => ({ entityType: q.entityType, entityId: q.entityId }));
+
         const push = await pushCloudWorkspace({
           uid: user.uid,
           displayName: user.displayName,
@@ -246,6 +251,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
           rootExists: pull.exists,
           blockedRecordIds,
           blockedEntityIds,
+          pendingDeletes,
         });
 
         // 4. Clear synced local queue items while keeping unresolved conflicts for safety
@@ -268,6 +274,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
           conflictCount,
           uploadedDocs: push.uploadedDocs,
           updatedDocs: push.updatedDocs,
+          deletedDocs: push.deletedDocs,
           skippedConflictedDocs: push.skippedConflictedDocs,
           skippedUnencryptedSensitive: push.skippedUnencryptedSensitive,
           strippedAttachmentBlobs: push.strippedAttachmentBlobs,
@@ -289,7 +296,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
               'ok'
             );
           } else {
-            const totalSent = push.uploadedDocs + push.updatedDocs;
+            const totalSent = push.uploadedDocs + push.updatedDocs + push.deletedDocs;
             const totalRecv = pulledRecordsAdded + pulledRecordsUpdated + pulledOtherAdded;
             if (totalSent === 0 && totalRecv === 0) {
               notify('Tudo já está atualizado com a nuvem.', 'ok');
@@ -332,6 +339,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       mergeBackupPayload,
       notify,
       profileReady,
+      syncQueue,
       syncQueueCount,
       user,
       userProfile,

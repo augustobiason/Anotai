@@ -20,6 +20,7 @@ import type {
   DashboardBlockConfig,
   EncryptedEnvelope,
   FinanceHookConfig,
+  SyncQueueItem,
   VaultMetadata,
 } from '../types/anotai';
 import {
@@ -91,12 +92,46 @@ export interface PullCloudResult {
 export interface PushCloudSummary {
   uploadedDocs: number;
   updatedDocs: number;
+  deletedDocs: number;
   skippedUnchangedDocs: number;
   skippedConflictedDocs: number;
   skippedUnencryptedSensitive: number;
   strippedAttachmentBlobs: number;
   syncedAt: string;
 }
+
+export interface PendingCloudDelete {
+  entityType: SyncQueueItem['entityType'];
+  entityId: string;
+}
+
+const SYNC_ENTITY_TO_SUBCOLLECTION: Partial<
+  Record<
+    SyncQueueItem['entityType'],
+    {
+      subName: string;
+      prefix: string;
+      remoteIndexKey: keyof Omit<RemoteUpdatedIndex, 'versions'>;
+    }
+  >
+> = {
+  record: { subName: 'records', prefix: 'rec', remoteIndexKey: 'records' },
+  area: { subName: 'areas', prefix: 'area', remoteIndexKey: 'areas' },
+  objective: { subName: 'objectives', prefix: 'obj', remoteIndexKey: 'objectives' },
+  project: { subName: 'projects', prefix: 'proj', remoteIndexKey: 'projects' },
+  milestone: { subName: 'milestones', prefix: 'ms', remoteIndexKey: 'milestones' },
+  habit: { subName: 'habits', prefix: 'hab', remoteIndexKey: 'habits' },
+  habit_log: { subName: 'habitLogs', prefix: 'hlog', remoteIndexKey: 'habitLogs' },
+  rule: { subName: 'rules', prefix: 'rule', remoteIndexKey: 'rules' },
+  external_ref: { subName: 'externalRefs', prefix: 'ext', remoteIndexKey: 'externalRefs' },
+  radar_item: { subName: 'radarItems', prefix: 'rad', remoteIndexKey: 'radarItems' },
+  review: { subName: 'reviews', prefix: 'rev', remoteIndexKey: 'reviews' },
+  finance_snapshot: {
+    subName: 'financeSnapshots',
+    prefix: 'fin',
+    remoteIndexKey: 'financeSnapshots',
+  },
+};
 
 function emptyRemoteIndex(): RemoteUpdatedIndex {
   return {
@@ -282,11 +317,11 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
 }
 
 interface PendingOp {
-  mode: 'create' | 'update';
+  mode: 'create' | 'update' | 'delete';
   path: string;
   subName: string;
   docId: string;
-  data: Record<string, unknown>;
+  data?: Record<string, unknown>;
 }
 
 function omitImmutableKeys(
@@ -317,6 +352,7 @@ export async function pushCloudWorkspace(params: {
   rootExists: boolean;
   blockedRecordIds?: ReadonlySet<string>;
   blockedEntityIds?: ReadonlySet<string>;
+  pendingDeletes?: PendingCloudDelete[];
 }): Promise<PushCloudSummary> {
   const {
     uid,
@@ -333,6 +369,7 @@ export async function pushCloudWorkspace(params: {
     rootExists,
     blockedRecordIds,
     blockedEntityIds,
+    pendingDeletes = [],
   } = params;
 
   const syncedAt = new Date().toISOString();
@@ -340,6 +377,7 @@ export async function pushCloudWorkspace(params: {
     return {
       uploadedDocs: 0,
       updatedDocs: 0,
+      deletedDocs: 0,
       skippedUnchangedDocs: 0,
       skippedConflictedDocs: 0,
       skippedUnencryptedSensitive: 0,
@@ -442,14 +480,40 @@ export async function pushCloudWorkspace(params: {
     handleFirestoreError(error, OperationType.WRITE, configPath);
   }
 
-  // 4. Collect diffed entity mutations
+  // 4. Collect diffed entity mutations and pending deletions
   const ops: PendingOp[] = [];
   let uploadedDocs = 0;
   let updatedDocs = 0;
+  let deletedDocs = 0;
   let skippedUnchangedDocs = 0;
   let skippedConflictedDocs = 0;
   let skippedUnencryptedSensitive = 0;
   let strippedAttachmentBlobs = 0;
+
+  const pendingDeleteKeys = new Set<string>();
+  for (const del of pendingDeletes) {
+    const mapping = SYNC_ENTITY_TO_SUBCOLLECTION[del.entityType];
+    if (!mapping) continue;
+    const safeDocId = toFirestoreSafeId(del.entityId, mapping.prefix);
+    const isBlocked =
+      (mapping.subName === 'records' &&
+        (blockedRecordIds?.has(safeDocId) || blockedRecordIds?.has(del.entityId))) ||
+      blockedEntityIds?.has(safeDocId) ||
+      blockedEntityIds?.has(del.entityId);
+    if (isBlocked) continue;
+    const key = `${mapping.subName}:${safeDocId}`;
+    if (pendingDeleteKeys.has(key)) continue;
+    pendingDeleteKeys.add(key);
+    if (remoteIndex[mapping.remoteIndexKey].has(safeDocId)) {
+      ops.push({
+        mode: 'delete',
+        path: `users/${uid}/${mapping.subName}/${safeDocId}`,
+        subName: mapping.subName,
+        docId: safeDocId,
+      });
+      deletedDocs += 1;
+    }
+  }
 
   const queueUpsert = (
     subName: string,
@@ -459,6 +523,9 @@ export async function pushCloudWorkspace(params: {
     immutableKeys: string[],
     rawId?: string
   ) => {
+    if (pendingDeleteKeys.has(`${subName}:${docId}`)) {
+      return;
+    }
     const isBlocked =
       (subName === 'records' && (blockedRecordIds?.has(docId) || (rawId ? blockedRecordIds?.has(rawId) : false))) ||
       blockedEntityIds?.has(docId) ||
@@ -642,9 +709,11 @@ export async function pushCloudWorkspace(params: {
     const batch = writeBatch(db);
     for (const op of chunk) {
       const ref = doc(db, 'users', uid, op.subName, op.docId);
-      if (op.mode === 'create') {
+      if (op.mode === 'delete') {
+        batch.delete(ref);
+      } else if (op.mode === 'create' && op.data) {
         batch.set(ref, op.data);
-      } else {
+      } else if (op.data) {
         batch.update(ref, op.data);
       }
     }
@@ -662,6 +731,7 @@ export async function pushCloudWorkspace(params: {
   return {
     uploadedDocs,
     updatedDocs,
+    deletedDocs,
     skippedUnchangedDocs,
     skippedConflictedDocs,
     skippedUnencryptedSensitive,

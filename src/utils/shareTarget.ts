@@ -138,3 +138,48 @@ export function consumePendingQuickExpense<T>(): T | null {
   }
 }
 
+const PENDING_DIRECT_TEXT_KEY = 'anotai_pending_direct_text';
+
+export function isInstantCaptureUrl(search: string): boolean {
+  try {
+    const params = new URLSearchParams(search);
+    return params.get('captura') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function parseDirectTextCaptureUrl(search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    if (params.get('share') === '1' || params.get('captura') === '1') {
+      return null;
+    }
+    const raw = (params.get('texto') ?? '').trim();
+    return raw || null;
+  } catch {
+    return null;
+  }
+}
+
+export function stashPendingDirectText(text: string): void {
+  try {
+    if (text.trim()) {
+      window.sessionStorage.setItem(PENDING_DIRECT_TEXT_KEY, text.trim());
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+export function consumePendingDirectText(): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_DIRECT_TEXT_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(PENDING_DIRECT_TEXT_KEY);
+    const trimmed = raw.trim();
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}

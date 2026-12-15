@@ -4,14 +4,24 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Inbox,
   PiggyBank,
   Plus,
   Sparkles,
   TrendingUp,
+  User,
   Users,
   X,
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
+import type {
+  FinanceInboxConfirmScope,
+  FinanceInboxItem,
+  Modality,
+  PartnerLink,
+} from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
 import { OutrasModal } from '../modals/OutrasModal';
 import {
@@ -21,7 +31,7 @@ import {
   isExcludedRow,
   subsData,
 } from '../../utils/analytics';
-import { bankTheme, catMap, catMetaOf } from '../../utils/financeRules';
+import { bankTheme, catMap, catMetaOf, MODS } from '../../utils/financeRules';
 import { brl, dmy, pct, sum } from '../../utils/format';
 
 interface PieSlice {
@@ -156,12 +166,277 @@ const SvgPieCard: React.FC<{
   );
 };
 
+interface InboxItemDraft {
+  bank: string;
+  cat: string;
+  mod: Modality;
+  txDate: string;
+  scope: FinanceInboxConfirmScope;
+}
+
+const FinanceInboxSection: React.FC<{
+  items: FinanceInboxItem[];
+  bankOptions: string[];
+  categoryOptions: string[];
+  partnerLink: PartnerLink | null;
+  onConfirm: (
+    itemId: string,
+    options: {
+      bank: string;
+      cat: string;
+      mod: Modality;
+      txDate: string;
+      scope: FinanceInboxConfirmScope;
+    }
+  ) => Promise<void>;
+  onDiscard: (itemId: string) => Promise<void>;
+}> = ({ items, bankOptions, categoryOptions, partnerLink, onConfirm, onDiscard }) => {
+  const [expanded, setExpanded] = useState(true);
+  const [drafts, setDrafts] = useState<Record<string, InboxItemDraft>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  if (items.length === 0) return null;
+
+  const defaultBank = bankOptions[0] || 'Outro';
+  const defaultCat = categoryOptions.includes('Outros')
+    ? 'Outros'
+    : categoryOptions[0] || 'Outros';
+
+  const getDraft = (item: FinanceInboxItem): InboxItemDraft => {
+    const existing = drafts[item.id];
+    if (existing) return existing;
+    return {
+      bank: item.bank && bankOptions.includes(item.bank) ? item.bank : defaultBank,
+      cat: item.cat && categoryOptions.includes(item.cat) ? item.cat : defaultCat,
+      mod: '',
+      txDate: item.txDate,
+      scope: item.sharedChoice === 'compartilhado' && partnerLink ? 'compartilhado' : 'individual',
+    };
+  };
+
+  const patchDraft = (item: FinanceInboxItem, patch: Partial<InboxItemDraft>) => {
+    const current = getDraft(item);
+    setDrafts((prev) => ({
+      ...prev,
+      [item.id]: { ...current, ...patch },
+    }));
+  };
+
+  return (
+    <section
+      aria-label="Caixa de Entrada Financeira"
+      className="card space-y-3 border-[var(--border-strong)]"
+    >
+      <button
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex min-h-[40px] w-full items-center justify-between gap-2 text-left"
+        aria-expanded={expanded}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--accent-soft)] text-[var(--accent)]">
+            <Inbox size={15} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold">Caixa de Entrada Financeira</span>
+              <span className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold tabular-nums">
+                {items.length}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--muted)] truncate">
+              Gastos rápidos privados aguardando conta, categoria e confirmação
+            </p>
+          </div>
+        </div>
+        <span className="shrink-0 text-[var(--muted)]">
+          {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="space-y-2.5 border-t border-[var(--border)] pt-3">
+          {items.map((item) => {
+            const draft = getDraft(item);
+            const isBusy = busyId === item.id;
+
+            return (
+              <div
+                key={item.id}
+                className="space-y-2.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold leading-snug break-words">
+                      {item.description}
+                    </div>
+                    <div className="text-xs text-[var(--muted)] font-mono-tabular tabular-nums">
+                      Capturado para {dmy(draft.txDate)}
+                    </div>
+                  </div>
+                  <div className="font-mono-tabular text-base font-bold text-[var(--status-alert)] tabular-nums">
+                    -{brl(item.amount)}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="space-y-1 text-xs">
+                    <span className="block font-medium text-[var(--muted)]">Conta / Cartão</span>
+                    <select
+                      value={draft.bank}
+                      onChange={(e) => patchDraft(item, { bank: e.target.value })}
+                      disabled={isBusy}
+                      className="pf-input w-full min-h-[40px] text-base sm:text-xs"
+                    >
+                      {bankOptions.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 text-xs">
+                    <span className="block font-medium text-[var(--muted)]">Categoria</span>
+                    <select
+                      value={draft.cat}
+                      onChange={(e) => patchDraft(item, { cat: e.target.value })}
+                      disabled={isBusy}
+                      className="pf-input w-full min-h-[40px] text-base sm:text-xs"
+                    >
+                      {categoryOptions.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 text-xs">
+                    <span className="block font-medium text-[var(--muted)]">Modalidade</span>
+                    <select
+                      value={draft.mod}
+                      onChange={(e) => patchDraft(item, { mod: e.target.value as Modality })}
+                      disabled={isBusy}
+                      className="pf-input w-full min-h-[40px] text-base sm:text-xs"
+                    >
+                      {MODS.map((m) => (
+                        <option key={m || 'none'} value={m}>
+                          {m || 'Não informada'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 text-xs">
+                    <span className="block font-medium text-[var(--muted)]">Data</span>
+                    <input
+                      type="date"
+                      value={draft.txDate}
+                      onChange={(e) => patchDraft(item, { txDate: e.target.value })}
+                      disabled={isBusy}
+                      className="pf-input w-full min-h-[40px] font-mono-tabular text-base sm:text-xs tabular-nums"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="group"
+                      aria-label="Escopo do lançamento"
+                      className="inline-flex overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)]"
+                    >
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => patchDraft(item, { scope: 'individual' })}
+                        className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-medium transition-colors ${
+                          draft.scope === 'individual'
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <User size={13} />
+                        <span>Individual</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy || !partnerLink}
+                        onClick={() => patchDraft(item, { scope: 'compartilhado' })}
+                        title={
+                          partnerLink
+                            ? `Dividir 50/50 com ${partnerLink.partnerName}`
+                            : 'Vincule o Casal em Configurações para dividir'
+                        }
+                        className={`inline-flex min-h-[40px] items-center gap-1.5 border-l border-[var(--border)] px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                          draft.scope === 'compartilhado'
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <Users size={13} />
+                        <span>Compartilhado</span>
+                      </button>
+                    </div>
+                    {draft.scope === 'compartilhado' && partnerLink && (
+                      <span className="font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
+                        50/50 · sua parte {brl(item.amount / 2)}
+                      </span>
+                    )}
+                    {!partnerLink && (
+                      <span className="text-[11px] text-[var(--muted)]">
+                        Casal não vinculado em Configurações
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setBusyId(item.id);
+                        void onConfirm(item.id, draft).finally(() => setBusyId(null));
+                      }}
+                      className="btn btn-primary min-h-[40px] px-3 text-xs"
+                    >
+                      <Check size={14} />
+                      <span>Confirmar</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setBusyId(item.id);
+                        void onDiscard(item.id).finally(() => setBusyId(null));
+                      }}
+                      className="btn btn-secondary min-h-[40px] px-3 text-xs"
+                    >
+                      <X size={14} />
+                      <span>Descartar</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+};
+
 export const OverviewView: React.FC = () => {
   const {
     allTransactions,
     configs,
     isTestMode,
     incomingShares,
+    partnerLink,
+    pendingFinanceInbox,
+    confirmFinanceInboxItem,
+    discardFinanceInboxItem,
     validateIncomingShare,
   } = useFinance();
   const { ap, openEntryModal } = useOutletContext<FinanceOutletContext>();
@@ -178,6 +453,16 @@ export const OverviewView: React.FC = () => {
     () => incomingShares.filter((s) => s.status === 'pending'),
     [incomingShares]
   );
+
+  const inboxBankOptions = useMemo(() => {
+    const names = configs.formatos.formats.map((f) => f.name).filter(Boolean);
+    return Array.from(new Set([...names, 'Dinheiro', 'Outro']));
+  }, [configs.formatos.formats]);
+
+  const inboxCategoryOptions = useMemo(() => {
+    const cats = configs.categorias.out.filter(Boolean);
+    return cats.length > 0 ? cats : ['Outros'];
+  }, [configs.categorias.out]);
 
   const {
     incTotal,
@@ -286,6 +571,15 @@ export const OverviewView: React.FC = () => {
   if (allTransactions.length === 0) {
     return (
       <div className="space-y-4">
+        <FinanceInboxSection
+          items={pendingFinanceInbox}
+          bankOptions={inboxBankOptions}
+          categoryOptions={inboxCategoryOptions}
+          partnerLink={partnerLink}
+          onConfirm={confirmFinanceInboxItem}
+          onDiscard={discardFinanceInboxItem}
+        />
+
         {pendingShares.length > 0 && (
           <div className="card space-y-2 border-[var(--accent)]">
             <div className="flex items-center gap-2 text-sm font-semibold">
@@ -365,6 +659,15 @@ export const OverviewView: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <FinanceInboxSection
+        items={pendingFinanceInbox}
+        bankOptions={inboxBankOptions}
+        categoryOptions={inboxCategoryOptions}
+        partnerLink={partnerLink}
+        onConfirm={confirmFinanceInboxItem}
+        onDiscard={discardFinanceInboxItem}
+      />
+
       {/* Pending Punctual Share Validation */}
       {pendingShares.length > 0 && (
         <div className="card space-y-2 border-[var(--accent)]">

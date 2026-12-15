@@ -147,6 +147,9 @@ export function IntegrationsView() {
     googleCalendarsLoaded,
     selectedCalendarIds,
     loadGoogleCalendars,
+    silentRefreshBlocked,
+    silentRefreshLoading,
+    hasWorkspaceSession,
   } = useGoogleWorkspace();
 
   // Calendar state
@@ -922,23 +925,28 @@ export function IntegrationsView() {
                     : ''}
                 </p>
                 <p className="text-xs text-[var(--status-ok)]">
-                  Conectado nesta sessão · token mantido apenas em memória (não gravado no
-                  navegador)
+                  Sessão contínua ativa · renovação automática antes de expirar
                 </p>
               </div>
             ) : (
               <div className="space-y-0.5">
                 <p className="text-sm font-semibold text-[var(--foreground)]">
-                  {googleRememberedEmail
-                    ? `Sessão pausada · ${googleRememberedEmail}`
+                  {hasWorkspaceSession && googleRememberedEmail
+                    ? silentRefreshBlocked
+                      ? `Reconexão necessária · ${googleRememberedEmail}`
+                      : `Sessão em espera · ${googleRememberedEmail}`
                     : 'Nenhuma conta Google conectada'}
                 </p>
                 <p className="text-xs text-[var(--muted)]">
                   {!isOnline
                     ? 'Você está offline. Conecte-se à internet para sincronizar; seus vínculos salvos continuam visíveis abaixo.'
-                    : googleRememberedEmail
-                      ? 'Por privacidade, a autorização fica somente na memória da aba. Reconecte quando precisar sincronizar.'
-                      : 'Conecte apenas quando quiser importar eventos, vincular arquivos do Drive ou capturar um e-mail específico.'}
+                    : hasWorkspaceSession && silentRefreshBlocked
+                      ? 'O navegador bloqueou a renovação automática de sessão (comum no Safari iOS). Reconecte manualmente para continuar sincronizando.'
+                      : hasWorkspaceSession && silentRefreshLoading
+                        ? 'Renovando autorização em segundo plano...'
+                        : hasWorkspaceSession && googleRememberedEmail
+                          ? 'A sessão será renovada automaticamente assim que estiver ativa.'
+                          : 'Conecte apenas quando quiser importar eventos, vincular arquivos do Drive ou capturar um e-mail específico.'}
                 </p>
               </div>
             )}
@@ -954,13 +962,18 @@ export function IntegrationsView() {
                 <LogOut className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
                 <span>Desconectar</span>
               </button>
-            ) : (
+            ) : !hasWorkspaceSession || silentRefreshBlocked ? (
               <GoogleSignInButton
                 onClick={() => void connectGoogleWorkspace()}
                 disabled={!isOnline}
                 loading={googleAuthLoading}
-                label={googleRememberedEmail ? 'Reconectar com o Google' : 'Conectar com o Google'}
+                label={hasWorkspaceSession ? 'Reconectar com o Google' : 'Conectar com o Google'}
               />
+            ) : (
+              <span className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--muted)]">
+                <Loader2 className={`h-3.5 w-3.5 ${silentRefreshLoading ? 'animate-spin' : ''}`} />
+                <span>{silentRefreshLoading ? 'Renovando sessão...' : 'Aguardando rede'}</span>
+              </span>
             )}
           </div>
         </div>

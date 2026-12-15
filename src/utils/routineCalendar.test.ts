@@ -155,3 +155,27 @@ test('summarizeDayActivity and buildDaySummaryIndex respect filters, paused habi
   assert.equal(index.get('2026-12-08')?.totalActionsCount, 4);
   assert.equal(index.get('2026-12-09')?.totalActionsCount, 0);
 });
+
+test('summarizeDayActivity projects multi-day tarefa across startDate through endDate', () => {
+  const spanTask = makeRec({
+    id: 'span-1',
+    recordType: 'tarefa',
+    isFlexible: true,
+    scheduledDate: '2026-12-10',
+    startDate: '2026-12-10',
+    endDate: '2026-12-12',
+  });
+
+  const before = summarizeDayActivity('2026-12-09', [spanTask], [], [], 'all');
+  const day1 = summarizeDayActivity('2026-12-10', [spanTask], [], [], 'all');
+  const day2 = summarizeDayActivity('2026-12-11', [spanTask], [], [], 'all');
+  const day3 = summarizeDayActivity('2026-12-12', [spanTask], [], [], 'all');
+  const after = summarizeDayActivity('2026-12-13', [spanTask], [], [], 'all');
+
+  assert.equal(before.totalActionsCount, 0);
+  assert.equal(day1.flexibleActions.length, 1);
+  assert.equal(day2.flexibleActions.length, 1);
+  assert.equal(day3.flexibleActions.length, 1);
+  assert.equal(after.totalActionsCount, 0);
+});
+

@@ -10,10 +10,13 @@ import React, {
 import { formatUnauthorizedDomainMessage } from '../lib/firebase';
 import {
   clearWorkspaceAccessToken,
+  getStoredWorkspaceSessionInfo,
   getWorkspaceAccessToken,
+  getWorkspaceTokenExpiresAt,
   googleWorkspaceSignIn,
   googleWorkspaceSignOut,
   initGoogleWorkspaceAuth,
+  silentRefreshGoogleToken,
   type GoogleWorkspaceUserInfo,
 } from '../services/googleAuth';
 import {
@@ -39,6 +42,10 @@ interface GoogleWorkspaceContextValue {
   googleRememberedEmail: string | null;
   isGoogleConnected: boolean;
   googleAuthLoading: boolean;
+  silentRefreshLoading: boolean;
+  silentRefreshBlocked: boolean;
+  hasWorkspaceSession: boolean;
+  googleTokenExpiresAt: number | null;
   googleCalendars: GoogleCalendarListItem[];
   googleCalendarsLoaded: boolean;
   googleCalendarsLoading: boolean;
@@ -47,6 +54,7 @@ interface GoogleWorkspaceContextValue {
   connectWorkspace: () => Promise<ConnectWorkspaceResult>;
   disconnectWorkspace: () => Promise<void>;
   markWorkspaceAuthExpired: () => void;
+  refreshWorkspaceTokenSilently: () => Promise<boolean>;
   loadGoogleCalendars: () => Promise<GoogleCalendarListItem[]>;
   toggleSelectedCalendar: (calendarId: string) => void;
   setSelectedCalendars: (ids: string[]) => void;
@@ -57,6 +65,8 @@ interface GoogleWorkspaceContextValue {
 const GoogleWorkspaceContext = createContext<GoogleWorkspaceContextValue | null>(null);
 
 const SELECTED_CALENDARS_STORAGE_PREFIX = 'anotai_gcal_selected_v1_';
+// Renew ~5 minutes before standard 60-minute expiry (around 55 min)
+const RENEWAL_LEAD_MS = 5 * 60 * 1000;
 
 function readSavedCalendarIds(scopeKey: string): string[] | null {
   try {
@@ -83,8 +93,22 @@ function writeSavedCalendarIds(scopeKey: string, ids: string[]): void {
 
 export function GoogleWorkspaceProvider({ children }: { children: React.ReactNode }) {
   const { user: authUser, isTestMode } = useAuth();
-  const [googleUser, setGoogleUser] = useState<GoogleWorkspaceUserInfo | null>(null);
-  const [googleRememberedEmail, setGoogleRememberedEmail] = useState<string | null>(null);
+  const initialStored = useMemo(() => getStoredWorkspaceSessionInfo(), []);
+
+  const [googleUser, setGoogleUser] = useState<GoogleWorkspaceUserInfo | null>(() =>
+    initialStored.accessToken ? initialStored.user : null
+  );
+  const [googleRememberedEmail, setGoogleRememberedEmail] = useState<string | null>(
+    () => initialStored.loginHint
+  );
+  const [googleTokenExpiresAt, setGoogleTokenExpiresAt] = useState<number | null>(
+    () => initialStored.expiresAt
+  );
+  const [silentRefreshBlocked, setSilentRefreshBlocked] = useState(false);
+  const [silentRefreshLoading, setSilentRefreshLoading] = useState(false);
+  const [hasWorkspaceSession, setHasWorkspaceSession] = useState(
+    () => initialStored.wasConnected
+  );
   const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
 
   const [googleCalendars, setGoogleCalendars] = useState<GoogleCalendarListItem[]>([]);
@@ -102,6 +126,7 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
   );
 
   const inflightCalendarsPromiseRef = useRef<Promise<GoogleCalendarListItem[]> | null>(null);
+  const bootSilentAttemptedRef = useRef(false);
 
   useEffect(() => {
     const saved = readSavedCalendarIds(storageScopeKey);
@@ -116,13 +141,23 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
 
   useEffect(() => {
     const unsubscribe = initGoogleWorkspaceAuth(
-      (user) => {
+      (user, _token, expiresAt) => {
         setGoogleUser(user);
         setGoogleRememberedEmail(user.email || null);
+        setGoogleTokenExpiresAt(expiresAt ?? getWorkspaceTokenExpiresAt());
+        setSilentRefreshBlocked(false);
       },
       (rememberedEmail) => {
+        const stored = getStoredWorkspaceSessionInfo();
+        if (stored.accessToken && stored.user) {
+          setGoogleUser(stored.user);
+          setGoogleRememberedEmail(stored.loginHint || stored.user.email || null);
+          setGoogleTokenExpiresAt(stored.expiresAt);
+          return;
+        }
         setGoogleUser(null);
-        setGoogleRememberedEmail(rememberedEmail ?? null);
+        setGoogleRememberedEmail(rememberedEmail ?? stored.loginHint ?? null);
+        setGoogleTokenExpiresAt(null);
         setGoogleCalendars([]);
         setGoogleCalendarsLoaded(false);
         setGoogleCalendarsError(null);
@@ -131,15 +166,20 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
     return unsubscribe;
   }, []);
 
-  // Reset in-memory Workspace user when switching between Firebase accounts or exiting session
+  // Reset Workspace credentials when user logs out of Anotaí
   useEffect(() => {
     if (!authUser) {
-      clearWorkspaceAccessToken();
+      clearWorkspaceAccessToken({ clearPersistedSession: true });
       setGoogleUser(null);
       setGoogleRememberedEmail(null);
+      setGoogleTokenExpiresAt(null);
+      setSilentRefreshBlocked(false);
+      setSilentRefreshLoading(false);
+      setHasWorkspaceSession(false);
       setGoogleCalendars([]);
       setGoogleCalendarsLoaded(false);
       setGoogleCalendarsError(null);
+      bootSilentAttemptedRef.current = false;
     } else if (!isTestMode && authUser.email && !googleUser) {
       setGoogleRememberedEmail((prev) => prev ?? authUser.email);
     }
@@ -147,11 +187,94 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
 
   const isGoogleConnected = Boolean(googleUser && getWorkspaceAccessToken());
 
+  const refreshWorkspaceTokenSilently = useCallback(async (): Promise<boolean> => {
+    const stored = getStoredWorkspaceSessionInfo();
+    const hint =
+      googleRememberedEmail ||
+      stored.loginHint ||
+      (!isTestMode ? authUser?.email : null) ||
+      null;
+    if (!hint) return false;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+
+    setSilentRefreshLoading(true);
+    try {
+      const result = await silentRefreshGoogleToken(hint);
+      if (result.ok && result.user && result.accessToken) {
+        setGoogleUser(result.user);
+        setGoogleRememberedEmail(result.user.email || hint);
+        setGoogleTokenExpiresAt(result.expiresAt ?? getWorkspaceTokenExpiresAt());
+        setSilentRefreshBlocked(false);
+        setHasWorkspaceSession(true);
+        return true;
+      }
+      if (result.blocked) {
+        setSilentRefreshBlocked(true);
+        setGoogleUser(null);
+        setGoogleTokenExpiresAt(null);
+      }
+      return false;
+    } finally {
+      setSilentRefreshLoading(false);
+    }
+  }, [authUser?.email, googleRememberedEmail, isTestMode]);
+
+  // On app boot: if Workspace was previously connected and persisted token expired/absent, silently renew
+  useEffect(() => {
+    if (bootSilentAttemptedRef.current) return;
+    if (isTestMode) return;
+    const stored = getStoredWorkspaceSessionInfo();
+    if (!stored.wasConnected) return;
+    if (stored.accessToken) return;
+    const hint = stored.loginHint || authUser?.email;
+    if (!hint) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    bootSilentAttemptedRef.current = true;
+    void refreshWorkspaceTokenSilently();
+  }, [authUser?.email, isTestMode, refreshWorkspaceTokenSilently]);
+
+  // Scheduled silent renewal (~55 min after grant, 5 min before expiry)
+  useEffect(() => {
+    if (!isGoogleConnected || !googleTokenExpiresAt) return;
+    const delayMs = Math.max(15_000, googleTokenExpiresAt - Date.now() - RENEWAL_LEAD_MS);
+    const timer = window.setTimeout(() => {
+      void refreshWorkspaceTokenSilently();
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [googleTokenExpiresAt, isGoogleConnected, refreshWorkspaceTokenSilently]);
+
+  // Renew on tab focus / network reconnect if previously connected and token expired or nearing expiry
+  useEffect(() => {
+    const checkAndRenew = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const stored = getStoredWorkspaceSessionInfo();
+      if (!stored.wasConnected) return;
+      const exp = stored.expiresAt ?? 0;
+      if (!stored.accessToken || exp - Date.now() <= RENEWAL_LEAD_MS) {
+        void refreshWorkspaceTokenSilently();
+      }
+    };
+
+    window.addEventListener('online', checkAndRenew);
+    document.addEventListener('visibilitychange', checkAndRenew);
+    return () => {
+      window.removeEventListener('online', checkAndRenew);
+      document.removeEventListener('visibilitychange', checkAndRenew);
+    };
+  }, [refreshWorkspaceTokenSilently]);
+
   const markWorkspaceAuthExpired = useCallback(() => {
-    clearWorkspaceAccessToken();
+    clearWorkspaceAccessToken({ clearPersistedSession: false });
     setGoogleUser(null);
+    setGoogleTokenExpiresAt(null);
     setGoogleCalendarsLoaded(false);
-  }, []);
+    const stored = getStoredWorkspaceSessionInfo();
+    if (stored.wasConnected && stored.loginHint) {
+      void refreshWorkspaceTokenSilently();
+    }
+  }, [refreshWorkspaceTokenSilently]);
 
   const loadGoogleCalendars = useCallback(async (): Promise<GoogleCalendarListItem[]> => {
     const token = getWorkspaceAccessToken();
@@ -250,10 +373,14 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
     }
     setGoogleAuthLoading(true);
     try {
-      const hint = !isTestMode && authUser?.email ? authUser.email : undefined;
-      const { user } = await googleWorkspaceSignIn(hint);
+      const hint =
+        googleRememberedEmail || (!isTestMode && authUser?.email ? authUser.email : undefined);
+      const { user, expiresAt } = await googleWorkspaceSignIn(hint);
       setGoogleUser(user);
       setGoogleRememberedEmail(user.email || null);
+      setGoogleTokenExpiresAt(expiresAt);
+      setSilentRefreshBlocked(false);
+      setHasWorkspaceSession(true);
       return {
         ok: true,
         user,
@@ -281,12 +408,16 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
     } finally {
       setGoogleAuthLoading(false);
     }
-  }, [authUser?.email, isTestMode]);
+  }, [authUser?.email, googleRememberedEmail, isTestMode]);
 
   const disconnectWorkspace = useCallback(async (): Promise<void> => {
     await googleWorkspaceSignOut();
     setGoogleUser(null);
     setGoogleRememberedEmail(null);
+    setGoogleTokenExpiresAt(null);
+    setSilentRefreshBlocked(false);
+    setSilentRefreshLoading(false);
+    setHasWorkspaceSession(false);
     setGoogleCalendars([]);
     setGoogleCalendarsLoaded(false);
     setGoogleCalendarsError(null);
@@ -299,6 +430,10 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
         googleRememberedEmail,
         isGoogleConnected,
         googleAuthLoading,
+        silentRefreshLoading,
+        silentRefreshBlocked,
+        hasWorkspaceSession,
+        googleTokenExpiresAt,
         googleCalendars,
         googleCalendarsLoaded,
         googleCalendarsLoading,
@@ -307,6 +442,7 @@ export function GoogleWorkspaceProvider({ children }: { children: React.ReactNod
         connectWorkspace,
         disconnectWorkspace,
         markWorkspaceAuthExpired,
+        refreshWorkspaceTokenSilently,
         loadGoogleCalendars,
         toggleSelectedCalendar,
         setSelectedCalendars,

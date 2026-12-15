@@ -257,6 +257,7 @@ export interface CreateRecordInput {
   content: string;
   areaIds?: string[];
   projectId?: string | null;
+  objectiveId?: string | null;
   frontName?: string | null;
   status?: KnowledgeRecord['status'];
   epistemicType?: EpistemicType;
@@ -273,6 +274,7 @@ export interface CreateRecordInput {
   startDate?: string | null;
   endDate?: string | null;
   dueDate?: string | null;
+  order?: number | null;
 }
 
 export interface UpdateRecordPatch {
@@ -281,6 +283,7 @@ export interface UpdateRecordPatch {
   content?: string;
   areaIds?: string[];
   projectId?: string | null;
+  objectiveId?: string | null;
   frontName?: string | null;
   status?: KnowledgeRecord['status'];
   epistemicType?: EpistemicType;
@@ -297,6 +300,7 @@ export interface UpdateRecordPatch {
   startDate?: string | null;
   endDate?: string | null;
   dueDate?: string | null;
+  order?: number | null;
 }
 
 export interface CreateAreaInput {
@@ -346,6 +350,7 @@ export interface CreateHabitInput {
   targetPerWeek: number;
   daysOfWeek?: number[];
   preferredPeriod: Habit['preferredPeriod'];
+  order?: number | null;
 }
 
 export interface QuickCaptureDefaults {
@@ -353,6 +358,7 @@ export interface QuickCaptureDefaults {
   recordType?: RecordType;
   areaIds?: string[];
   projectId?: string | null;
+  objectiveId?: string | null;
   frontName?: string | null;
   epistemicType?: EpistemicType;
   opportunityMeta?: OpportunityMeta;
@@ -513,6 +519,7 @@ interface AnotaiContextValue {
   dismissToast: (id: string) => void;
   createRecord: (input: CreateRecordInput) => Promise<KnowledgeRecord>;
   updateRecord: (id: string, patch: UpdateRecordPatch, reason?: string) => Promise<void>;
+  reorderRoutineTask: (id: string, direction: 'up' | 'down', orderedIds: string[]) => Promise<void>;
   restoreRecordVersion: (recordId: string, versionId: string) => Promise<void>;
   archiveRecord: (id: string, archived: boolean) => Promise<void>;
   deleteRecord: (id: string) => Promise<void>;
@@ -537,6 +544,7 @@ interface AnotaiContextValue {
     id: string,
     patch: Partial<CreateHabitInput> & { paused?: boolean; archived?: boolean }
   ) => Promise<void>;
+  reorderHabit: (id: string, direction: 'up' | 'down') => Promise<void>;
   deleteHabit: (id: string) => Promise<void>;
   toggleHabitLog: (habitId: string, dateYmd: string, note?: string) => Promise<void>;
   createRule: (rule: Omit<AutoRule, 'id' | 'createdAt'>) => Promise<AutoRule>;
@@ -880,11 +888,95 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         Promise.all(data.conflicts.map((c) => hydrateConflictFromStorage(c, null))),
       ]);
       if (!active) return;
+      // Auto-migrate legacy ProjectMilestones into project KnowledgeRecord tasks
+      let finalRecords = hydratedRecords;
+      let finalSyncQueue = data.syncQueue;
+      if (data.milestones.length > 0) {
+        const nowIso = new Date().toISOString();
+        const existingRecIds = new Set(hydratedRecords.map((r) => r.id));
+        const deletedTaskIds = new Set(
+          data.syncQueue
+            .filter((q) => q.entityType === 'record' && q.operation === 'delete')
+            .map((q) => q.entityId)
+        );
+        const migratedTasks: KnowledgeRecord[] = [];
+        const newQueueItems: SyncQueueItem[] = [];
+        const projMap = new Map(data.projects.map((p) => [p.id, p]));
+
+        for (const ms of data.milestones) {
+          const taskId = `task_ms_${ms.id}`;
+          if (!existingRecIds.has(taskId) && !deletedTaskIds.has(taskId)) {
+            const proj = projMap.get(ms.projectId);
+            const taskRec: KnowledgeRecord = {
+              id: taskId,
+              recordType: 'tarefa',
+              title: ms.title,
+              content: ms.description ?? '',
+              areaIds: proj?.areaIds ? [...proj.areaIds] : [],
+              projectId: ms.projectId,
+              objectiveId: null,
+              frontName: ms.frontName ?? null,
+              status: ms.completed ? 'concluido' : 'ativo',
+              epistemicType: 'nao_definido',
+              privacyLevel: 'pessoal',
+              tags: [],
+              sourceUrl: '',
+              sourceLabel: '',
+              attachments: [],
+              linkedRecordIds: [],
+              isFlexible: true,
+              scheduledDate: ms.targetDate ?? null,
+              scheduledTime: null,
+              startDate: null,
+              endDate: null,
+              dueDate: ms.targetDate ?? null,
+              order: typeof ms.order === 'number' ? ms.order : null,
+              deviceId: data.deviceId,
+              version: 1,
+              createdAt: ms.createdAt || nowIso,
+              updatedAt: ms.updatedAt || nowIso,
+              archivedAt: null,
+            };
+            migratedTasks.push(taskRec);
+            newQueueItems.push({
+              id: createId('sq'),
+              entityType: 'record',
+              entityId: taskId,
+              operation: 'create',
+              baseVersion: 0,
+              queuedAt: nowIso,
+              deviceId: data.deviceId,
+              summary: `Migrado de etapa: ${ms.title.slice(0, 36)}`,
+            });
+          }
+          const delMsQueue: SyncQueueItem = {
+            id: createId('sq'),
+            entityType: 'milestone',
+            entityId: ms.id,
+            operation: 'delete',
+            baseVersion: 1,
+            queuedAt: nowIso,
+            deviceId: data.deviceId,
+            summary: `Etapa migrada para tarefa: ${ms.title.slice(0, 32)}`,
+          };
+          newQueueItems.push(delMsQueue);
+          await localRepo.deleteMilestone(ms.id, delMsQueue);
+        }
+
+        if (migratedTasks.length > 0) {
+          await localRepo.saveRecordsBatch(migratedTasks, newQueueItems.filter((q) => q.entityType === 'record'));
+          finalRecords = [...migratedTasks, ...hydratedRecords].sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          );
+        }
+        finalSyncQueue = [...newQueueItems, ...data.syncQueue];
+      }
+
       setAreas(data.areas);
       setObjectives(data.objectives);
       setProjects(data.projects);
-      setMilestones(data.milestones);
-      setRecords(hydratedRecords);
+      setMilestones([]);
+      setRecords(finalRecords);
       setVersions(hydratedVersions);
       setHabits(data.habits);
       setHabitLogs(data.habitLogs);
@@ -895,7 +987,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setFinanceSnapshots(data.financeSnapshots);
       setFinanceHookConfig(data.financeHookConfig);
       setAiAutonomyLevelState(data.aiAutonomyLevel);
-      setSyncQueue(data.syncQueue);
+      setSyncQueue(finalSyncQueue);
       setConflicts(hydratedConflicts);
       setDashboardConfig(data.dashboardConfig);
       setAlertPreferences(data.alertPreferences);
@@ -1572,6 +1664,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         content: (input.content ?? '').trim(),
         areaIds: input.areaIds ?? [],
         projectId: input.projectId ?? null,
+        objectiveId: input.objectiveId ?? null,
         frontName: input.frontName ?? null,
         status:
           input.status ??
@@ -1594,6 +1687,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         startDate,
         endDate,
         dueDate: input.dueDate ?? null,
+        order: input.order ?? null,
         deviceId,
         version: 1,
         createdAt: now,
@@ -1720,6 +1814,63 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       await localRepo.saveRecord(sealedForDisk, queueItem, sealedSnapshot);
     },
     [records, deviceId, notify]
+  );
+
+  const reorderRoutineTask = useCallback(
+    async (id: string, direction: 'up' | 'down', orderedIds: string[]): Promise<void> => {
+      const idx = orderedIds.indexOf(id);
+      if (idx === -1) return;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= orderedIds.length) return;
+
+      const reorderedIds = [...orderedIds];
+      const temp = reorderedIds[idx];
+      reorderedIds[idx] = reorderedIds[swapIdx];
+      reorderedIds[swapIdx] = temp;
+
+      const now = new Date().toISOString();
+      const dek = vaultDekRef.current;
+      const recordById = new Map(records.map((r) => [r.id, r]));
+
+      const updatedInMemory: KnowledgeRecord[] = [];
+      const queueItems: SyncQueueItem[] = [];
+
+      for (let i = 0; i < reorderedIds.length; i += 1) {
+        const rec = recordById.get(reorderedIds[i]);
+        if (!rec || rec.isLocked) continue;
+        const nextOrder = i + 1;
+        if (rec.order === nextOrder && rec.id !== id && rec.id !== reorderedIds[idx]) continue;
+        const nextRec: KnowledgeRecord = {
+          ...rec,
+          order: nextOrder,
+          deviceId,
+          version: rec.version + 1,
+          updatedAt: now,
+        };
+        updatedInMemory.push(nextRec);
+        queueItems.push({
+          id: createId('sq'),
+          entityType: 'record',
+          entityId: nextRec.id,
+          operation: 'update',
+          baseVersion: rec.version,
+          queuedAt: now,
+          deviceId,
+          summary: `Ordem atualizada: ${nextRec.title.slice(0, 36)}`,
+        });
+      }
+
+      if (updatedInMemory.length === 0) return;
+
+      const sealedForDisk = await Promise.all(
+        updatedInMemory.map((r) => sealRecordForStorage(r, dek))
+      );
+      const updatedMap = new Map(updatedInMemory.map((r) => [r.id, r]));
+      setRecords((prev) => prev.map((r) => updatedMap.get(r.id) ?? r));
+      setSyncQueue((prev) => [...queueItems, ...prev]);
+      await localRepo.saveRecordsBatch(sealedForDisk, queueItems);
+    },
+    [records, deviceId]
   );
 
   const restoreRecordVersion = useCallback(
@@ -2299,6 +2450,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           : input.cadence === 'dias_especificos'
             ? Math.max(1, normalizedDays?.length ?? 1)
             : Math.max(1, Math.min(7, Math.round(input.targetPerWeek)));
+      const maxOrder = habits.reduce((acc, h) => Math.max(acc, h.order ?? 0), 0);
       const habit: Habit = {
         id: createId('hab'),
         name: input.name.trim(),
@@ -2310,6 +2462,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         preferredPeriod: input.preferredPeriod,
         paused: false,
         archived: false,
+        order: input.order ?? maxOrder + 1,
         createdAt: now,
         updatedAt: now,
       };
@@ -2327,7 +2480,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       notify(`Hábito "${habit.name}" criado.`, 'ok');
       return habit;
     },
-    [notify]
+    [habits, notify]
   );
 
   const updateHabit = useCallback(
@@ -2373,6 +2526,46 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       await localRepo.saveHabit(updated, queueItem);
     },
     [habits]
+  );
+
+  const reorderHabit = useCallback(
+    async (id: string, direction: 'up' | 'down'): Promise<void> => {
+      const sorted = [...habits].sort(
+        (a, b) =>
+          (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+          a.createdAt.localeCompare(b.createdAt)
+      );
+      const activeList = sorted.filter((h) => !h.archived);
+      const idx = activeList.findIndex((h) => h.id === id);
+      if (idx === -1) return;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= activeList.length) return;
+
+      const temp = activeList[idx];
+      activeList[idx] = activeList[swapIdx];
+      activeList[swapIdx] = temp;
+
+      const now = new Date().toISOString();
+      const updatedActive = activeList.map((h, i) => ({
+        ...h,
+        order: i + 1,
+        updatedAt: now,
+      }));
+      const archivedList = sorted.filter((h) => h.archived);
+      const queueItems: SyncQueueItem[] = updatedActive.map((h) => ({
+        id: createId('sq'),
+        entityType: 'habit',
+        entityId: h.id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+      }));
+      setHabits([...updatedActive, ...archivedList]);
+      setSyncQueue((prev) => [...queueItems, ...prev]);
+      await localRepo.saveHabitsBatch(updatedActive, queueItems);
+    },
+    [habits, deviceId]
   );
 
   const deleteHabit = useCallback(
@@ -3275,10 +3468,23 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         }
         return s;
       };
+      const deletedIdsForType = (type: SyncQueueItem['entityType']): Set<string> => {
+        const s = new Set<string>();
+        if (!isCloudSync) return s;
+        for (const item of syncQueue) {
+          if (item.entityType === type && item.operation === 'delete') s.add(item.entityId);
+        }
+        return s;
+      };
+
+      const deletedRecordIds = deletedIdsForType('record');
+      const incomingRecordsForMerge = isCloudSync
+        ? hydratedIncoming.filter((r) => !deletedRecordIds.has(r.id))
+        : hydratedIncoming;
 
       if (isCloudSync) {
         for (const item of syncQueue) {
-          if (item.entityType === 'record') {
+          if (item.entityType === 'record' && item.operation !== 'delete') {
             dirtyRecordIds.add(item.entityId);
             const existingBase = dirtyBaseVersions.get(item.entityId);
             if (existingBase === undefined || item.baseVersion < existingBase) {
@@ -3290,7 +3496,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
       const report = detectRecordConflicts(
         records,
-        hydratedIncoming,
+        incomingRecordsForMerge,
         sourceLabel,
         nowIso,
         isCloudSync
@@ -3338,9 +3544,20 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       let addedOther = 0;
 
       // Secondary entities: timestamp-safe merge in cloud mode; non-destructive additive merge in backup mode
+      const deletedAreaIds = deletedIdsForType('area');
+      const deletedObjectiveIds = deletedIdsForType('objective');
+      const deletedProjectIds = deletedIdsForType('project');
+      const deletedMilestoneIds = deletedIdsForType('milestone');
+      const deletedHabitIds = deletedIdsForType('habit');
+      const deletedHabitLogIds = deletedIdsForType('habit_log');
+      const deletedExternalRefIds = deletedIdsForType('external_ref');
+      const deletedRadarIds = deletedIdsForType('radar_item');
+      const deletedReviewIds = deletedIdsForType('review');
+      const deletedFinanceIds = deletedIdsForType('finance_snapshot');
+
       const areaMerge = planTimestampEntityMerge(
         areas,
-        payload.areas,
+        payload.areas.filter((a) => !deletedAreaIds.has(a.id)),
         (a, b) =>
           a.name === b.name &&
           a.description === b.description &&
@@ -3365,7 +3582,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
       const objMerge = planTimestampEntityMerge(
         objectives,
-        payload.objectives ?? [],
+        (payload.objectives ?? []).filter((o) => !deletedObjectiveIds.has(o.id)),
         (a, b) =>
           a.title === b.title &&
           a.purpose === b.purpose &&
@@ -3407,7 +3624,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
       const projMerge = planTimestampEntityMerge(
         projects,
-        payload.projects,
+        payload.projects.filter((p) => !deletedProjectIds.has(p.id)),
         (a, b) =>
           a.name === b.name &&
           a.purpose === b.purpose &&
@@ -3443,33 +3660,92 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         setProjects((prev) => [...prev.map((p) => updMap.get(p.id) ?? p), ...projMerge.toAdd]);
       }
 
-      const msMerge = planTimestampEntityMerge(
-        milestones,
-        payload.milestones ?? [],
-        (a, b) =>
-          a.title === b.title &&
-          a.completed === b.completed &&
-          a.targetDate === b.targetDate &&
-          a.order === b.order,
-        isCloudSync
-          ? { dirtyIds: dirtyIdsForType('milestone'), lastSyncedAt: cloudContext?.lastSyncedAt }
-          : undefined
-      );
-      msMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
-      if (msMerge.toAdd.length > 0 || msMerge.toUpdate.length > 0) {
-        addedOther += msMerge.toAdd.length + msMerge.toUpdate.length;
-        const updMap = new Map(msMerge.toUpdate.map((m) => [m.id, m]));
-        setMilestones((prev) =>
-          [...prev.map((m) => updMap.get(m.id) ?? m), ...msMerge.toAdd].sort(
-            (a, b) => a.order - b.order
-          )
-        );
-        await localRepo.saveMilestonesBatch([...msMerge.toAdd, ...msMerge.toUpdate]);
+      const incomingMilestones = (payload.milestones ?? []).filter((m) => !deletedMilestoneIds.has(m.id));
+      const migratedMsTasks: KnowledgeRecord[] = [];
+      if (incomingMilestones.length > 0) {
+        const existingOrIncomingIds = new Set([
+          ...records.map((r) => r.id),
+          ...report.toAdd.map((r) => r.id),
+        ]);
+        const allKnownProjects = [...projects, ...projMerge.toAdd];
+        for (const ms of incomingMilestones) {
+          const taskId = `task_ms_${ms.id}`;
+          if (!existingOrIncomingIds.has(taskId) && !deletedRecordIds.has(taskId)) {
+            const proj = allKnownProjects.find((p) => p.id === ms.projectId);
+            migratedMsTasks.push({
+              id: taskId,
+              recordType: 'tarefa',
+              title: ms.title,
+              content: ms.description ?? '',
+              areaIds: proj?.areaIds ? [...proj.areaIds] : [],
+              projectId: ms.projectId,
+              objectiveId: null,
+              frontName: ms.frontName ?? null,
+              status: ms.completed ? 'concluido' : 'ativo',
+              epistemicType: 'nao_definido',
+              privacyLevel: 'pessoal',
+              tags: [],
+              sourceUrl: '',
+              sourceLabel: '',
+              attachments: [],
+              linkedRecordIds: [],
+              isFlexible: true,
+              scheduledDate: ms.targetDate ?? null,
+              scheduledTime: null,
+              startDate: null,
+              endDate: null,
+              dueDate: ms.targetDate ?? null,
+              order: typeof ms.order === 'number' ? ms.order : null,
+              deviceId,
+              version: 1,
+              createdAt: ms.createdAt || nowIso,
+              updatedAt: ms.updatedAt || nowIso,
+              archivedAt: null,
+            });
+            existingOrIncomingIds.add(taskId);
+          }
+          if (isCloudSync) {
+            const delQ: SyncQueueItem = {
+              id: createId('sq'),
+              entityType: 'milestone',
+              entityId: ms.id,
+              operation: 'delete',
+              baseVersion: 1,
+              queuedAt: nowIso,
+              deviceId,
+            };
+            await localRepo.deleteMilestone(ms.id, delQ);
+          }
+        }
+        if (migratedMsTasks.length > 0) {
+          const sealedMigrated = await Promise.all(
+            migratedMsTasks.map((r) => sealRecordForStorage(r, dek))
+          );
+          const taskQ: SyncQueueItem[] = isCloudSync
+            ? migratedMsTasks.map((r) => ({
+                id: createId('sq'),
+                entityType: 'record',
+                entityId: r.id,
+                operation: 'create',
+                baseVersion: 0,
+                queuedAt: nowIso,
+                deviceId,
+              }))
+            : [];
+          await localRepo.saveRecordsBatch(sealedMigrated, taskQ);
+          setRecords((prev) =>
+            [...migratedMsTasks, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          );
+          if (taskQ.length > 0) {
+            setSyncQueue((prev) => [...taskQ, ...prev]);
+          }
+          addedOther += migratedMsTasks.length;
+        }
       }
 
       const habMerge = planTimestampEntityMerge(
         habits,
-        payload.habits ?? [],
+        (payload.habits ?? []).filter((h) => !deletedHabitIds.has(h.id)),
         (a, b) =>
           a.name === b.name &&
           a.cadence === b.cadence &&
@@ -3477,7 +3753,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           JSON.stringify(normalizeHabitDaysOfWeek(a.daysOfWeek)) ===
             JSON.stringify(normalizeHabitDaysOfWeek(b.daysOfWeek)) &&
           a.paused === b.paused &&
-          a.archived === b.archived,
+          a.archived === b.archived &&
+          (a.order ?? null) === (b.order ?? null),
         isCloudSync
           ? { dirtyIds: dirtyIdsForType('habit'), lastSyncedAt: cloudContext?.lastSyncedAt }
           : undefined
@@ -3503,11 +3780,19 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }
       if (habMerge.toAdd.length > 0 || habMerge.toUpdate.length > 0) {
         const updMap = new Map(habMerge.toUpdate.map((h) => [h.id, h]));
-        setHabits((prev) => [...prev.map((h) => updMap.get(h.id) ?? h), ...habMerge.toAdd]);
+        setHabits((prev) =>
+          [...prev.map((h) => updMap.get(h.id) ?? h), ...habMerge.toAdd].sort(
+            (a, b) =>
+              (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+              a.createdAt.localeCompare(b.createdAt)
+          )
+        );
       }
 
       const logIdsSet = new Set(habitLogs.map((l) => l.id));
-      const newLogs = (payload.habitLogs ?? []).filter((l) => !logIdsSet.has(l.id));
+      const newLogs = (payload.habitLogs ?? []).filter(
+        (l) => !logIdsSet.has(l.id) && !deletedHabitLogIds.has(l.id)
+      );
       for (const log of newLogs) {
         addedOther += 1;
         await localRepo.saveHabitLog(
@@ -3533,7 +3818,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const refIdsSet = new Set(externalRefs.map((r) => r.id));
       const refKeysSet = new Set(externalRefs.map((r) => `${r.provider}:${r.externalId}`));
       const newExternalRefs = (payload.externalRefs ?? []).filter(
-        (r) => !refIdsSet.has(r.id) && !refKeysSet.has(`${r.provider}:${r.externalId}`)
+        (r) =>
+          !deletedExternalRefIds.has(r.id) &&
+          !refIdsSet.has(r.id) &&
+          !refKeysSet.has(`${r.provider}:${r.externalId}`)
       );
       if (newExternalRefs.length > 0) {
         addedOther += newExternalRefs.length;
@@ -3546,7 +3834,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const radIdsSet = new Set(radarItems.map((r) => r.id));
       const radTitlesSet = new Set(radarItems.map((r) => r.title.trim().toLowerCase()));
       const newRadarItems = (payload.radarItems ?? []).filter(
-        (r) => !radIdsSet.has(r.id) && !radTitlesSet.has(r.title.trim().toLowerCase())
+        (r) =>
+          !deletedRadarIds.has(r.id) &&
+          !radIdsSet.has(r.id) &&
+          !radTitlesSet.has(r.title.trim().toLowerCase())
       );
       if (newRadarItems.length > 0) {
         addedOther += newRadarItems.length;
@@ -3558,7 +3849,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
       const revKeysSet = new Set(reviews.map((r) => `${r.periodType}:${r.periodKey}`));
       const newReviews = (payload.reviews ?? []).filter(
-        (r) => !revKeysSet.has(`${r.periodType}:${r.periodKey}`)
+        (r) => !deletedReviewIds.has(r.id) && !revKeysSet.has(`${r.periodType}:${r.periodKey}`)
       );
       if (newReviews.length > 0) {
         addedOther += newReviews.length;
@@ -3570,7 +3861,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
       const finMonthSet = new Set(financeSnapshots.map((s) => s.monthKey));
       const newFinance = (payload.financeSnapshots ?? []).filter(
-        (s) => !finMonthSet.has(s.monthKey)
+        (s) => !deletedFinanceIds.has(s.id) && !finMonthSet.has(s.monthKey)
       );
       if (newFinance.length > 0) {
         addedOther += newFinance.length;
@@ -3969,6 +4260,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       createRecord,
       updateRecord,
+      reorderRoutineTask,
       restoreRecordVersion,
       archiveRecord,
       deleteRecord,
@@ -3987,6 +4279,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       deleteMilestone,
       createHabit,
       updateHabit,
+      reorderHabit,
       deleteHabit,
       toggleHabitLog,
       createRule,
@@ -4122,6 +4415,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       createRecord,
       updateRecord,
+      reorderRoutineTask,
       restoreRecordVersion,
       archiveRecord,
       deleteRecord,
@@ -4140,6 +4434,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       deleteMilestone,
       createHabit,
       updateHabit,
+      reorderHabit,
       deleteHabit,
       toggleHabitLog,
       createRule,

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GoogleWorkspaceProvider } from './context/GoogleWorkspaceContext';
@@ -8,29 +8,17 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGateView } from './components/AuthGateView';
 import { Layout } from './components/Layout';
 import { RoleGuard } from './components/RoleGuard';
-import { QuickCaptureModal } from './components/QuickCaptureModal';
-import { GlobalSearchModal } from './components/GlobalSearchModal';
-import { RecordDetailDrawer } from './components/RecordDetailDrawer';
-import { VaultModal } from './components/VaultModal';
-import { ConflictResolverModal } from './components/ConflictResolverModal';
-import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { HomeView } from './components/views/HomeView';
-import { InboxView } from './components/views/InboxView';
-import { AreasView } from './components/views/AreasView';
-import { ObjectivesView } from './components/views/ObjectivesView';
-import { ProjectsView } from './components/views/ProjectsView';
-import { RoutineView } from './components/views/RoutineView';
-import { LibraryView } from './components/views/LibraryView';
-import { IntegrationsView } from './components/views/IntegrationsView';
-import { RadarView } from './components/views/RadarView';
-import { SettingsView } from './components/views/SettingsView';
-import { ReviewsView } from './components/views/ReviewsView';
-import { FinanceiroView } from './components/views/FinanceiroView';
+import { InstantCaptureView } from './components/InstantCaptureView';
 import {
   buildRecordInputFromShare,
+  consumePendingDirectText,
   consumePendingQuickExpense,
   consumePendingSharePayload,
+  isInstantCaptureUrl,
+  parseDirectTextCaptureUrl,
   parseShareTargetUrl,
+  stashPendingDirectText,
   stashPendingQuickExpense,
   stashPendingSharePayload,
 } from './utils/shareTarget';
@@ -40,12 +28,82 @@ import {
 } from './modules/financeiro/utils/quickGastoParser';
 import { getRouterBasename, stripAppBase, toAppPath, canAccessModule } from './utils/rbac';
 
+const InboxView = lazy(() =>
+  import('./components/views/InboxView').then((m) => ({ default: m.InboxView }))
+);
+const AreasView = lazy(() =>
+  import('./components/views/AreasView').then((m) => ({ default: m.AreasView }))
+);
+const ObjectivesView = lazy(() =>
+  import('./components/views/ObjectivesView').then((m) => ({ default: m.ObjectivesView }))
+);
+const ProjectsView = lazy(() =>
+  import('./components/views/ProjectsView').then((m) => ({ default: m.ProjectsView }))
+);
+const RoutineView = lazy(() =>
+  import('./components/views/RoutineView').then((m) => ({ default: m.RoutineView }))
+);
+const LibraryView = lazy(() =>
+  import('./components/views/LibraryView').then((m) => ({ default: m.LibraryView }))
+);
+const IntegrationsView = lazy(() =>
+  import('./components/views/IntegrationsView').then((m) => ({ default: m.IntegrationsView }))
+);
+const RadarView = lazy(() =>
+  import('./components/views/RadarView').then((m) => ({ default: m.RadarView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/views/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const ReviewsView = lazy(() =>
+  import('./components/views/ReviewsView').then((m) => ({ default: m.ReviewsView }))
+);
+const FinanceiroView = lazy(() =>
+  import('./components/views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }))
+);
+
+const QuickCaptureModal = lazy(() =>
+  import('./components/QuickCaptureModal').then((m) => ({ default: m.QuickCaptureModal }))
+);
+const GlobalSearchModal = lazy(() =>
+  import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
+);
+const RecordDetailDrawer = lazy(() =>
+  import('./components/RecordDetailDrawer').then((m) => ({ default: m.RecordDetailDrawer }))
+);
+const AiAssistantDrawer = lazy(() =>
+  import('./components/AiAssistantDrawer').then((m) => ({ default: m.AiAssistantDrawer }))
+);
+const ConflictResolverModal = lazy(() =>
+  import('./components/ConflictResolverModal').then((m) => ({ default: m.ConflictResolverModal }))
+);
+const VaultModal = lazy(() =>
+  import('./components/VaultModal').then((m) => ({ default: m.VaultModal }))
+);
+
+function ViewLoadingSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Carregando módulo">
+      <div className="h-9 w-56 animate-pulse rounded-md bg-[var(--surface-subtle)]" />
+      <div className="h-28 w-full animate-pulse rounded-xl bg-[var(--surface-subtle)]" />
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-20 animate-pulse rounded-lg bg-[var(--surface-subtle)]"
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function AnotaiShell() {
   const { firebaseConfigured, authReady, profileReady, user, userProfile, isFinanceOnly } =
     useAuth();
   const { activeModule, setActiveModule, isLoading, createRecord, notify } = useAnotai();
 
-  // Capture incoming Web Share Target & ?gasto= quick-expense params immediately and normalize browser URL
+  // Capture incoming Web Share Target, ?texto=, & ?gasto= params immediately and normalize browser URL
   useEffect(() => {
     const quickExpense = parseQuickExpenseParams(window.location.search);
     if (quickExpense) {
@@ -53,6 +111,14 @@ function AnotaiShell() {
       window.history.replaceState({}, '', toAppPath('/financeiro'));
       return;
     }
+
+    const directText = parseDirectTextCaptureUrl(window.location.search);
+    if (directText) {
+      stashPendingDirectText(directText);
+      window.history.replaceState({}, '', toAppPath('/'));
+      return;
+    }
+
     const parsed = parseShareTargetUrl(
       stripAppBase(window.location.pathname),
       window.location.search
@@ -83,10 +149,31 @@ function AnotaiShell() {
     }
 
     if (!canAccessModule(userProfile, 'entrada')) {
-      // Discard any pending share payload if signed-in account cannot access personal Inbox
+      // Discard any pending share or direct-text payload if signed-in account cannot access personal Inbox
       consumePendingSharePayload();
+      consumePendingDirectText();
       return;
     }
+
+    const directText = consumePendingDirectText();
+    if (directText) {
+      void createRecord({
+        recordType: 'entrada',
+        privacyLevel: 'pessoal',
+        title: '',
+        content: directText,
+        tags: [{ label: 'captura-rapida', dimension: 'origem' }],
+      })
+        .then(() => {
+          setActiveModule('entrada');
+          notify('Anotação salva diretamente na Caixa de Entrada.', 'ok');
+        })
+        .catch(() => {
+          notify('Não foi possível salvar a anotação recebida.', 'alert');
+        });
+      return;
+    }
+
     const pending = consumePendingSharePayload();
     if (!pending) return;
 
@@ -154,44 +241,56 @@ function AnotaiShell() {
 
   const renderContent = () => {
     if (isLoading) {
-      return (
-        <div className="space-y-6" aria-busy="true" aria-label="Carregando base local">
-          <div className="h-9 w-56 animate-pulse rounded-md bg-[var(--surface-subtle)]" />
-          <div className="h-28 w-full animate-pulse rounded-xl bg-[var(--surface-subtle)]" />
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            {[0, 1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className="h-20 animate-pulse rounded-lg bg-[var(--surface-subtle)]"
-              />
-            ))}
-          </div>
-        </div>
-      );
+      return <ViewLoadingSkeleton />;
     }
 
-    return <RoleGuard requiredModule={activeModule}>{renderModuleView()}</RoleGuard>;
+    return (
+      <RoleGuard requiredModule={activeModule}>
+        <Suspense fallback={<ViewLoadingSkeleton />}>{renderModuleView()}</Suspense>
+      </RoleGuard>
+    );
   };
 
   return (
     <Layout>
       {renderContent()}
       {!isFinanceOnly && activeModule !== 'financeiro' && (
-        <>
+        <Suspense fallback={null}>
           <QuickCaptureModal />
           <GlobalSearchModal />
           <RecordDetailDrawer />
           <AiAssistantDrawer />
           <ConflictResolverModal />
-        </>
+        </Suspense>
       )}
-      {hasWorkspaceAccess && !isLoading && <VaultModal />}
+      {hasWorkspaceAccess && !isLoading && (
+        <Suspense fallback={null}>
+          <VaultModal />
+        </Suspense>
+      )}
     </Layout>
   );
 }
 
 export default function App() {
+  const [instantCaptureMode, setInstantCaptureMode] = useState<boolean>(() =>
+    typeof window !== 'undefined' && isInstantCaptureUrl(window.location.search)
+  );
   const routerBasename = getRouterBasename();
+
+  if (instantCaptureMode) {
+    return (
+      <ErrorBoundary>
+        <InstantCaptureView
+          onOpenFullApp={() => {
+            window.history.replaceState({}, '', toAppPath('/'));
+            setInstantCaptureMode(false);
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <BrowserRouter basename={routerBasename || undefined}>

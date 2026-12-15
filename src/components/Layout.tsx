@@ -4,6 +4,7 @@ import {
   CalendarCheck2,
   ClipboardList,
   Cloud,
+  CloudOff,
   Compass,
   FlaskConical,
   FolderKanban,
@@ -108,6 +109,7 @@ export function Layout({ children }: LayoutProps) {
     pendingRadarCount,
     openAiAssistant,
     pendingConflictsCount,
+    syncQueueCount,
     vaultConfigured,
     isVaultUnlocked,
     openVaultModal,
@@ -130,7 +132,7 @@ export function Layout({ children }: LayoutProps) {
     dismissToast,
   } = useAnotai();
   const { firebaseConfigured, isTestMode, user, userProfile, isFinanceOnly } = useAuth();
-  const { syncing, syncNow, signOutSafely } = useCloudSync();
+  const { syncing, syncError, lastSyncedAt, syncNow, signOutSafely } = useCloudSync();
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [featuredEditorOpen, setFeaturedEditorOpen] = useState(false);
@@ -328,6 +330,77 @@ export function Layout({ children }: LayoutProps) {
       </button>
     </div>
   ) : null;
+
+  const showSyncIndicator =
+    firebaseConfigured && !isTestMode && Boolean(user) && userProfile?.role === 'admin';
+
+  const syncChipMeta = (() => {
+    if (!isOnline) {
+      return {
+        className: 'syncchip offline',
+        label: 'Offline',
+        shortLabel: 'Offline',
+        title: 'Sem conexão com a internet. Alterações seguem salvas localmente.',
+        icon: 'offline' as const,
+      };
+    }
+    if (syncing) {
+      return {
+        className: 'syncchip syncing',
+        label: 'Sincronizando...',
+        shortLabel: 'Sync...',
+        title: 'Sincronizando alterações com a nuvem...',
+        icon: 'syncing' as const,
+      };
+    }
+    if (syncError) {
+      return {
+        className: 'syncchip error',
+        label: 'Erro de sync',
+        shortLabel: 'Erro',
+        title: syncError,
+        icon: 'error' as const,
+      };
+    }
+    if (syncQueueCount > 0) {
+      return {
+        className: 'syncchip',
+        label: `${syncQueueCount} ${syncQueueCount === 1 ? 'pendente' : 'pendentes'}`,
+        shortLabel: `${syncQueueCount} pend.`,
+        title: `${syncQueueCount} alteração(ões) aguardando envio para a nuvem.`,
+        icon: 'pending' as const,
+      };
+    }
+    if (lastSyncedAt) {
+      return {
+        className: 'syncchip ok',
+        label: 'Sincronizado',
+        shortLabel: 'Sync',
+        title: 'Tudo sincronizado com a nuvem. Clique para verificar agora.',
+        icon: 'ok' as const,
+      };
+    }
+    return {
+      className: 'syncchip',
+      label: 'Nuvem ativa',
+      shortLabel: 'Nuvem',
+      title: 'Clique para sincronizar com a nuvem.',
+      icon: 'idle' as const,
+    };
+  })();
+
+  const renderSyncChipIcon = (sizeClass = 'h-3 w-3') => {
+    if (syncChipMeta.icon === 'offline') {
+      return <WifiOff className={sizeClass} strokeWidth={1.85} aria-hidden="true" />;
+    }
+    if (syncChipMeta.icon === 'syncing') {
+      return <RefreshCw className={`${sizeClass} animate-spin`} strokeWidth={1.85} aria-hidden="true" />;
+    }
+    if (syncChipMeta.icon === 'error') {
+      return <CloudOff className={sizeClass} strokeWidth={1.85} aria-hidden="true" />;
+    }
+    return <Cloud className={sizeClass} strokeWidth={1.85} aria-hidden="true" />;
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--background)] text-[var(--foreground)]">
@@ -725,11 +798,25 @@ export function Layout({ children }: LayoutProps) {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2.5">
-            {!isOnline && (
-              <span className="flex items-center gap-1.5 text-xs text-[var(--status-warn)] whitespace-nowrap">
-                <WifiOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                Modo offline
-              </span>
+            {showSyncIndicator ? (
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                disabled={syncing || !isOnline}
+                title={syncChipMeta.title}
+                aria-label={`Status da sincronização: ${syncChipMeta.label}`}
+                className={`${syncChipMeta.className} cursor-pointer whitespace-nowrap transition-opacity hover:opacity-85 disabled:cursor-default`}
+              >
+                {renderSyncChipIcon()}
+                <span className="font-mono-tabular">{syncChipMeta.label}</span>
+              </button>
+            ) : (
+              !isOnline && (
+                <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--status-warn)]">
+                  <WifiOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Modo offline
+                </span>
+              )
             )}
             <button
               type="button"
@@ -758,7 +845,7 @@ export function Layout({ children }: LayoutProps) {
 
         {/* Mobile Compact Top Bar (52px) */}
         <header
-          className={`sticky z-20 flex h-[52px] items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 backdrop-blur-sm lg:hidden ${
+          className={`sticky z-20 flex h-[52px] items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 backdrop-blur-sm lg:hidden ${
             isTestMode ? 'top-9' : 'top-0'
           }`}
         >
@@ -769,10 +856,25 @@ export function Layout({ children }: LayoutProps) {
           >
             Anotaí
           </button>
-          <span className="truncate text-xs font-medium text-[var(--muted)]">
+          <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--muted)]">
             {selectedProject?.name ?? selectedArea?.name ?? MODULE_TITLES[activeModule]}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
+            {showSyncIndicator && (
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                disabled={syncing || !isOnline}
+                title={syncChipMeta.title}
+                aria-label={`Status da sincronização: ${syncChipMeta.label}`}
+                className="flex min-h-[44px] items-center px-1"
+              >
+                <span className={`${syncChipMeta.className} font-mono-tabular whitespace-nowrap`}>
+                  {renderSyncChipIcon()}
+                  <span>{syncChipMeta.shortLabel}</span>
+                </span>
+              </button>
+            )}
             {vaultConfigured && (
               <button
                 type="button"
@@ -784,7 +886,7 @@ export function Layout({ children }: LayoutProps) {
                   }
                 }}
                 aria-label={isVaultUnlocked ? 'Trancar cofre' : 'Desbloquear cofre'}
-                className="flex h-11 w-10 items-center justify-center rounded-lg text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                className="flex h-11 w-9 items-center justify-center rounded-lg text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
               >
                 {isVaultUnlocked ? (
                   <Unlock className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
@@ -818,7 +920,7 @@ export function Layout({ children }: LayoutProps) {
               type="button"
               onClick={toggleTheme}
               aria-label={resolvedTheme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'}
-              className="flex h-11 w-10 items-center justify-center rounded-lg text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+              className="flex h-11 w-9 items-center justify-center rounded-lg text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
             >
               {resolvedTheme === 'dark' ? (
                 <Sun className="h-4 w-4" strokeWidth={1.75} />
@@ -837,6 +939,48 @@ export function Layout({ children }: LayoutProps) {
           >
             <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
             <span>Sem conexão — trabalhando offline com salvamento local no dispositivo.</span>
+          </div>
+        )}
+
+        {/* Discrete sync alert/pending banner when online */}
+        {showSyncIndicator && isOnline && (syncError || syncQueueCount > 0) && (
+          <div
+            role={syncError ? 'alert' : 'status'}
+            className={`flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-1.5 text-xs sm:px-6 lg:px-8 ${
+              syncError
+                ? 'bg-[var(--status-alert-soft)] text-[var(--status-alert)]'
+                : 'bg-[var(--status-warn-soft)] text-[var(--status-warn)]'
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {syncError ? (
+                <CloudOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              ) : (
+                <Cloud className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              )}
+              <span className="truncate">
+                {syncError ||
+                  `${syncQueueCount} ${syncQueueCount === 1 ? 'alteração pendente' : 'alterações pendentes'} de envio para a nuvem.`}
+              </span>
+            </span>
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void syncNow()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-current/25 bg-[var(--surface)]/85 px-2.5 py-0.5 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface)] disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`}
+                strokeWidth={1.75}
+              />
+              <span>
+                {syncing
+                  ? 'Sincronizando...'
+                  : syncError
+                    ? 'Tentar novamente'
+                    : 'Sincronizar agora'}
+              </span>
+            </button>
           </div>
         )}
 

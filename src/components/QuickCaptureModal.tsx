@@ -69,6 +69,7 @@ export function QuickCaptureModal() {
     captureDefaults,
     closeQuickCapture,
     areas,
+    objectives,
     projects,
     records,
     rules,
@@ -92,6 +93,7 @@ export function QuickCaptureModal() {
   const [sourceLabel, setSourceLabel] = useState('');
   const [recordType, setRecordType] = useState<RecordType>('entrada');
   const [areaId, setAreaId] = useState<string>('');
+  const [objectiveId, setObjectiveId] = useState<string>('');
   const [projectId, setProjectId] = useState<string>('');
   const [frontName, setFrontName] = useState<string>('');
   const [privacyLevel, setPrivacyLevel] = useState<PrivacyLevel>('pessoal');
@@ -149,6 +151,7 @@ export function QuickCaptureModal() {
         : 'entrada';
     setRecordType(normalizedDefaultType);
     setAreaId(captureDefaults?.areaIds?.[0] ?? '');
+    setObjectiveId(captureDefaults?.objectiveId ?? '');
     setProjectId(captureDefaults?.projectId ?? '');
     setFrontName(captureDefaults?.frontName ?? '');
     setPrivacyLevel('pessoal');
@@ -189,6 +192,7 @@ export function QuickCaptureModal() {
     setShowDetails(
       Boolean(
         captureDefaults?.projectId ||
+          captureDefaults?.objectiveId ||
           captureDefaults?.areaIds?.length ||
           captureDefaults?.opportunityMeta ||
           (normalizedDefaultType !== 'entrada' && normalizedDefaultType !== 'tarefa')
@@ -355,6 +359,9 @@ export function QuickCaptureModal() {
         updatedAt: nowIso,
       };
       await localRepo.saveFinanceInboxItem(inboxItem);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('anotai:finance-inbox-updated'));
+      }
       if (!isTestMode && user?.uid) {
         void upsertFinanceInboxItemFirestore(user.uid, inboxItem, false).catch(() => {
           // Non-blocking: item remains safely queued/stored in IndexedDB fin_inbox
@@ -420,6 +427,7 @@ export function QuickCaptureModal() {
           : attachments[0].name,
       content,
       areaIds: areaId ? [areaId] : [],
+      objectiveId: objectiveId || null,
       projectId: projectId || null,
       frontName: frontName || null,
       epistemicType: 'nao_definido',
@@ -1039,6 +1047,27 @@ export function QuickCaptureModal() {
                         {p.name}
                       </option>
                     ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="qc-objective" className="mb-1 block text-xs text-[var(--muted)]">
+                    Objetivo vinculado
+                  </label>
+                  <select
+                    id="qc-objective"
+                    value={objectiveId}
+                    onChange={(e) => setObjectiveId(e.target.value)}
+                    className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base text-[var(--foreground)] sm:text-sm"
+                  >
+                    <option value="">Nenhum objetivo</option>
+                    {objectives
+                      .filter((o) => o.status !== 'arquivado')
+                      .map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.title}
+                        </option>
+                      ))}
                   </select>
                 </div>
 

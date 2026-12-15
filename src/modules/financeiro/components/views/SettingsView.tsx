@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { GoogleCalendarSelector } from '../../../../components/GoogleCalendarSelector';
 import { useAnotai } from '../../../../context/AnotaiContext';
+import { useGoogleWorkspace } from '../../../../context/GoogleWorkspaceContext';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
 import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
 import {
@@ -128,6 +129,11 @@ export const SettingsView: React.FC = () => {
     lockVault,
     syncEncryptedGeminiKey,
   } = useAnotai();
+  const {
+    silentRefreshBlocked,
+    silentRefreshLoading,
+    hasWorkspaceSession,
+  } = useGoogleWorkspace();
   const geminiKey = useGeminiKeyStatus(user.uid);
   const [geminiDraft, setGeminiDraft] = useState(geminiKey.deviceKey);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
@@ -1706,7 +1712,7 @@ export const SettingsView: React.FC = () => {
                   <LogOut size={13} />
                   <span>Desconectar Google</span>
                 </button>
-              ) : (
+              ) : !hasWorkspaceSession || silentRefreshBlocked ? (
                 <button
                   type="button"
                   disabled={googleAuthLoading}
@@ -1714,8 +1720,13 @@ export const SettingsView: React.FC = () => {
                   className="btn btn-primary btn--sm"
                 >
                   {googleAuthLoading ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}
-                  <span>{googleRememberedEmail ? 'Reconectar Google' : 'Conectar Google'}</span>
+                  <span>{hasWorkspaceSession ? 'Reconectar Google' : 'Conectar Google'}</span>
                 </button>
+              ) : (
+                <span className="btn btn-secondary btn--sm opacity-75">
+                  <Loader2 size={13} className={silentRefreshLoading ? 'animate-spin' : ''} />
+                  <span>{silentRefreshLoading ? 'Renovando sessão...' : 'Sessão em espera'}</span>
+                </span>
               )}
             </div>
 
@@ -1724,14 +1735,16 @@ export const SettingsView: React.FC = () => {
                 <span className="inline-flex items-center gap-1.5 font-medium text-[var(--status-ok)]">
                   <ShieldCheck size={14} />
                   <span>
-                    Conectado como {googleUser.email || googleUser.displayName} · token somente em memória
+                    Conectado como {googleUser.email || googleUser.displayName} · sessão contínua com renovação automática
                   </span>
                 </span>
               ) : (
                 <span className="text-[var(--muted)]">
-                  {googleRememberedEmail
-                    ? `Sessão pausada (${googleRememberedEmail}) · reconecte quando precisar ler ou enviar ao Drive/Agenda.`
-                    : 'Nenhuma conta Google conectada nesta aba.'}
+                  {hasWorkspaceSession && silentRefreshBlocked
+                    ? `O navegador bloqueou a renovação automática (${googleRememberedEmail || 'conta Google'}). Reconecte manualmente.`
+                    : hasWorkspaceSession && googleRememberedEmail
+                      ? `Renovação automática pendente (${googleRememberedEmail}).`
+                      : 'Nenhuma conta Google conectada nesta aba.'}
                 </span>
               )}
               {configs.interface.workspaceMeta?.lastDriveBackupAt && (

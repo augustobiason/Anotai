@@ -257,6 +257,7 @@ export interface Habit {
   preferredPeriod: 'manha' | 'tarde' | 'noite' | 'qualquer';
   paused: boolean;
   archived: boolean;
+  order?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -309,6 +310,7 @@ export interface KnowledgeRecord {
   content: string;
   areaIds: string[];
   projectId: string | null;
+  objectiveId?: string | null;
   frontName: string | null;
   status: 'ativo' | 'concluido' | 'aguardando' | 'arquivado';
   epistemicType: EpistemicType;
@@ -329,6 +331,7 @@ export interface KnowledgeRecord {
   startDate?: string | null; // YYYY-MM-DD
   endDate?: string | null; // YYYY-MM-DD
   dueDate?: string | null; // YYYY-MM-DD
+  order?: number | null;
   deviceId?: string;
   version: number;
   createdAt: string;

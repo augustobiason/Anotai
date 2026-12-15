@@ -228,7 +228,7 @@ test('computeReviewMetrics consolidates period records, milestones, habits, and 
   assert.equal(m.createdRecords, 2);
   assert.equal(m.inboxCreated, 1);
   assert.equal(m.inboxPendingNow, 1);
-  assert.equal(m.milestonesCompleted, 1);
+  assert.equal(m.milestonesCompleted, 2);
   assert.equal(m.activeProjectsTouched, 1);
   assert.equal(m.activeProjectsTotal, 2);
   assert.equal(m.decisionsLogged, 0);

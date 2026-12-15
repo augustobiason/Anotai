@@ -33,14 +33,16 @@ test('financeiro tips enforce admin vs finance_only isolation', () => {
   const adminTips = getAllTipsForModule('financeiro', 'admin');
   const financeOnlyTips = getAllTipsForModule('financeiro', 'finance_only');
 
-  assert.equal(adminTips.length, 4);
+  assert.equal(adminTips.length, 6);
   assert.ok(adminTips.some((t) => t.id === 'financeiro-fechamento-revisoes'));
 
-  assert.equal(financeOnlyTips.length, 3);
+  assert.equal(financeOnlyTips.length, 5);
   assert.ok(!financeOnlyTips.some((t) => t.id === 'financeiro-fechamento-revisoes'));
   assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-escopo'));
   assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-lancamento-contas'));
+  assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-compras-listas'));
   assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-regras-tags'));
+  assert.ok(financeOnlyTips.some((t) => t.id === 'financeiro-ia-extrato'));
 });
 
 test('stepTipIndex wraps cleanly forward, backward, and on empty lists', () => {

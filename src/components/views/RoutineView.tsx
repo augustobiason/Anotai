@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Calendar,
   Check,
   Clock,
@@ -48,9 +50,11 @@ export function RoutineView() {
     openIntegrations,
     createRecord,
     updateRecord,
+    reorderRoutineTask,
     setOpenRecordId,
     createHabit,
     updateHabit,
+    reorderHabit,
     deleteHabit,
     toggleHabitLog,
     notify,
@@ -129,7 +133,14 @@ export function RoutineView() {
   }, [records, actionStatus, actionArea, actionProject]);
 
   const activeHabits = useMemo(
-    () => habits.filter((h) => !h.archived && (showPausedHabits || !h.paused)),
+    () =>
+      habits
+        .filter((h) => !h.archived && (showPausedHabits || !h.paused))
+        .sort(
+          (a, b) =>
+            (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+            a.createdAt.localeCompare(b.createdAt)
+        ),
     [habits, showPausedHabits]
   );
 
@@ -278,19 +289,29 @@ export function RoutineView() {
     } else if (rec.scheduledTime) {
       parts.push(rec.scheduledTime);
     }
+    const areaLabels = rec.areaIds
+      .map((id) => areaById.get(id))
+      .filter((name): name is string => Boolean(name));
+    if (areaLabels.length > 0) {
+      parts.push(areaLabels.join(', '));
+    }
     if (rec.projectId && projectById.get(rec.projectId)) {
       parts.push(projectById.get(rec.projectId)!);
-    } else if (rec.areaIds[0] && areaById.get(rec.areaIds[0])) {
-      parts.push(areaById.get(rec.areaIds[0])!);
     }
     return parts.join(' · ');
   };
 
   const scheduledHabitsToday = useMemo(
     () =>
-      habits.filter(
-        (h) => !h.archived && !h.paused && isHabitScheduledOnYmd(h, todayYmd)
-      ),
+      habits
+        .filter(
+          (h) => !h.archived && !h.paused && isHabitScheduledOnYmd(h, todayYmd)
+        )
+        .sort(
+          (a, b) =>
+            (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+            a.createdAt.localeCompare(b.createdAt)
+        ),
     [habits, todayYmd]
   );
 
@@ -553,8 +574,9 @@ export function RoutineView() {
                 </p>
               ) : (
                 <ul className="divide-y divide-[var(--border)]">
-                  {partition.fixedToday.map((rec) => {
+                  {partition.fixedToday.map((rec, idx) => {
                     const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                    const fixedIds = partition.fixedToday.map((item) => item.id);
                     return (
                       <li key={rec.id} className="flex items-start gap-3 py-3.5">
                         <button
@@ -572,11 +594,35 @@ export function RoutineView() {
                             >
                               {rec.title}
                             </button>
-                            {rec.scheduledTime && (
-                              <span className="font-mono-tabular shrink-0 text-xs font-medium text-[var(--accent)]">
-                                {rec.scheduledTime}
-                              </span>
-                            )}
+                            <div className="flex shrink-0 items-center gap-1">
+                              {rec.scheduledTime && (
+                                <span className="font-mono-tabular mr-1 text-xs font-medium text-[var(--accent)]">
+                                  {rec.scheduledTime}
+                                </span>
+                              )}
+                              {partition.fixedToday.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => void reorderRoutineTask(rec.id, 'up', fixedIds)}
+                                    aria-label={`Mover "${rec.title}" para cima`}
+                                    className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === partition.fixedToday.length - 1}
+                                    onClick={() => void reorderRoutineTask(rec.id, 'down', fixedIds)}
+                                    aria-label={`Mover "${rec.title}" para baixo`}
+                                    className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
                           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
                             <span>{renderMetaLine(rec)}</span>
@@ -588,6 +634,14 @@ export function RoutineView() {
                             {calendarLinkedRecordIds.has(rec.id) && (
                               <span className="text-[var(--accent)]">· Calendar</span>
                             )}
+                            {rec.tags.map((t) => (
+                              <span
+                                key={t.label}
+                                className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                              >
+                                #{t.label}
+                              </span>
+                            ))}
                           </p>
                         </div>
                       </li>
@@ -650,14 +704,15 @@ export function RoutineView() {
                   </p>
                 ) : (
                   <ul className="divide-y divide-[var(--border)]">
-                    {partition.flexibleToday.map((rec) => {
+                    {partition.flexibleToday.map((rec, idx) => {
                       const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                      const flexIds = partition.flexibleToday.map((item) => item.id);
                       return (
                         <li
                           key={rec.id}
                           className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-start"
                         >
-                          <div className="flex min-w-0 items-start gap-3">
+                          <div className="flex min-w-0 flex-1 items-start gap-3">
                             <button
                               type="button"
                               onClick={() => void handleToggleDone(rec)}
@@ -679,18 +734,50 @@ export function RoutineView() {
                                     {periodBadge}
                                   </span>
                                 )}
+                                {rec.tags.map((t) => (
+                                  <span
+                                    key={t.label}
+                                    className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                                  >
+                                    #{t.label}
+                                  </span>
+                                ))}
                               </p>
                             </div>
                           </div>
-                          {!periodBadge && (
-                            <button
-                              type="button"
-                              onClick={() => void handleMoveToDate(rec, tomorrowYmd, 'amanhã')}
-                              className="ml-8 self-start text-xs text-[var(--muted)] hover:text-[var(--foreground)] sm:ml-0 sm:shrink-0"
-                            >
-                              Passar para amanhã
-                            </button>
-                          )}
+                          <div className="ml-8 flex shrink-0 items-center gap-2 sm:ml-0">
+                            {!periodBadge && (
+                              <button
+                                type="button"
+                                onClick={() => void handleMoveToDate(rec, tomorrowYmd, 'amanhã')}
+                                className="text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                              >
+                                Passar para amanhã
+                              </button>
+                            )}
+                            {partition.flexibleToday.length > 1 && (
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => void reorderRoutineTask(rec.id, 'up', flexIds)}
+                                  aria-label={`Mover "${rec.title}" para cima`}
+                                  className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === partition.flexibleToday.length - 1}
+                                  onClick={() => void reorderRoutineTask(rec.id, 'down', flexIds)}
+                                  aria-label={`Mover "${rec.title}" para baixo`}
+                                  className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </li>
                       );
                     })}
@@ -789,7 +876,7 @@ export function RoutineView() {
                     </p>
                   ) : (
                     <ul className="divide-y divide-[var(--border)]">
-                      {scheduledHabitsToday.map((habit) => {
+                      {scheduledHabitsToday.map((habit, idx) => {
                         const stats = computeHabitStats(habit, habitLogs, todayYmd);
                         return (
                           <li
@@ -821,9 +908,33 @@ export function RoutineView() {
                                 {habit.name}
                               </span>
                             </button>
-                            <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                              {stats.last7Count}/{stats.last7Target} sem
-                            </span>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                                {stats.last7Count}/{stats.last7Target} sem
+                              </span>
+                              {scheduledHabitsToday.length > 1 && (
+                                <div className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => void reorderHabit(habit.id, 'up')}
+                                    aria-label={`Mover hábito "${habit.name}" para cima`}
+                                    className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === scheduledHabitsToday.length - 1}
+                                    onClick={() => void reorderHabit(habit.id, 'down')}
+                                    aria-label={`Mover hábito "${habit.name}" para baixo`}
+                                    className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </li>
                         );
                       })}
@@ -993,6 +1104,14 @@ export function RoutineView() {
                               {periodBadge}
                             </span>
                           )}
+                          {rec.tags.map((t) => (
+                            <span
+                              key={t.label}
+                              className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                            >
+                              #{t.label}
+                            </span>
+                          ))}
                         </p>
                       </div>
                     </div>
@@ -1051,7 +1170,7 @@ export function RoutineView() {
             </div>
           ) : (
             <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)]">
-              {activeHabits.map((habit) => {
+              {activeHabits.map((habit, idx) => {
                 const stats = computeHabitStats(habit, habitLogs, todayYmd);
                 const areaName = habit.areaId ? areaById.get(habit.areaId) : null;
 
@@ -1076,6 +1195,28 @@ export function RoutineView() {
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
+                        {activeHabits.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => void reorderHabit(habit.id, 'up')}
+                              aria-label={`Mover hábito "${habit.name}" para cima`}
+                              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === activeHabits.length - 1}
+                              onClick={() => void reorderHabit(habit.id, 'down')}
+                              aria-label={`Mover hábito "${habit.name}" para baixo`}
+                              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() =>

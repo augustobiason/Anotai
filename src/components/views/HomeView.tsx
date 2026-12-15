@@ -42,7 +42,7 @@ import {
   computeHabitStats,
   computeModerateAlerts,
   computeObjectiveProgress,
-  computeProjectMilestoneProgress,
+  computeProjectTaskProgress,
   extractFirstSafeUrl,
   extractUrlHostname,
   formatTaskPeriodBadge,
@@ -302,6 +302,7 @@ export function HomeView() {
   }, [quickText, quickUrl, ignoredDetectedUrl]);
 
   const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
+  const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
   const appendLocalFile = (file: File) => {
     setQuickError('');
@@ -1114,6 +1115,11 @@ export function HomeView() {
                       !rec.isFlexible &&
                       (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
                     const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                    const taskAreas = rec.areaIds
+                      .map((id) => areaById.get(id)?.name)
+                      .filter(Boolean)
+                      .join(', ');
+                    const taskProject = rec.projectId ? projectById.get(rec.projectId)?.name : null;
                     return (
                       <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
                         <div className="flex min-w-0 items-start gap-3">
@@ -1138,12 +1144,24 @@ export function HomeView() {
                               {rec.title}
                             </button>
                             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                              <span>{isFixed ? 'Horário fixo' : 'Tarefa flexível'}</span>
+                              <span>
+                                {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
+                                {taskAreas ? ` · ${taskAreas}` : ''}
+                                {taskProject ? ` · ${taskProject}` : ''}
+                              </span>
                               {periodBadge && (
                                 <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
                                   {periodBadge}
                                 </span>
                               )}
+                              {rec.tags.map((t) => (
+                                <span
+                                  key={t.label}
+                                  className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                                >
+                                  #{t.label}
+                                </span>
+                              ))}
                             </p>
                           </div>
                         </div>
@@ -1332,7 +1350,7 @@ export function HomeView() {
                         r.status !== 'arquivado' &&
                         r.archivedAt === null
                     ).length;
-                    const msProg = computeProjectMilestoneProgress(proj.id, milestones);
+                    const taskProg = computeProjectTaskProgress(proj.id, records);
                     return (
                       <button
                         key={proj.id}
@@ -1359,7 +1377,7 @@ export function HomeView() {
                             {proj.nextAction || 'Não definida'}
                           </span>
                           <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
-                            {msProg.total > 0 ? `${msProg.completed}/${msProg.total} etapas · ` : ''}
+                            {taskProg.total > 0 ? `${taskProg.completed}/${taskProg.total} tarefas · ` : ''}
                             {count} {count === 1 ? 'registro' : 'registros'}
                           </span>
                         </div>
@@ -1398,7 +1416,7 @@ export function HomeView() {
             ) : (
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {activeObjectives.slice(0, 4).map((obj) => {
-                  const prog = computeObjectiveProgress(obj, projects, milestones);
+                  const prog = computeObjectiveProgress(obj, projects, records);
                   return (
                     <button
                       key={obj.id}

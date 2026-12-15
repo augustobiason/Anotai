@@ -57,11 +57,12 @@
       "properties": {
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "recordType": { "type": "string", "enum": ["entrada", "acao", "ideia", "nota", "referencia", "decisao", "oportunidade", "compromisso"] },
+        "recordType": { "type": "string", "enum": ["entrada", "tarefa", "acao", "ideia", "nota", "referencia", "decisao", "oportunidade", "compromisso"] },
         "title": { "type": "string", "maxLength": 500 },
         "content": { "type": "string", "maxLength": 60000 },
         "areaIds": { "type": "array" },
         "projectId": { "type": "string", "maxLength": 128 },
+        "objectiveId": { "type": "string", "maxLength": 128 },
         "frontName": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["ativo", "concluido", "aguardando", "arquivado"] },
         "epistemicType": { "type": "string", "enum": ["nao_definido", "fato", "interpretacao", "opiniao", "hipotese", "proposta"] },
@@ -77,7 +78,10 @@
         "isFlexible": { "type": "boolean" },
         "scheduledDate": { "type": "string", "maxLength": 20 },
         "scheduledTime": { "type": "string", "maxLength": 10 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
         "dueDate": { "type": "string", "maxLength": 20 },
+        "order": { "type": "number" },
         "deviceId": { "type": "string", "maxLength": 128 },
         "version": { "type": "integer" },
         "archivedAt": { "type": "string", "maxLength": 40 },
@@ -86,7 +90,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "id", "recordType", "title", "content", "areaIds", "projectId", "frontName", "status", "epistemicType", "privacyLevel", "isEncrypted", "encryptedPayload", "tags", "sourceUrl", "sourceLabel", "attachments", "linkedRecordIds", "opportunityMeta", "isFlexible", "scheduledDate", "scheduledTime", "dueDate", "deviceId", "version", "archivedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "id", "recordType", "title", "content", "areaIds", "projectId", "objectiveId", "frontName", "status", "epistemicType", "privacyLevel", "isEncrypted", "encryptedPayload", "tags", "sourceUrl", "sourceLabel", "attachments", "linkedRecordIds", "opportunityMeta", "isFlexible", "scheduledDate", "scheduledTime", "startDate", "endDate", "dueDate", "order", "deviceId", "version", "archivedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudArea": {
       "title": "CloudArea",
@@ -193,12 +197,13 @@
         "preferredPeriod": { "type": "string", "enum": ["manha", "tarde", "noite", "qualquer"] },
         "paused": { "type": "boolean" },
         "archived": { "type": "boolean" },
+        "order": { "type": "number" },
         "clientCreatedAt": { "type": "string", "maxLength": 40 },
         "clientUpdatedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "id", "name", "description", "areaId", "cadence", "targetPerWeek", "daysOfWeek", "preferredPeriod", "paused", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "id", "name", "description", "areaId", "cadence", "targetPerWeek", "daysOfWeek", "preferredPeriod", "paused", "archived", "order", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudHabitLog": {
       "title": "CloudHabitLog",
@@ -311,7 +316,7 @@
         "sourceRecordIds": { "type": "array" },
         "areaIds": { "type": "array" },
         "projectId": { "type": "string", "maxLength": 128 },
-        "suggestedRecordType": { "type": "string", "enum": ["acao", "ideia", "nota", "referencia", "decisao", "oportunidade"] },
+        "suggestedRecordType": { "type": "string", "enum": ["tarefa", "acao", "ideia", "nota", "referencia", "decisao", "oportunidade"] },
         "convertedRecordId": { "type": "string", "maxLength": 128 },
         "clientCreatedAt": { "type": "string", "maxLength": 40 },
         "clientUpdatedAt": { "type": "string", "maxLength": 40 },
@@ -613,6 +618,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "listId", "ownerUid", "coupleId", "name", "normalizedName", "categoryId", "categoryName", "isShared", "checked", "checkedByUid", "checkedAt", "addedByUid", "addedByName", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "FinanceInboxItem": {
+      "title": "FinanceInboxItem",
+      "description": "Strictly private quick-captured expense awaiting owner confirmation before entering the official ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "txDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "discarded"] },
+        "linkedRecordId": { "type": "string", "maxLength": 128 },
+        "confirmedTxId": { "type": "integer" },
+        "sharedChoice": { "type": "string", "enum": ["individual", "compartilhado"] },
+        "bank": { "type": "string", "maxLength": 80 },
+        "cat": { "type": "string", "maxLength": 80 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "amount", "description", "txDate", "status", "linkedRecordId", "confirmedTxId", "sharedChoice", "bank", "cat", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -707,6 +735,10 @@
     "/users/{userId}/financeiro/shares/incoming/{shareId}": {
       "schema": { "$ref": "#/entities/FinanceIncomingShare" },
       "description": "Punctual couple split references pending partner review."
+    },
+    "/users/{userId}/financeiro/inbox/items/{itemId}": {
+      "schema": { "$ref": "#/entities/FinanceInboxItem" },
+      "description": "Strictly owner-private quick expense inbox items isolated per userId."
     },
     "/users/{userId}/shopping_categories/{categoryId}": {
       "schema": { "$ref": "#/entities/ShoppingCategory" },

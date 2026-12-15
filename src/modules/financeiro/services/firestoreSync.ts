@@ -760,8 +760,9 @@ export async function upsertFinanceInboxItemFirestore(
         updatedAt: serverTimestamp(),
       });
     } else {
+      const { id: _id, ownerUid: _ownerUid, clientCreatedAt: _cca, ...mutableFields } = payload;
       await updateDoc(ref, {
-        ...payload,
+        ...mutableFields,
         updatedAt: serverTimestamp(),
       });
     }

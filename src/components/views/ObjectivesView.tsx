@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   Compass,
   FolderKanban,
   ListChecks,
@@ -23,6 +24,7 @@ import {
 } from '../../types/anotai';
 import {
   computeObjectiveProgress,
+  isTaskRecordType,
   validateObjectiveInput,
 } from '../../utils/domain';
 import { formatShortDate, toYmd } from '../../utils/format';
@@ -36,13 +38,13 @@ export function ObjectivesView() {
     objectives,
     areas,
     projects,
-    milestones,
     records,
     createObjective,
     updateObjective,
     deleteObjective,
     createProject,
     createRecord,
+    updateRecord,
     openProjectWorkspace,
     setOpenRecordId,
     openQuickCapture,
@@ -53,6 +55,8 @@ export function ObjectivesView() {
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'todos'>('todos');
   const [areaFilter, setAreaFilter] = useState<string>('todas');
   const [oppStatusFilter, setOppStatusFilter] = useState<'todas' | 'aguardando' | 'ativo' | 'concluido'>('todas');
+  const [quickTitleByObj, setQuickTitleByObj] = useState<Record<string, string>>({});
+  const [quickDateByObj, setQuickDateByObj] = useState<Record<string, string>>({});
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingObj, setEditingObj] = useState<Objective | null>(null);
@@ -171,6 +175,25 @@ export function ObjectivesView() {
       scheduledDate: toYmd(),
     });
     notify('Tarefa flexível criada em Tarefas de hoje.', 'ok');
+  };
+
+  const handleQuickAddObjectiveTask = async (e: React.FormEvent, obj: Objective) => {
+    e.preventDefault();
+    const clean = (quickTitleByObj[obj.id] ?? '').trim();
+    if (!clean) return;
+    const schedDate = quickDateByObj[obj.id] || null;
+    await createRecord({
+      recordType: 'tarefa',
+      title: clean,
+      content: '',
+      objectiveId: obj.id,
+      areaIds: obj.areaIds.slice(0, 1),
+      scheduledDate: schedDate,
+      isFlexible: true,
+    });
+    setQuickTitleByObj((prev) => ({ ...prev, [obj.id]: '' }));
+    setQuickDateByObj((prev) => ({ ...prev, [obj.id]: '' }));
+    notify('Tarefa adicionada ao objetivo.', 'ok');
   };
 
   const handleConvertOppToProject = async (opp: KnowledgeRecord) => {
@@ -341,10 +364,24 @@ export function ObjectivesView() {
           ) : (
             <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)]">
               {visibleObjectives.map((obj) => {
-                const prog = computeObjectiveProgress(obj, projects, milestones);
+                const prog = computeObjectiveProgress(obj, projects, records);
                 const linkedProjects = projects.filter(
                   (p) => p.objectiveId === obj.id && p.status !== 'arquivado'
                 );
+                const directTasks = records
+                  .filter(
+                    (r) =>
+                      r.objectiveId === obj.id &&
+                      isTaskRecordType(r.recordType) &&
+                      r.status !== 'arquivado' &&
+                      r.archivedAt === null
+                  )
+                  .sort((a, b) => {
+                    const oa = a.order ?? Number.MAX_SAFE_INTEGER;
+                    const ob = b.order ?? Number.MAX_SAFE_INTEGER;
+                    if (oa !== ob) return oa - ob;
+                    return a.createdAt.localeCompare(b.createdAt);
+                  });
                 const areaNames = obj.areaIds
                   .map((id) => areaById.get(id))
                   .filter(Boolean)
@@ -405,7 +442,7 @@ export function ObjectivesView() {
                         <span className="text-[var(--muted)]">
                           {obj.indicatorLabel ||
                             (prog.source === 'auto'
-                              ? `Calculado por marcos (${prog.completedMilestones} de ${prog.totalMilestones})`
+                              ? `Calculado por tarefas (${prog.completedTasks} de ${prog.totalTasks})`
                               : 'Acompanhamento manual')}
                         </span>
                         <span className="font-mono-tabular shrink-0 font-medium text-[var(--foreground)]">
@@ -425,14 +462,130 @@ export function ObjectivesView() {
                           style={{ width: `${prog.percent}%` }}
                         />
                       </div>
-                      {prog.source === 'auto' && prog.totalMilestones > 0 && (
+                      {prog.source === 'auto' && prog.totalTasks > 0 && (
                         <p className="mt-1 text-[11px] text-[var(--muted-soft)]">
                           <span className="font-mono-tabular">
-                            {prog.completedMilestones}/{prog.totalMilestones}
+                            {prog.completedTasks}/{prog.totalTasks}
                           </span>{' '}
-                          etapas concluídas nos projetos vinculados
+                          tarefas concluídas (diretas e de projetos vinculados)
                         </p>
                       )}
+                    </div>
+
+                    {/* Direct Objective Tasks */}
+                    <div className="mt-4 space-y-2.5 border-t border-[var(--border)] pt-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--foreground)]">
+                          Tarefas diretas ({directTasks.filter((t) => t.status === 'concluido').length}/{directTasks.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openQuickCapture({
+                              recordType: 'tarefa',
+                              objectiveId: obj.id,
+                              areaIds: obj.areaIds.slice(0, 1),
+                            })
+                          }
+                          className="text-xs font-medium text-[var(--accent)] hover:underline"
+                        >
+                          + Detalhada
+                        </button>
+                      </div>
+
+                      {directTasks.length > 0 && (
+                        <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5">
+                          {directTasks.map((task) => {
+                            const done = task.status === 'concluido';
+                            return (
+                              <li
+                                key={task.id}
+                                className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                              >
+                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void updateRecord(
+                                        task.id,
+                                        { status: done ? 'ativo' : 'concluido' },
+                                        done ? 'Tarefa reaberta' : 'Tarefa concluída'
+                                      )
+                                    }
+                                    aria-label={
+                                      done ? `Reabrir "${task.title}"` : `Concluir "${task.title}"`
+                                    }
+                                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                      done
+                                        ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
+                                        : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                                    }`}
+                                  >
+                                    {done && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                                  </button>
+                                  <div className="min-w-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => setOpenRecordId(task.id)}
+                                      className={`text-left text-sm font-medium hover:text-[var(--accent)] ${
+                                        done ? 'text-[var(--muted)] line-through' : 'text-[var(--foreground)]'
+                                      }`}
+                                    >
+                                      {task.title}
+                                    </button>
+                                    {task.tags.length > 0 && (
+                                      <p className="mt-0.5 flex flex-wrap gap-1.5 text-[11px] text-[var(--muted-soft)]">
+                                        {task.tags.map((t) => (
+                                          <span key={t.label}>#{t.label}</span>
+                                        ))}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                {task.scheduledDate && (
+                                  <span className="font-mono-tabular shrink-0 text-[11px] text-[var(--muted-soft)]">
+                                    {formatShortDate(task.scheduledDate)}
+                                  </span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+
+                      <form
+                        onSubmit={(e) => void handleQuickAddObjectiveTask(e, obj)}
+                        className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                      >
+                        <input
+                          type="text"
+                          value={quickTitleByObj[obj.id] ?? ''}
+                          onChange={(e) =>
+                            setQuickTitleByObj((prev) => ({ ...prev, [obj.id]: e.target.value }))
+                          }
+                          placeholder="Adicionar tarefa direta neste objetivo..."
+                          aria-label={`Nova tarefa direta para ${obj.title}`}
+                          className="min-h-[40px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-base sm:text-xs"
+                        />
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="date"
+                            value={quickDateByObj[obj.id] ?? ''}
+                            onChange={(e) =>
+                              setQuickDateByObj((prev) => ({ ...prev, [obj.id]: e.target.value }))
+                            }
+                            aria-label={`Data da tarefa para ${obj.title}`}
+                            className="min-h-[40px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-base sm:text-xs"
+                          />
+                          <button
+                            type="submit"
+                            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Tarefa
+                          </button>
+                        </div>
+                      </form>
                     </div>
 
                     {/* Linked projects */}
@@ -774,7 +927,7 @@ export function ObjectivesView() {
                   onChange={(e) => setProgressMode(e.target.value as 'auto' | 'manual')}
                   className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
                 >
-                  <option value="auto">Automático (pelos marcos dos projetos vinculados)</option>
+                  <option value="auto">Automático (pelas tarefas do objetivo e projetos vinculados)</option>
                   <option value="manual">Manual (ajuste direto de 0% a 100%)</option>
                 </select>
                 {progressMode === 'manual' && (

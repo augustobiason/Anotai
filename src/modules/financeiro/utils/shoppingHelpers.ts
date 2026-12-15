@@ -14,8 +14,7 @@ export const DEFAULT_SHOPPING_LISTS: ReadonlyArray<{
   isShared: boolean;
   sortOrder: number;
 }> = [
-  { id: DEFAULT_SHARED_LIST_ID, name: 'Lista do Casal', isShared: true, sortOrder: 10 },
-  { id: DEFAULT_PRIVATE_LIST_ID, name: 'Minha Lista Privada', isShared: false, sortOrder: 20 },
+  { id: DEFAULT_PRIVATE_LIST_ID, name: 'Minha Lista Privada', isShared: false, sortOrder: 10 },
 ];
 
 export const DEFAULT_SHOPPING_CATEGORIES: ReadonlyArray<{
@@ -134,27 +133,34 @@ export function createDefaultShoppingLists(
 export function mergeListsWithDefaults(
   storedLists: ShoppingList[],
   uid: string,
-  coupleId = ''
+  coupleId = '',
+  deletedListIds: string[] = []
 ): ShoppingList[] {
+  const deletedSet = new Set(deletedListIds);
   const byId = new Map<string, ShoppingList>();
   const defaults = createDefaultShoppingLists(uid, coupleId);
+
   for (const def of defaults) {
-    byId.set(def.id, def);
+    if (!deletedSet.has(def.id)) {
+      byId.set(def.id, def);
+    }
   }
+
   for (const lst of storedLists) {
     if (!lst || !lst.id || !lst.name) continue;
-    const isBuiltIn = defaults.some((d) => d.id === lst.id);
-    if (isBuiltIn) {
-      const def = byId.get(lst.id)!;
+    if (deletedSet.has(lst.id) || lst.archived) continue;
+    const def = defaults.find((d) => d.id === lst.id);
+    if (def) {
+      const nextShared = typeof lst.isShared === 'boolean' ? lst.isShared : def.isShared;
       byId.set(lst.id, {
         ...def,
         ...lst,
-        isShared: def.isShared,
+        isShared: nextShared,
         isDefault: true,
         archived: false,
-        coupleId: def.isShared ? lst.coupleId || coupleId : '',
+        coupleId: nextShared ? lst.coupleId || coupleId : '',
       });
-    } else if (!lst.archived) {
+    } else {
       byId.set(lst.id, {
         ...lst,
         isDefault: false,
@@ -163,6 +169,7 @@ export function mergeListsWithDefaults(
       });
     }
   }
+
   return Array.from(byId.values()).sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
@@ -190,24 +197,31 @@ export function createDefaultShoppingCategories(
 export function mergeCategoriesWithDefaults(
   storedCategories: ShoppingCategory[],
   uid: string,
-  coupleId = ''
+  coupleId = '',
+  deletedCategoryIds: string[] = []
 ): ShoppingCategory[] {
+  const deletedSet = new Set(deletedCategoryIds);
   const byId = new Map<string, ShoppingCategory>();
   const defaults = createDefaultShoppingCategories(uid, coupleId);
+
   for (const def of defaults) {
-    byId.set(def.id, def);
+    if (!deletedSet.has(def.id)) {
+      byId.set(def.id, def);
+    }
   }
+
   for (const cat of storedCategories) {
     if (!cat || !cat.id || !cat.name) continue;
-    const isBuiltIn = defaults.some((d) => d.id === cat.id);
-    if (isBuiltIn) {
-      const def = byId.get(cat.id)!;
+    if (deletedSet.has(cat.id)) continue;
+    const def = defaults.find((d) => d.id === cat.id);
+    if (def) {
+      const nextShared = typeof cat.isShared === 'boolean' ? cat.isShared : def.isShared;
       byId.set(cat.id, {
         ...def,
         ...cat,
-        isShared: def.isShared,
+        isShared: nextShared,
         isDefault: true,
-        coupleId: def.isShared ? cat.coupleId || coupleId : '',
+        coupleId: nextShared ? cat.coupleId || coupleId : '',
       });
     } else {
       byId.set(cat.id, {
@@ -217,6 +231,7 @@ export function mergeCategoriesWithDefaults(
       });
     }
   }
+
   return Array.from(byId.values()).sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
@@ -420,8 +435,8 @@ export function buildSandboxShoppingSeed(uid: string): {
     listId?: string
   ): ShoppingItem => {
     const cat = catMap.get(categoryId)!;
-    const resolvedListId = listId || (cat.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
-    const parentList = listMap.get(resolvedListId)!;
+    const resolvedListId = listId || (cat.isShared ? extraList.id : DEFAULT_PRIVATE_LIST_ID);
+    const parentList = listMap.get(resolvedListId) || defaultLists[0];
     return {
       id,
       listId: parentList.id,
@@ -443,14 +458,14 @@ export function buildSandboxShoppingSeed(uid: string): {
   };
 
   const items: ShoppingItem[] = [
-    mkItem('shp_demo_1', 'Café em grãos', 'cat_mercado', false, 50, DEFAULT_SHARED_LIST_ID),
-    mkItem('shp_demo_2', 'Leite integral', 'cat_mercado', false, 45, DEFAULT_SHARED_LIST_ID),
-    mkItem('shp_demo_3', 'Bananas prata', 'cat_feira', false, 35, DEFAULT_SHARED_LIST_ID),
-    mkItem('shp_demo_4', 'Tomate italiano', 'cat_feira', false, 30, DEFAULT_SHARED_LIST_ID),
-    mkItem('shp_demo_5', 'Detergente neutro', 'cat_casa', false, 25, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_1', 'Café em grãos', 'cat_mercado', false, 50, DEFAULT_PRIVATE_LIST_ID),
+    mkItem('shp_demo_2', 'Leite integral', 'cat_mercado', false, 45, DEFAULT_PRIVATE_LIST_ID),
+    mkItem('shp_demo_3', 'Bananas prata', 'cat_feira', false, 35, DEFAULT_PRIVATE_LIST_ID),
+    mkItem('shp_demo_4', 'Tomate italiano', 'cat_feira', false, 30, DEFAULT_PRIVATE_LIST_ID),
+    mkItem('shp_demo_5', 'Detergente neutro', 'cat_casa', false, 25, DEFAULT_PRIVATE_LIST_ID),
     mkItem('shp_demo_6', 'Protetor solar facial', 'cat_farmacia', false, 20, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_7', 'Pão de fermentação natural', 'cat_mercado', true, 120, DEFAULT_SHARED_LIST_ID),
-    mkItem('shp_demo_8', 'Papel toalha', 'cat_casa', true, 90, DEFAULT_SHARED_LIST_ID),
+    mkItem('shp_demo_7', 'Pão de fermentação natural', 'cat_mercado', true, 120, DEFAULT_PRIVATE_LIST_ID),
+    mkItem('shp_demo_8', 'Papel toalha', 'cat_casa', true, 90, DEFAULT_PRIVATE_LIST_ID),
     mkItem('shp_demo_9', 'Carvão vegetal', 'cat_casa', false, 15, extraList.id),
     mkItem('shp_demo_10', 'Limão tahiti', 'cat_feira', false, 12, extraList.id),
   ];

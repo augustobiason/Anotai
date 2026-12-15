@@ -211,3 +211,26 @@ test('serializeAreaForCloud preserves expanded icons and falls back safely on un
   });
   assert.equal(fallback.icon, 'folder');
 });
+
+test('serializeRecordForCloud and deserializeRecordFromCloud preserve startDate/endDate and normalize legacy types', () => {
+  const { docData } = serializeRecordForCloud('uid-owner-1', {
+    ...BASE_RECORD,
+    id: 'rec-span-1',
+    recordType: 'acao',
+    scheduledDate: '2026-12-10',
+    startDate: '2026-12-10',
+    endDate: '2026-12-14',
+  });
+  assert.equal(docData.recordType, 'tarefa');
+  assert.equal(docData.startDate, '2026-12-10');
+  assert.equal(docData.endDate, '2026-12-14');
+
+  const restored = deserializeRecordFromCloud({
+    ...(docData as unknown as Record<string, unknown>),
+    recordType: 'decisao',
+  });
+  assert.equal(restored.recordType, 'nota');
+  assert.equal(restored.startDate, '2026-12-10');
+  assert.equal(restored.endDate, '2026-12-14');
+});
+

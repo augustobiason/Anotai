@@ -363,7 +363,7 @@ export interface PickedDriveFile {
   sizeBytes?: number;
 }
 
-interface GooglePickerWindow extends Window {
+interface GooglePickerWindow {
   gapi?: {
     load: (name: string, opts: { callback: () => void; onerror?: () => void }) => void;
   };

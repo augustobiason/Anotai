@@ -11,10 +11,14 @@ import {
   type ContextualTip,
 } from '../../../utils/tips';
 import type { ParsedBackupPayload } from '../utils/exporters';
+import { localRepo } from '../../../db/indexedDb';
 import type {
   ConfigKey,
   ConfigStoreMap,
+  FinanceInboxConfirmScope,
+  FinanceInboxItem,
   FinanceUser,
+  Modality,
   PartnerLink,
   SharedExpenseRef,
   SyncStatus,
@@ -39,8 +43,10 @@ import {
   pushTransactionsBatchToFirestore,
   resolvePartnerByEmailOrUid,
   respondIncomingShareRef,
+  subscribeFinanceInbox,
   subscribeIncomingShares,
   testFinanceFirestoreConnection,
+  upsertFinanceInboxItemFirestore,
   upsertPunctualShareRef,
 } from '../services/firestoreSync';
 import { dupId, nowHM } from '../utils/format';
@@ -94,8 +100,21 @@ interface FinanceContextValue {
     customPartnerVal?: number
   ) => Promise<void>;
 
-  // Data (Unified Single User Ledger)
+  // Data (Unified Single User Ledger & Private Financial Inbox)
   allTransactions: Transaction[];
+  financeInboxItems: FinanceInboxItem[];
+  pendingFinanceInbox: FinanceInboxItem[];
+  confirmFinanceInboxItem: (
+    itemId: string,
+    options: {
+      bank: string;
+      cat: string;
+      mod: Modality;
+      txDate: string;
+      scope: FinanceInboxConfirmScope;
+    }
+  ) => Promise<void>;
+  discardFinanceInboxItem: (itemId: string) => Promise<void>;
   configs: ConfigStoreMap;
   syncStatus: SyncStatus;
   toast: ToastState | null;
@@ -176,6 +195,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     dismissedTipIds,
     dismissTip,
     restoreModuleTips,
+    updateRecord: hostUpdateRecord,
   } = useHostAnotai();
 
   const effectiveUser: FinanceUser = useMemo(() => {
@@ -199,6 +219,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [realRole, previewRoleOverride]);
 
   const [incomingShares, setIncomingShares] = useState<SharedExpenseRef[]>([]);
+  const [financeInboxItems, setFinanceInboxItems] = useState<FinanceInboxItem[]>([]);
   const [ready, setReady] = useState<boolean>(false);
 
   const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
@@ -214,14 +235,19 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const syncMetaRef = useRef<SyncMetaRecord>(createDefaultSyncMeta());
   const knownDocIdsRef = useRef<Set<string>>(new Set());
   const unsubSharesRef = useRef<(() => void) | null>(null);
+  const unsubInboxRef = useRef<(() => void) | null>(null);
   const pushTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncingRef = useRef<boolean>(false);
 
   const txStateRef = useRef<Transaction[]>([]);
   const cfgStateRef = useRef<ConfigStoreMap>(configs);
+  const inboxStateRef = useRef<FinanceInboxItem[]>([]);
   txStateRef.current = allTransactions;
   cfgStateRef.current = configs;
+  inboxStateRef.current = financeInboxItems;
+
+  const inboxStorageUid = isTestMode ? SANDBOX_TEST_UID : effectiveUser.uid;
 
   const partnerLink: PartnerLink | null = configs.partner?.partnerLink ?? null;
 
@@ -382,6 +408,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unsubSharesRef.current();
       unsubSharesRef.current = null;
     }
+    if (unsubInboxRef.current) {
+      unsubInboxRef.current();
+      unsubInboxRef.current = null;
+    }
     if (storeRef.current) {
       storeRef.current.close();
       storeRef.current = null;
@@ -391,14 +421,30 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     storeRef.current = store;
     knownDocIdsRef.current = new Set();
 
+    const handleInboxRefreshEvent = () => {
+      void localRepo.loadFinanceInbox(inboxStorageUid).then((rows) => {
+        if (!active) return;
+        inboxStateRef.current = rows;
+        setFinanceInboxItems(rows);
+      });
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('anotai:finance-inbox-updated', handleInboxRefreshEvent);
+    }
+
     (async () => {
       await store.open();
-      const loaded = await store.loadAll();
+      const [loaded, localInbox] = await Promise.all([
+        store.loadAll(),
+        localRepo.loadFinanceInbox(inboxStorageUid),
+      ]);
       if (!active) return;
 
       syncMetaRef.current = loaded.meta;
       setAllTransactions(loaded.transactions);
       setConfigs(loaded.configs);
+      inboxStateRef.current = localInbox;
+      setFinanceInboxItems(localInbox);
 
       if (isTestMode) {
         if (!loaded.configs.partner?.partnerLink) {
@@ -437,6 +483,39 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         unsubSharesRef.current = subscribeIncomingShares(effectiveUser.uid, false, (items) => {
           setIncomingShares(items);
         });
+        unsubInboxRef.current = subscribeFinanceInbox(effectiveUser.uid, false, (cloudItems) => {
+          void (async () => {
+            const currentLocal = await localRepo.loadFinanceInbox(inboxStorageUid);
+            if (!active) return;
+            const cloudIds = new Set(cloudItems.map((c) => c.id));
+            const mergedMap = new Map<string, FinanceInboxItem>();
+            for (const localItem of currentLocal) {
+              mergedMap.set(localItem.id, localItem);
+            }
+            for (const cloudItem of cloudItems) {
+              const existing = mergedMap.get(cloudItem.id);
+              if (!existing || cloudItem.updatedAt >= existing.updatedAt) {
+                mergedMap.set(cloudItem.id, cloudItem);
+              }
+            }
+            const merged = Array.from(mergedMap.values()).sort((a, b) =>
+              b.createdAt.localeCompare(a.createdAt)
+            );
+            inboxStateRef.current = merged;
+            setFinanceInboxItems(merged);
+            await localRepo.saveFinanceInboxBatch(inboxStorageUid, merged);
+
+            if (auth.currentUser?.emailVerified) {
+              for (const localItem of currentLocal) {
+                if (!cloudIds.has(localItem.id)) {
+                  void upsertFinanceInboxItemFirestore(effectiveUser.uid, localItem, false).catch(
+                    () => {}
+                  );
+                }
+              }
+            }
+          })();
+        });
       }
     })().catch((err) => {
       console.error('Erro ao iniciar armazenamento IndexedDB financeiro:', err);
@@ -445,20 +524,28 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     return () => {
       active = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('anotai:finance-inbox-updated', handleInboxRefreshEvent);
+      }
       if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
       if (unsubSharesRef.current) {
         unsubSharesRef.current();
         unsubSharesRef.current = null;
       }
+      if (unsubInboxRef.current) {
+        unsubInboxRef.current();
+        unsubInboxRef.current = null;
+      }
       store.close();
     };
-  }, [effectiveUser.uid, isTestMode, syncFromCloud]);
+  }, [effectiveUser.uid, inboxStorageUid, isTestMode, syncFromCloud]);
 
   const persistTransactions = useCallback(
     (nextRows: Transaction[], dirtyIds: number[], deletedIds: number[] = []) => {
       const sorted = [...nextRows].sort((a, b) =>
         a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id
       );
+      txStateRef.current = sorted;
       setAllTransactions(sorted);
       void storeRef.current?.replaceAllTransactions(sorted);
 
@@ -917,6 +1004,130 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [incomingShares, isTestMode, effectiveUser.uid, addTransactions, updateTransaction, showToast]
   );
 
+  const confirmFinanceInboxItem = useCallback(
+    async (
+      itemId: string,
+      options: {
+        bank: string;
+        cat: string;
+        mod: Modality;
+        txDate: string;
+        scope: FinanceInboxConfirmScope;
+      }
+    ) => {
+      const target = inboxStateRef.current.find((item) => item.id === itemId);
+      if (!target || target.status !== 'pending') return;
+
+      if (options.scope === 'compartilhado' && !partnerLink) {
+        showToast('Vincule primeiro o e-mail/UID do Casal em Configurações.');
+        return;
+      }
+
+      const finalDate = /^\d{4}-\d{2}-\d{2}$/.test(options.txDate) ? options.txDate : target.txDate;
+      const totalVal = -Math.round(Math.abs(target.amount) * 100) / 100;
+      const finalBank = options.bank.trim() || 'Outro';
+      const finalCat = options.cat.trim() || 'Outros';
+
+      const created = addTransactions([
+        {
+          date: finalDate,
+          bank: finalBank,
+          desc: target.description,
+          cat: finalCat,
+          val: totalVal,
+          mod: options.mod,
+          kind: 'variavel',
+          ign: false,
+          orig: target.description,
+        },
+      ]);
+
+      const createdTx = created[0];
+      if (options.scope === 'compartilhado' && partnerLink && createdTx) {
+        const myVal = Math.round((totalVal / 2) * 100) / 100;
+        const partnerVal = Math.round((totalVal - myVal) * 100) / 100;
+        await shareTransactionWithPartner(createdTx.id, totalVal, myVal, partnerVal);
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedItem: FinanceInboxItem = {
+        ...target,
+        txDate: finalDate,
+        status: 'confirmed',
+        confirmedTxId: createdTx?.id ?? null,
+        sharedChoice: options.scope,
+        bank: finalBank,
+        cat: finalCat,
+        updatedAt: nowIso,
+      };
+      const nextInbox = inboxStateRef.current.map((item) =>
+        item.id === itemId ? updatedItem : item
+      );
+      inboxStateRef.current = nextInbox;
+      setFinanceInboxItems(nextInbox);
+      await localRepo.saveFinanceInboxItem(updatedItem);
+
+      if (!isTestMode && effectiveUser.uid && auth.currentUser?.uid === effectiveUser.uid) {
+        void upsertFinanceInboxItemFirestore(effectiveUser.uid, updatedItem, false).catch(() => {});
+      }
+
+      if (target.linkedRecordId && realRole === 'admin') {
+        void hostUpdateRecord(
+          target.linkedRecordId,
+          { status: 'concluido' },
+          'Gasto confirmado no Painel Financeiro'
+        ).catch(() => {});
+      }
+
+      showToast(
+        options.scope === 'compartilhado'
+          ? 'Gasto confirmado, lançado e dividido (50/50) com o Casal.'
+          : 'Gasto confirmado e lançado no Painel Financeiro.'
+      );
+    },
+    [
+      partnerLink,
+      addTransactions,
+      shareTransactionWithPartner,
+      isTestMode,
+      effectiveUser.uid,
+      realRole,
+      hostUpdateRecord,
+      showToast,
+    ]
+  );
+
+  const discardFinanceInboxItem = useCallback(
+    async (itemId: string) => {
+      const target = inboxStateRef.current.find((item) => item.id === itemId);
+      if (!target || target.status !== 'pending') return;
+
+      const updatedItem: FinanceInboxItem = {
+        ...target,
+        status: 'discarded',
+        updatedAt: new Date().toISOString(),
+      };
+      const nextInbox = inboxStateRef.current.map((item) =>
+        item.id === itemId ? updatedItem : item
+      );
+      inboxStateRef.current = nextInbox;
+      setFinanceInboxItems(nextInbox);
+      await localRepo.saveFinanceInboxItem(updatedItem);
+
+      if (!isTestMode && effectiveUser.uid && auth.currentUser?.uid === effectiveUser.uid) {
+        void upsertFinanceInboxItemFirestore(effectiveUser.uid, updatedItem, false).catch(() => {});
+      }
+
+      showToast('Lançamento descartado da Caixa de Entrada.');
+    },
+    [isTestMode, effectiveUser.uid, showToast]
+  );
+
+  const pendingFinanceInbox = useMemo(
+    () => financeInboxItems.filter((item) => item.status === 'pending'),
+    [financeInboxItems]
+  );
+
   const resetSandboxData = useCallback(async () => {
     if (!isTestMode || !storeRef.current) return;
     await storeRef.current.clearFinanceStores();
@@ -924,8 +1135,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     storeRef.current.close();
     await storeRef.current.open();
     const reloaded = await storeRef.current.loadAll();
+    const localInbox = await localRepo.loadFinanceInbox(SANDBOX_TEST_UID);
     setAllTransactions(reloaded.transactions);
     setConfigs(reloaded.configs);
+    inboxStateRef.current = localInbox;
+    setFinanceInboxItems(localInbox);
     setIncomingShares(createSandboxDemoIncomingShares(effectiveUser.uid));
     showToast('Dados de demonstração do Modo Sandbox restaurados.');
   }, [isTestMode, effectiveUser.uid, showToast]);
@@ -935,12 +1149,17 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await storeRef.current.clearFinanceStores();
     }
     await new ShoppingIdbStore(effectiveUser.uid, isTestMode).clearShoppingStores();
+    for (const item of inboxStateRef.current) {
+      await localRepo.deleteFinanceInboxItem(inboxStorageUid, item.id);
+    }
+    inboxStateRef.current = [];
+    setFinanceInboxItems([]);
     setAllTransactions([]);
     const defaults = createDefaultConfigs();
     setConfigs(defaults);
     syncMetaRef.current = createDefaultSyncMeta();
     showToast('Dados financeiros locais no IndexedDB foram zerados.');
-  }, [effectiveUser.uid, isTestMode, showToast]);
+  }, [effectiveUser.uid, inboxStorageUid, isTestMode, showToast]);
 
   const navigateToAnotai = useCallback(() => {
     if (role !== 'admin') return;
@@ -953,10 +1172,16 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unsubSharesRef.current();
       unsubSharesRef.current = null;
     }
+    if (unsubInboxRef.current) {
+      unsubInboxRef.current();
+      unsubInboxRef.current = null;
+    }
 
     setAllTransactions([]);
     setConfigs(createDefaultConfigs());
     setIncomingShares([]);
+    inboxStateRef.current = [];
+    setFinanceInboxItems([]);
     setToast(null);
     knownDocIdsRef.current = new Set();
     syncMetaRef.current = createDefaultSyncMeta();
@@ -1092,6 +1317,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         shareTransactionWithPartner,
         validateIncomingShare,
         allTransactions,
+        financeInboxItems,
+        pendingFinanceInbox,
+        confirmFinanceInboxItem,
+        discardFinanceInboxItem,
         configs,
         syncStatus,
         toast,

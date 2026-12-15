@@ -37,6 +37,7 @@ import {
 } from '../utils/rbac';
 
 const PROFILE_CACHE_PREFIX = 'anotai_rbac_profile_v1_';
+const LAST_UID_STORAGE_KEY = 'anotai_last_uid';
 
 const SANDBOX_USER: AuthUserSummary = {
   uid: SANDBOX_TEST_UID,
@@ -95,6 +96,7 @@ function readCachedProfile(uid: string): UserProfileDoc | null {
 function writeCachedProfile(profile: UserProfileDoc): void {
   try {
     localStorage.setItem(profileCacheKey(profile.ownerUid), JSON.stringify(profile));
+    localStorage.setItem(LAST_UID_STORAGE_KEY, profile.ownerUid);
   } catch {
     // ignore storage errors
   }
@@ -103,6 +105,7 @@ function writeCachedProfile(profile: UserProfileDoc): void {
 function clearCachedProfile(uid: string): void {
   try {
     localStorage.removeItem(profileCacheKey(uid));
+    localStorage.removeItem(LAST_UID_STORAGE_KEY);
   } catch {
     // ignore storage errors
   }
@@ -397,15 +400,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           const summary = mapFirebaseUser(fbUser);
           setUser(summary);
+          try {
+            localStorage.setItem(LAST_UID_STORAGE_KEY, summary.uid);
+          } catch {
+            // ignore storage errors
+          }
 
-          // Apply cached profile optimistically while refreshing from Firestore
+          // Boot cache-first when profile is already cached, refreshing Firestore in background
           const cached = readCachedProfile(summary.uid);
           if (cached) {
             setUserProfile(cached);
+            setProfileReady(true);
+            setAuthReady(true);
+          } else {
+            setProfileReady(false);
+            setAuthReady(true);
           }
-
-          setProfileReady(false);
-          setAuthReady(true);
 
           void resolveAndSyncUserProfile(summary).then((resolved) => {
             if (!active || isSandboxSessionActive()) return;

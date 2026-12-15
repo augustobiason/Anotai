@@ -7,13 +7,11 @@ import {
   Check,
   ExternalLink,
   HardDrive,
-  Layers,
   Mail,
   Pencil,
   Plus,
   Scale,
   Target,
-  Trash2,
   X,
 } from 'lucide-react';
 import { useAnotai } from '../../context/AnotaiContext';
@@ -34,24 +32,22 @@ import {
 } from '../../types/anotai';
 import {
   computeEpistemicBreakdown,
-  computeProjectMilestoneProgress,
+  computeProjectTaskProgress,
   filterRecords,
   isSafeUrl,
   isTaskRecordType,
-  validateMilestoneInput,
   validateProjectInput,
 } from '../../utils/domain';
 import { formatShortDate } from '../../utils/format';
 import { sanitizeExternalUrl } from '../../utils/googleWorkspace';
 
-type WorkspaceSection = 'registros' | 'marcos' | 'acoes';
+type WorkspaceSection = 'registros' | 'acoes';
 
 export function ProjectsView() {
   const {
     projects,
     areas,
     objectives,
-    milestones,
     records,
     externalRefs,
     selectedProjectId,
@@ -62,11 +58,9 @@ export function ProjectsView() {
     setOpenRecordId,
     createProject,
     updateProject,
-    createMilestone,
-    updateMilestone,
-    reorderMilestone,
-    deleteMilestone,
+    createRecord,
     updateRecord,
+    reorderRoutineTask,
     notify,
   } = useAnotai();
 
@@ -75,12 +69,11 @@ export function ProjectsView() {
   const [activeFront, setActiveFront] = useState<string>('todas');
   const [epistemicFilter, setEpistemicFilter] = useState<EpistemicType | 'todos'>('todos');
 
-  // Milestone inline form
-  const [msTitle, setMsTitle] = useState('');
-  const [msDesc, setMsDesc] = useState('');
-  const [msFront, setMsFront] = useState('');
-  const [msDate, setMsDate] = useState('');
-  const [msError, setMsError] = useState('');
+  // Inline quick-add task form inside project
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskFront, setTaskFront] = useState('');
+  const [taskDate, setTaskDate] = useState('');
+  const [taskError, setTaskError] = useState('');
 
   // Project modal form
   const [formOpen, setFormOpen] = useState(false);
@@ -127,7 +120,7 @@ export function ProjectsView() {
     setActiveFront('todas');
     setEpistemicFilter('todos');
     setWorkspaceSection('registros');
-    setMsError('');
+    setTaskError('');
     setSelectedProjectId(id);
   };
 
@@ -196,36 +189,46 @@ export function ProjectsView() {
     setFormOpen(false);
   };
 
-  const handleAddMilestone = async (e: React.FormEvent, projectId: string) => {
+  const handleQuickAddProjectTask = async (e: React.FormEvent, proj: Project) => {
     e.preventDefault();
-    const check = validateMilestoneInput(msTitle);
-    if (!check.valid) {
-      setMsError(check.errors.title ?? 'Informe o nome da etapa.');
+    const clean = taskTitle.trim();
+    if (!clean) {
+      setTaskError('Informe o título da tarefa.');
       return;
     }
-    setMsError('');
-    await createMilestone({
-      projectId,
-      title: msTitle,
-      description: msDesc,
-      frontName: msFront || null,
-      targetDate: msDate || null,
+    setTaskError('');
+    await createRecord({
+      recordType: 'tarefa',
+      title: clean,
+      content: '',
+      projectId: proj.id,
+      areaIds: proj.areaIds.slice(0, 1),
+      frontName: taskFront || null,
+      scheduledDate: taskDate || null,
+      isFlexible: true,
     });
-    setMsTitle('');
-    setMsDesc('');
-    setMsFront('');
-    setMsDate('');
+    setTaskTitle('');
+    setTaskFront('');
+    setTaskDate('');
+    notify('Tarefa adicionada ao projeto.', 'ok');
   };
 
   if (selectedProject) {
     const projectRecordsAll = records.filter(
       (r) => r.projectId === selectedProject.id && r.status !== 'arquivado' && r.archivedAt === null
     );
-    const projectActions = projectRecordsAll.filter((r) => isTaskRecordType(r.recordType));
-    const projectMilestones = milestones
-      .filter((m) => m.projectId === selectedProject.id)
-      .sort((a, b) => a.order - b.order);
-    const msProg = computeProjectMilestoneProgress(selectedProject.id, milestones);
+    const projectActions = projectRecordsAll
+      .filter((r) => isTaskRecordType(r.recordType))
+      .sort((a, b) => {
+        const oa = a.order ?? Number.MAX_SAFE_INTEGER;
+        const ob = b.order ?? Number.MAX_SAFE_INTEGER;
+        if (oa !== ob) return oa - ob;
+        const da = a.scheduledDate ?? '9999-12-31';
+        const db = b.scheduledDate ?? '9999-12-31';
+        if (da !== db) return da.localeCompare(db);
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+    const taskProg = computeProjectTaskProgress(selectedProject.id, records);
     const linkedObjective = selectedProject.objectiveId
       ? objectiveById.get(selectedProject.objectiveId) ?? null
       : null;
@@ -246,8 +249,6 @@ export function ProjectsView() {
       .map((id) => areaById.get(id))
       .filter(Boolean)
       .join(' · ');
-
-    const supportsMilestones = selectedProject.mode !== 'simples' || projectMilestones.length > 0;
 
     return (
       <div className="space-y-8">
@@ -338,29 +339,6 @@ export function ProjectsView() {
           </div>
         </div>
 
-        {/* Progressive complexity expansion banner for simple projects */}
-        {selectedProject.mode === 'simples' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 px-4 py-3 text-xs">
-            <span className="flex items-center gap-2 text-[var(--muted)]">
-              <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-              Projeto em modo simples. Quando precisar de etapas, marcos e frentes, expanda com um
-              clique.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void updateProject(selectedProject.id, { mode: 'complexo' }).then(() => {
-                  setWorkspaceSection('marcos');
-                  notify('Expandido para modo complexo com etapas e marcos.', 'ok');
-                });
-              }}
-              className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
-            >
-              Expandir para modo complexo
-            </button>
-          </div>
-        )}
-
         {/* Workspace primary section switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
@@ -381,21 +359,6 @@ export function ProjectsView() {
             >
               Registros ({projectRecordsAll.length})
             </button>
-            {supportsMilestones && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceSection === 'marcos'}
-                onClick={() => setWorkspaceSection('marcos')}
-                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                  workspaceSection === 'marcos'
-                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                }`}
-              >
-                Etapas e marcos ({msProg.completed}/{msProg.total})
-              </button>
-            )}
             <button
               type="button"
               role="tab"
@@ -411,16 +374,16 @@ export function ProjectsView() {
             </button>
           </div>
 
-          {supportsMilestones && msProg.total > 0 && (
+          {taskProg.total > 0 && (
             <div className="flex items-center gap-2.5 text-xs text-[var(--muted)]">
               <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                 <div
                   className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
-                  style={{ width: `${msProg.percent}%` }}
+                  style={{ width: `${taskProg.percent}%` }}
                 />
               </div>
               <span className="font-mono-tabular font-medium text-[var(--foreground)]">
-                {msProg.percent}%
+                {taskProg.completed}/{taskProg.total} ({taskProg.percent}%)
               </span>
             </div>
           )}
@@ -624,264 +587,48 @@ export function ProjectsView() {
           </div>
         )}
 
-        {/* SECTION: ETAPAS E MARCOS */}
-        {workspaceSection === 'marcos' && (
-          <div className="space-y-6">
+        {/* SECTION: TAREFAS DO PROJETO */}
+        {workspaceSection === 'acoes' && (
+          <div className="space-y-5">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
               <div>
-                <h2 className="font-display text-xl font-semibold">Etapas e marcos</h2>
+                <h2 className="font-display text-xl font-semibold">Tarefas do projeto</h2>
                 <p className="mt-0.5 text-xs text-[var(--muted)]">
-                  Acompanhe o avanço por entregas concretas. Se este projeto estiver vinculado a um
-                  objetivo automático, o progresso é atualizado junto.
+                  Tarefas concluídas atualizam a barra de progresso do projeto e do objetivo vinculado.
+                  Tarefas com data aparecem no Calendário e em Tarefas de hoje.
                 </p>
               </div>
               <span className="font-mono-tabular text-xs font-medium text-[var(--foreground)]">
-                {msProg.completed} de {msProg.total} concluídas ({msProg.percent}%)
+                {taskProg.total > 0
+                  ? `${taskProg.completed} de ${taskProg.total} concluídas (${taskProg.percent}%)`
+                  : '0 tarefas'}
               </span>
             </div>
 
-            {projectMilestones.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--muted)]">
-                Nenhuma etapa cadastrada ainda. Adicione a primeira abaixo.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
-                {projectMilestones.map((ms, idx) => (
-                  <li
-                    key={ms.id}
-                    className="flex flex-col justify-between gap-3 py-4 sm:flex-row sm:items-start"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateMilestone(ms.id, { completed: !ms.completed }).then(() =>
-                            notify(
-                              ms.completed ? 'Etapa reaberta.' : 'Etapa concluída.',
-                              'ok'
-                            )
-                          )
-                        }
-                        aria-pressed={ms.completed}
-                        aria-label={
-                          ms.completed ? `Reabrir etapa "${ms.title}"` : `Concluir etapa "${ms.title}"`
-                        }
-                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                          ms.completed
-                            ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
-                            : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
-                        }`}
-                      >
-                        {ms.completed && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
-                      </button>
-                      <div className="min-w-0">
-                        <p
-                          className={`text-sm font-medium ${
-                            ms.completed
-                              ? 'text-[var(--muted)] line-through'
-                              : 'text-[var(--foreground)]'
-                          }`}
-                        >
-                          {ms.title}
-                        </p>
-                        {ms.description && (
-                          <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
-                            {ms.description}
-                          </p>
-                        )}
-                        <p className="mt-1 text-xs text-[var(--muted-soft)]">
-                          {ms.frontName ? `${ms.frontName}` : 'Geral'}
-                          {ms.targetDate ? (
-                            <>
-                              {' · Meta '}
-                              <span className="font-mono-tabular">
-                                {formatShortDate(ms.targetDate)}
-                              </span>
-                            </>
-                          ) : (
-                            ''
-                          )}
-                          {ms.completed && ms.completedAt ? (
-                            <>
-                              {' · Concluída em '}
-                              <span className="font-mono-tabular">
-                                {formatShortDate(ms.completedAt)}
-                              </span>
-                            </>
-                          ) : (
-                            ''
-                          )}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="ml-8 flex shrink-0 items-center gap-1 sm:ml-0">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => void reorderMilestone(ms.id, 'up')}
-                        aria-label={`Mover etapa "${ms.title}" para cima`}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === projectMilestones.length - 1}
-                        onClick={() => void reorderMilestone(ms.id, 'down')}
-                        aria-label={`Mover etapa "${ms.title}" para baixo`}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteMilestone(ms.id)}
-                        aria-label={`Remover etapa "${ms.title}"`}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--status-alert-soft)] hover:text-[var(--status-alert)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {/* Add milestone form */}
-            <form
-              onSubmit={(e) => void handleAddMilestone(e, selectedProject.id)}
-              className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-            >
-              <p className="text-xs font-semibold text-[var(--foreground)]">
-                Adicionar etapa ou marco
-              </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label htmlFor="ms-title" className="mb-1 block text-xs text-[var(--muted)]">
-                    Título da etapa
-                  </label>
-                  <input
-                    id="ms-title"
-                    type="text"
-                    value={msTitle}
-                    onChange={(e) => {
-                      setMsTitle(e.target.value);
-                      if (msError) setMsError('');
-                    }}
-                    placeholder="Ex.: Publicar versão revisada da coluna"
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="ms-desc" className="mb-1 block text-xs text-[var(--muted)]">
-                    Descrição curta (opcional)
-                  </label>
-                  <input
-                    id="ms-desc"
-                    type="text"
-                    value={msDesc}
-                    onChange={(e) => setMsDesc(e.target.value)}
-                    placeholder="Critério de conclusão ou notas..."
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                  />
-                </div>
-                {selectedProject.fronts.length > 0 && (
-                  <div>
-                    <label htmlFor="ms-front" className="mb-1 block text-xs text-[var(--muted)]">
-                      Frente (opcional)
-                    </label>
-                    <select
-                      id="ms-front"
-                      value={msFront}
-                      onChange={(e) => setMsFront(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                    >
-                      <option value="">Geral</option>
-                      {selectedProject.fronts.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <div>
-                  <label htmlFor="ms-date" className="mb-1 block text-xs text-[var(--muted)]">
-                    Data-alvo (opcional)
-                  </label>
-                  <input
-                    id="ms-date"
-                    type="date"
-                    value={msDate}
-                    onChange={(e) => setMsDate(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-              {msError && (
-                <p className="text-xs text-[var(--status-alert)]" role="alert">
-                  {msError}
-                </p>
-              )}
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Adicionar etapa
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* SECTION: TAREFAS DO PROJETO */}
-        {workspaceSection === 'acoes' && (
-          <div className="space-y-4">
-            <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Tarefas do projeto</h2>
-              <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                {projectActions.length} {projectActions.length === 1 ? 'item' : 'itens'}
-              </span>
-            </div>
             {projectActions.length === 0 ? (
-              <div className="py-10 text-center">
+              <div className="py-8 text-center">
                 <p className="text-sm text-[var(--muted)]">
                   Nenhuma tarefa vinculada a este projeto ainda.
                 </p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openQuickCapture({
-                      recordType: 'tarefa',
-                      projectId: selectedProject.id,
-                      areaIds: selectedProject.areaIds.slice(0, 1),
-                    })
-                  }
-                  className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  Criar tarefa para este projeto
-                </button>
               </div>
             ) : (
               <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
-                {projectActions.map((rec) => {
+                {projectActions.map((rec, idx) => {
                   const done = rec.status === 'concluido';
+                  const orderedIds = projectActions.map((a) => a.id);
                   return (
                     <li
                       key={rec.id}
-                      className="flex items-center justify-between gap-3 py-3.5"
+                      className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center"
                     >
-                      <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
                         <button
                           type="button"
                           onClick={() =>
                             void updateRecord(
                               rec.id,
                               { status: done ? 'ativo' : 'concluido' },
-                              done ? 'Ação reaberta' : 'Ação concluída'
+                              done ? 'Tarefa reaberta' : 'Tarefa concluída'
                             )
                           }
                           aria-label={done ? `Reabrir "${rec.title}"` : `Concluir "${rec.title}"`}
@@ -893,7 +640,7 @@ export function ProjectsView() {
                         >
                           {done && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
                         </button>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <button
                             type="button"
                             onClick={() => setOpenRecordId(rec.id)}
@@ -903,23 +650,143 @@ export function ProjectsView() {
                           >
                             {rec.title}
                           </button>
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">
-                            {!rec.isFlexible && (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
-                              ? 'Horário fixo'
-                              : 'Flexível'}
-                            {rec.frontName ? ` · ${rec.frontName}` : ''}
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                            <span>
+                              {!rec.isFlexible && (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
+                                ? 'Horário fixo'
+                                : 'Flexível'}
+                              {rec.frontName ? ` · ${rec.frontName}` : ''}
+                            </span>
+                            {rec.tags.map((t) => (
+                              <span
+                                key={t.label}
+                                className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                              >
+                                #{t.label}
+                              </span>
+                            ))}
                           </p>
                         </div>
                       </div>
-                      <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                        {rec.scheduledDate ? formatShortDate(rec.scheduledDate) : 'Sem data'}
-                        {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
-                      </span>
+                      <div className="ml-8 flex shrink-0 items-center gap-2 sm:ml-0">
+                        <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                          {rec.scheduledDate ? formatShortDate(rec.scheduledDate) : 'Sem data'}
+                          {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => void reorderRoutineTask(rec.id, 'up', orderedIds)}
+                            aria-label={`Mover tarefa "${rec.title}" para cima`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === projectActions.length - 1}
+                            onClick={() => void reorderRoutineTask(rec.id, 'down', orderedIds)}
+                            aria-label={`Mover tarefa "${rec.title}" para baixo`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
                     </li>
                   );
                 })}
               </ul>
             )}
+
+            {/* Quick-add project task */}
+            <form
+              onSubmit={(e) => void handleQuickAddProjectTask(e, selectedProject)}
+              className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+            >
+              <p className="text-xs font-semibold text-[var(--foreground)]">
+                Adicionar tarefa no projeto
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label htmlFor="proj-task-title" className="mb-1 block text-xs text-[var(--muted)]">
+                    Título da tarefa
+                  </label>
+                  <input
+                    id="proj-task-title"
+                    type="text"
+                    value={taskTitle}
+                    onChange={(e) => {
+                      setTaskTitle(e.target.value);
+                      if (taskError) setTaskError('');
+                    }}
+                    placeholder="Ex.: Publicar versão revisada da coluna"
+                    className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
+                  />
+                </div>
+                {selectedProject.fronts.length > 0 && (
+                  <div>
+                    <label htmlFor="proj-task-front" className="mb-1 block text-xs text-[var(--muted)]">
+                      Frente (opcional)
+                    </label>
+                    <select
+                      id="proj-task-front"
+                      value={taskFront}
+                      onChange={(e) => setTaskFront(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
+                    >
+                      <option value="">Geral</option>
+                      {selectedProject.fronts.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div>
+                  <label htmlFor="proj-task-date" className="mb-1 block text-xs text-[var(--muted)]">
+                    Data planejada (opcional)
+                  </label>
+                  <input
+                    id="proj-task-date"
+                    type="date"
+                    value={taskDate}
+                    onChange={(e) => setTaskDate(e.target.value)}
+                    className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
+                  />
+                </div>
+              </div>
+              {taskError && (
+                <p className="text-xs text-[var(--status-alert)]" role="alert">
+                  {taskError}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openQuickCapture({
+                      recordType: 'tarefa',
+                      projectId: selectedProject.id,
+                      areaIds: selectedProject.areaIds.slice(0, 1),
+                      frontName: activeFront !== 'todas' ? activeFront : null,
+                    })
+                  }
+                  className="text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:underline"
+                >
+                  Abrir formulário completo (etiquetas e horário)
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Adicionar tarefa
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
@@ -1065,8 +932,8 @@ export function ProjectsView() {
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight">Projetos</h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Acompanhamento proporcional à complexidade: projetos simples, estruturados com etapas e
-            marcos ou iniciativas contínuas sem data artificial de conclusão.
+            Acompanhamento proporcional à complexidade: projetos simples, estruturados com tarefas e
+            frentes ou iniciativas contínuas sem data artificial de conclusão.
           </p>
         </div>
         <button
@@ -1122,7 +989,7 @@ export function ProjectsView() {
             const recCount = records.filter(
               (r) => r.projectId === proj.id && r.status !== 'arquivado' && r.archivedAt === null
             ).length;
-            const msProg = computeProjectMilestoneProgress(proj.id, milestones);
+            const taskProg = computeProjectTaskProgress(proj.id, records);
 
             return (
               <div
@@ -1161,16 +1028,16 @@ export function ProjectsView() {
                     </p>
                   )}
 
-                  {msProg.total > 0 && (
+                  {taskProg.total > 0 && (
                     <div className="mt-3 flex items-center gap-3 text-xs text-[var(--muted)]">
                       <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                         <div
                           className="h-full rounded-full bg-[var(--accent)]"
-                          style={{ width: `${msProg.percent}%` }}
+                          style={{ width: `${taskProg.percent}%` }}
                         />
                       </div>
                       <span className="font-mono-tabular shrink-0 text-[11px]">
-                        {msProg.completed}/{msProg.total} etapas ({msProg.percent}%)
+                        {taskProg.completed}/{taskProg.total} tarefas ({taskProg.percent}%)
                       </span>
                     </div>
                   )}

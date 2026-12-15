@@ -16,13 +16,12 @@ import {
 } from '../src/modules/financeiro/utils/shoppingHelpers';
 import type { ShoppingCatalogEntry, ShoppingItem } from '../src/modules/financeiro/types/shopping';
 
-test('default lists and categories cleanly partition couple-shared vs private scopes', () => {
+test('default lists start with private list only and categories partition couple-shared vs private scopes', () => {
   const defaultLists = createDefaultShoppingLists('user_1', 'couple_1_2');
-  assert.equal(defaultLists.length, 2);
-  assert.equal(defaultLists[0].id, DEFAULT_SHARED_LIST_ID);
-  assert.equal(defaultLists[0].isShared, true);
-  assert.equal(defaultLists[1].id, DEFAULT_PRIVATE_LIST_ID);
-  assert.equal(defaultLists[1].isShared, false);
+  assert.equal(defaultLists.length, 1);
+  assert.equal(defaultLists[0].id, DEFAULT_PRIVATE_LIST_ID);
+  assert.equal(defaultLists[0].name, 'Minha Lista Privada');
+  assert.equal(defaultLists[0].isShared, false);
 
   const mergedLists = mergeListsWithDefaults(
     [
@@ -42,9 +41,24 @@ test('default lists and categories cleanly partition couple-shared vs private sc
     'user_1',
     'couple_1_2'
   );
-  assert.equal(mergedLists.length, 3);
-  assert.equal(mergedLists[2].name, 'Churrasco');
-  assert.equal(mergedLists[2].isShared, true);
+  assert.equal(mergedLists.length, 2);
+  assert.equal(mergedLists[0].id, DEFAULT_PRIVATE_LIST_ID);
+  assert.equal(mergedLists[1].name, 'Churrasco');
+  assert.equal(mergedLists[1].isShared, true);
+  assert.equal(
+    mergedLists.some((l) => l.id === DEFAULT_SHARED_LIST_ID),
+    false
+  );
+
+  // Tombstone protection prevents deleted default list from resurrecting
+  const mergedWithoutDeletedDefault = mergeListsWithDefaults(
+    mergedLists,
+    'user_1',
+    'couple_1_2',
+    [DEFAULT_PRIVATE_LIST_ID]
+  );
+  assert.equal(mergedWithoutDeletedDefault.length, 1);
+  assert.equal(mergedWithoutDeletedDefault[0].id, 'lst_casal_churrasco');
 
   const defaults = createDefaultShoppingCategories('user_1', 'couple_1_2');
   const shared = defaults.filter((c) => c.isShared).map((c) => c.name);
@@ -66,13 +80,27 @@ test('default lists and categories cleanly partition couple-shared vs private sc
         clientCreatedAt: '2026-01-01T00:00:00Z',
         clientUpdatedAt: '2026-01-01T00:00:00Z',
       },
+      {
+        id: 'cat_mercado',
+        ownerUid: 'user_1',
+        coupleId: '',
+        name: 'Supermercado',
+        isShared: false,
+        isDefault: true,
+        sortOrder: 10,
+        clientCreatedAt: '2026-01-01T00:00:00Z',
+        clientUpdatedAt: '2026-01-02T00:00:00Z',
+      },
     ],
     'user_1',
-    'couple_1_2'
+    'couple_1_2',
+    ['cat_outros']
   );
-  assert.equal(merged.length, 7);
-  assert.equal(merged[6].name, 'Pet');
-  assert.equal(merged[6].isShared, true);
+  assert.equal(merged.length, 6);
+  assert.equal(merged[0].name, 'Supermercado');
+  assert.equal(merged[0].isShared, false);
+  assert.equal(merged[5].name, 'Pet');
+  assert.equal(merged.some((c) => c.id === 'cat_outros'), false);
 });
 
 test('normalizeLegacyShoppingItem assigns default shared or private listId without data loss', () => {
@@ -257,11 +285,11 @@ test('groupPendingItemsByCategory isolates items per activeListId and respects c
     seed.items,
     seed.categories,
     'all',
-    DEFAULT_SHARED_LIST_ID
+    'lst_casal_fds_demo'
   );
-  assert.ok(sharedGroups.length >= 2);
+  assert.equal(sharedGroups.length, 2);
   for (const g of sharedGroups) {
-    assert.ok(g.items.every((i) => !i.checked && i.listId === DEFAULT_SHARED_LIST_ID));
+    assert.ok(g.items.every((i) => !i.checked && i.listId === 'lst_casal_fds_demo'));
   }
 
   const privateGroups = groupPendingItemsByCategory(

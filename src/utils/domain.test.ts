@@ -7,16 +7,22 @@ import {
   computeModerateAlerts,
   computeObjectiveProgress,
   computeProjectMilestoneProgress,
+  computeProjectTaskProgress,
   createVersionSnapshot,
   deriveTitleFromCapture,
   escapeCsvCell,
   exportRecordsToCsv,
   exportRecordsToMarkdown,
   extractFirstSafeUrl,
+  extractTagSuggestions,
   extractUrlHostname,
   filterRecords,
+  formatTaskPeriodBadge,
   isSafeUrl,
+  isTaskActiveOnDate,
+  isTaskRecordType,
   matchAutoRules,
+  normalizeRecordType,
   partitionRoutineItems,
   validateAreaInput,
   validateCaptureInput,
@@ -408,6 +414,47 @@ test('computeProjectMilestoneProgress and computeObjectiveProgress calculate aut
   );
   assert.equal(manualFallback.source, 'manual');
   assert.equal(manualFallback.percent, 100);
+
+  // Unified task-based calculation with direct objective tasks + linked project tasks
+  const proj2: Project = {
+    ...proj,
+    id: 'p-2',
+    objectiveId: 'obj-1',
+  };
+  const unifiedRecords: KnowledgeRecord[] = [
+    {
+      ...baseRecord,
+      id: 'pt-1',
+      recordType: 'tarefa',
+      projectId: 'p-1',
+      status: 'concluido',
+    },
+    {
+      ...baseRecord,
+      id: 'pt-2',
+      recordType: 'tarefa',
+      projectId: 'p-1',
+      status: 'ativo',
+    },
+    {
+      ...baseRecord,
+      id: 'ot-1',
+      recordType: 'tarefa',
+      projectId: null,
+      objectiveId: 'obj-1',
+      status: 'concluido',
+    },
+  ];
+  assert.deepEqual(computeProjectTaskProgress('p-1', unifiedRecords), {
+    completed: 1,
+    total: 2,
+    percent: 50,
+  });
+  const unifiedObjProg = computeObjectiveProgress(objAuto, [proj, proj2], unifiedRecords);
+  assert.equal(unifiedObjProg.source, 'auto');
+  assert.equal(unifiedObjProg.percent, 75);
+  assert.equal(unifiedObjProg.completedTasks, 2);
+  assert.equal(unifiedObjProg.totalTasks, 3);
 });
 
 test('partitionRoutineItems sorts fixed commitments by time and moves prior-day flexible items to carryoverFlexible calmly', () => {
@@ -783,3 +830,73 @@ test('extractFirstSafeUrl detects valid http/https links cleanly and trims trail
   assert.equal(extractFirstSafeUrl('Sem ponto https://localhost/teste'), '');
   assert.equal(extractUrlHostname('https://www.camaraavare.sp.gov.br/pauta'), 'camaraavare.sp.gov.br');
 });
+
+test('normalizeRecordType maps legacy types to 4 canonical types and preserves task checks', () => {
+  assert.equal(normalizeRecordType('entrada'), 'entrada');
+  assert.equal(normalizeRecordType('tarefa'), 'tarefa');
+  assert.equal(normalizeRecordType('acao'), 'tarefa');
+  assert.equal(normalizeRecordType('compromisso'), 'tarefa');
+  assert.equal(normalizeRecordType('nota'), 'nota');
+  assert.equal(normalizeRecordType('ideia'), 'nota');
+  assert.equal(normalizeRecordType('decisao'), 'nota');
+  assert.equal(normalizeRecordType('oportunidade'), 'nota');
+  assert.equal(normalizeRecordType('referencia'), 'referencia');
+
+  assert.equal(isTaskRecordType('tarefa'), true);
+  assert.equal(isTaskRecordType('acao'), true);
+  assert.equal(isTaskRecordType('compromisso'), true);
+  assert.equal(isTaskRecordType('nota'), false);
+  assert.equal(isTaskRecordType('referencia'), false);
+});
+
+test('isTaskActiveOnDate and formatTaskPeriodBadge support continuous multi-day periods', () => {
+  const multiDay: KnowledgeRecord = {
+    ...baseRecord,
+    id: 'rec-multiday',
+    recordType: 'tarefa',
+    scheduledDate: '2026-12-10',
+    startDate: '2026-12-10',
+    endDate: '2026-12-14',
+    isFlexible: true,
+  };
+  assert.equal(isTaskActiveOnDate(multiDay, '2026-12-09'), false);
+  assert.equal(isTaskActiveOnDate(multiDay, '2026-12-10'), true);
+  assert.equal(isTaskActiveOnDate(multiDay, '2026-12-12'), true);
+  assert.equal(isTaskActiveOnDate(multiDay, '2026-12-14'), true);
+  assert.equal(isTaskActiveOnDate(multiDay, '2026-12-15'), false);
+
+  const badge = formatTaskPeriodBadge(multiDay, '2026-12-12', new Date(2026, 11, 12, 12));
+  assert.equal(badge, 'Dia 3/5 · Até 14/dez');
+
+  const singleDay: KnowledgeRecord = {
+    ...baseRecord,
+    recordType: 'tarefa',
+    scheduledDate: '2026-12-12',
+    startDate: null,
+    endDate: null,
+  };
+  assert.equal(formatTaskPeriodBadge(singleDay, '2026-12-12'), null);
+});
+
+test('extractTagSuggestions ranks by frequency, ignores accents, and excludes already-selected tags', () => {
+  const recs: KnowledgeRecord[] = [
+    { ...baseRecord, id: 'r1', tags: [{ label: 'São Paulo', dimension: 'situacao' }, { label: 'saude', dimension: 'assunto' }] },
+    { ...baseRecord, id: 'r2', tags: [{ label: 'sao paulo', dimension: 'situacao' }, { label: 'Trabalho', dimension: 'assunto' }] },
+    { ...baseRecord, id: 'r3', tags: [{ label: 'Trabalho', dimension: 'assunto' }, { label: 'sao paulo', dimension: 'situacao' }] },
+    { ...baseRecord, id: 'r4', status: 'arquivado', archivedAt: '2026-12-08T10:00:00.000Z', tags: [{ label: 'Arquivada', dimension: 'assunto' }] },
+  ];
+
+  const all = extractTagSuggestions(recs);
+  assert.equal(all[0].label, 'São Paulo');
+  assert.equal(all[0].count, 3);
+  assert.equal(all[1].label, 'Trabalho');
+  assert.equal(all[1].count, 2);
+  assert.ok(!all.some((t) => t.label === 'Arquivada'));
+
+  const filtered = extractTagSuggestions(recs, '#sao', ['São Paulo']);
+  assert.equal(filtered.length, 0);
+
+  const searchSaude = extractTagSuggestions(recs, 'saud');
+  assert.deepEqual(searchSaude.map((s) => s.label), ['saude']);
+});
+

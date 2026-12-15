@@ -14,7 +14,7 @@ import type {
   ReviewPeriodType,
 } from '../types/anotai';
 import { FINANCE_STATUS_LABELS, REVIEW_RHYTHM_LABELS } from '../types/anotai';
-import { isHabitScheduledOnYmd } from './domain';
+import { isHabitScheduledOnYmd, isTaskRecordType } from './domain';
 
 const SHORT_MONTHS_PT = [
   'jan',
@@ -243,8 +243,27 @@ export function computeReviewMetrics(input: ComputeReviewMetricsInput): ReviewMe
   }
 
   let milestonesCompleted = 0;
+  const countedMigratedIds = new Set<string>();
+  for (const rec of records) {
+    const isArchived = rec.status === 'arquivado' || rec.archivedAt !== null;
+    if (
+      !isArchived &&
+      rec.projectId &&
+      isTaskRecordType(rec.recordType) &&
+      rec.status === 'concluido' &&
+      inRange(isoToYmd(rec.updatedAt), startDate, endDate)
+    ) {
+      milestonesCompleted += 1;
+      countedMigratedIds.add(rec.id);
+      touchedProjects.add(rec.projectId);
+    }
+  }
   for (const ms of milestones) {
-    if (ms.completed && inRange(isoToYmd(ms.completedAt || ms.updatedAt), startDate, endDate)) {
+    if (
+      !countedMigratedIds.has(`task_ms_${ms.id}`) &&
+      ms.completed &&
+      inRange(isoToYmd(ms.completedAt || ms.updatedAt), startDate, endDate)
+    ) {
       milestonesCompleted += 1;
       touchedProjects.add(ms.projectId);
     }
@@ -404,7 +423,7 @@ export function exportReviewToMarkdown(
   lines.push(
     `- Projetos ativos com movimento: ${review.metrics.activeProjectsTouched}/${review.metrics.activeProjectsTotal}`
   );
-  lines.push(`- Marcos concluídos: ${review.metrics.milestonesCompleted}`);
+  lines.push(`- Tarefas de projeto concluídas: ${review.metrics.milestonesCompleted}`);
   lines.push(
     `- Hábitos registrados: ${review.metrics.habitLogsCount}/${review.metrics.habitTargetCount}`
   );

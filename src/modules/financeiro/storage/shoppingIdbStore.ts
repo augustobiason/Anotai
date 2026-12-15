@@ -8,11 +8,12 @@ import type {
   ShoppingPendingOp,
 } from '../types/shopping';
 import {
-  DEFAULT_SHARED_LIST_ID,
+  DEFAULT_PRIVATE_LIST_ID,
   buildSandboxShoppingSeed,
   mergeCategoriesWithDefaults,
   mergeListsWithDefaults,
   normalizeLegacyShoppingItem,
+  resolveItemListId,
 } from '../utils/shoppingHelpers';
 
 const STORE_LISTS = 'shopping_lists';
@@ -25,6 +26,8 @@ const META_PENDING_OPS_KEY = 'fin_shopping_pending_ops';
 const META_COUPLE_ID_KEY = 'fin_shopping_couple_id';
 const META_ACTIVE_LIST_ID_KEY = 'fin_shopping_active_list_id';
 const META_SANDBOX_SEEDED_KEY = 'fin_shopping_sandbox_seeded';
+const META_DELETED_LISTS_KEY = 'fin_shopping_deleted_lists';
+const META_DELETED_CATS_KEY = 'fin_shopping_deleted_categories';
 
 function reqPromise<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -119,7 +122,7 @@ export class ShoppingIdbStore {
       .put({ key: META_COUPLE_ID_KEY, value: 'couple_sandbox_casal' });
     txWrite
       .objectStore(STORE_META)
-      .put({ key: META_ACTIVE_LIST_ID_KEY, value: DEFAULT_SHARED_LIST_ID });
+      .put({ key: META_ACTIVE_LIST_ID_KEY, value: DEFAULT_PRIVATE_LIST_ID });
     await txDone(txWrite);
   }
 
@@ -129,6 +132,8 @@ export class ShoppingIdbStore {
     items: ShoppingItem[];
     catalog: ShoppingCatalogEntry[];
     pendingOps: ShoppingPendingOp[];
+    deletedListIds: string[];
+    deletedCategoryIds: string[];
     cachedCoupleId: string;
     activeListId: string;
   }> {
@@ -137,21 +142,37 @@ export class ShoppingIdbStore {
       [STORE_LISTS, STORE_CATS, STORE_ITEMS, STORE_CATALOG, STORE_META],
       'readonly'
     );
-    const [rawLists, rawCats, rawItems, rawCatalog, pendingMeta, coupleMeta, activeListMeta] =
-      await Promise.all([
-        reqPromise<ShoppingList[]>(tx.objectStore(STORE_LISTS).getAll()),
-        reqPromise<ShoppingCategory[]>(tx.objectStore(STORE_CATS).getAll()),
-        reqPromise<ShoppingItem[]>(tx.objectStore(STORE_ITEMS).getAll()),
-        reqPromise<ShoppingCatalogEntry[]>(tx.objectStore(STORE_CATALOG).getAll()),
-        reqPromise<unknown>(tx.objectStore(STORE_META).get(META_PENDING_OPS_KEY)),
-        reqPromise<unknown>(tx.objectStore(STORE_META).get(META_COUPLE_ID_KEY)),
-        reqPromise<unknown>(tx.objectStore(STORE_META).get(META_ACTIVE_LIST_ID_KEY)),
-      ]);
+    const [
+      rawLists,
+      rawCats,
+      rawItems,
+      rawCatalog,
+      pendingMeta,
+      coupleMeta,
+      activeListMeta,
+      deletedListsMeta,
+      deletedCatsMeta,
+    ] = await Promise.all([
+      reqPromise<ShoppingList[]>(tx.objectStore(STORE_LISTS).getAll()),
+      reqPromise<ShoppingCategory[]>(tx.objectStore(STORE_CATS).getAll()),
+      reqPromise<ShoppingItem[]>(tx.objectStore(STORE_ITEMS).getAll()),
+      reqPromise<ShoppingCatalogEntry[]>(tx.objectStore(STORE_CATALOG).getAll()),
+      reqPromise<unknown>(tx.objectStore(STORE_META).get(META_PENDING_OPS_KEY)),
+      reqPromise<unknown>(tx.objectStore(STORE_META).get(META_COUPLE_ID_KEY)),
+      reqPromise<unknown>(tx.objectStore(STORE_META).get(META_ACTIVE_LIST_ID_KEY)),
+      reqPromise<unknown>(tx.objectStore(STORE_META).get(META_DELETED_LISTS_KEY)),
+      reqPromise<unknown>(tx.objectStore(STORE_META).get(META_DELETED_CATS_KEY)),
+    ]);
     await txDone(tx);
 
     const cachedCoupleId = readMetaVal<string>(coupleMeta, '');
     const pendingOps = readMetaVal<ShoppingPendingOp[]>(pendingMeta, []);
-    const activeListId = readMetaVal<string>(activeListMeta, DEFAULT_SHARED_LIST_ID);
+    const activeListId = readMetaVal<string>(activeListMeta, DEFAULT_PRIVATE_LIST_ID);
+    const deletedListIds = readMetaVal<string[]>(deletedListsMeta, []);
+    const deletedCategoryIds = readMetaVal<string[]>(deletedCatsMeta, []);
+
+    const safeDeletedLists = Array.isArray(deletedListIds) ? deletedListIds : [];
+    const safeDeletedCats = Array.isArray(deletedCategoryIds) ? deletedCategoryIds : [];
 
     const normalizedItems = (rawItems || []).map(normalizeLegacyShoppingItem);
 
@@ -167,16 +188,28 @@ export class ShoppingIdbStore {
     }
 
     return {
-      lists: mergeListsWithDefaults(rawLists || [], this.effectiveUid, cachedCoupleId),
-      categories: mergeCategoriesWithDefaults(rawCats || [], this.effectiveUid, cachedCoupleId),
+      lists: mergeListsWithDefaults(
+        rawLists || [],
+        this.effectiveUid,
+        cachedCoupleId,
+        safeDeletedLists
+      ),
+      categories: mergeCategoriesWithDefaults(
+        rawCats || [],
+        this.effectiveUid,
+        cachedCoupleId,
+        safeDeletedCats
+      ),
       items: normalizedItems,
       catalog: rawCatalog || [],
       pendingOps: Array.isArray(pendingOps) ? pendingOps : [],
+      deletedListIds: safeDeletedLists,
+      deletedCategoryIds: safeDeletedCats,
       cachedCoupleId: typeof cachedCoupleId === 'string' ? cachedCoupleId : '',
       activeListId:
         typeof activeListId === 'string' && activeListId.trim()
           ? activeListId
-          : DEFAULT_SHARED_LIST_ID,
+          : DEFAULT_PRIVATE_LIST_ID,
     };
   }
 
@@ -194,7 +227,7 @@ export class ShoppingIdbStore {
     const itemsStore = tx.objectStore(STORE_ITEMS);
     const allItems = await reqPromise<ShoppingItem[]>(itemsStore.getAll());
     for (const item of allItems) {
-      if (item.listId === listId) {
+      if (resolveItemListId(item) === listId) {
         itemsStore.delete(item.id);
       }
     }
@@ -339,6 +372,20 @@ export class ShoppingIdbStore {
     await txDone(tx);
   }
 
+  async saveDeletedListIds(ids: string[]): Promise<void> {
+    const db = await this.ensureDb();
+    const tx = db.transaction([STORE_META], 'readwrite');
+    tx.objectStore(STORE_META).put({ key: META_DELETED_LISTS_KEY, value: ids });
+    await txDone(tx);
+  }
+
+  async saveDeletedCategoryIds(ids: string[]): Promise<void> {
+    const db = await this.ensureDb();
+    const tx = db.transaction([STORE_META], 'readwrite');
+    tx.objectStore(STORE_META).put({ key: META_DELETED_CATS_KEY, value: ids });
+    await txDone(tx);
+  }
+
   async clearShoppingStores(): Promise<void> {
     const db = await this.ensureDb();
     const tx = db.transaction(
@@ -353,6 +400,8 @@ export class ShoppingIdbStore {
     tx.objectStore(STORE_META).delete(META_COUPLE_ID_KEY);
     tx.objectStore(STORE_META).delete(META_ACTIVE_LIST_ID_KEY);
     tx.objectStore(STORE_META).delete(META_SANDBOX_SEEDED_KEY);
+    tx.objectStore(STORE_META).delete(META_DELETED_LISTS_KEY);
+    tx.objectStore(STORE_META).delete(META_DELETED_CATS_KEY);
     await txDone(tx);
   }
 }

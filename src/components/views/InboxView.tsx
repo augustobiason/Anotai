@@ -3,26 +3,40 @@ import {
   AlertCircle,
   Archive,
   ArrowUpRight,
+  CalendarDays,
   Check,
+  CheckSquare,
+  Clock,
   Compass,
+  FileAudio,
+  ImagePlus,
+  Inbox,
   Link2,
   Loader2,
   Lock,
+  Mic,
   Paperclip,
   Plus,
+  Receipt,
+  Square,
   Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
+import { localRepo } from '../../db/indexedDb';
 import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
+import { upsertFinanceInboxItemFirestore } from '../../modules/financeiro/services/firestoreSync';
 import { isGeminiKeyConfigError, requestAiTriage } from '../../services/aiClient';
 import type {
   AiTriageSuggestion,
+  FinanceInboxItem,
   KnowledgeRecord,
   PrivacyLevel,
   RecordAttachment,
   RecordType,
+  TagItem,
 } from '../../types/anotai';
 import {
   EPISTEMIC_LABELS,
@@ -38,11 +52,42 @@ import {
   extractFirstSafeUrl,
   extractUrlHostname,
   matchAutoRules,
+  normalizeText,
   validateCaptureInput,
 } from '../../utils/domain';
-import { createId, formatBytes, formatDateTime } from '../../utils/format';
+import { createId, formatBytes, formatDateTime, shiftYmd, toYmd } from '../../utils/format';
+import { SANDBOX_TEST_UID } from '../../utils/rbac';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { MissingGeminiKeyNotice } from '../MissingGeminiKeyNotice';
+import { TagInputWithSuggestions } from '../TagInputWithSuggestions';
+
+const MAX_ATTACHMENT_BYTES = 4_000_000;
+
+type InboxCaptureMode = 'entrada' | 'tarefa' | 'gasto';
+type TaskDatePreset = 'hoje' | 'amanha' | 'periodo';
+
+function formatRecordingClock(totalSeconds: number): string {
+  const mm = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const ss = String(totalSeconds % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function parseBrlAmount(raw: string): number {
+  const cleaned = raw.replace(/\s+/g, '').replace(/^R\$/i, '');
+  if (!cleaned) return NaN;
+  const normalized = cleaned.includes(',')
+    ? cleaned.replace(/\./g, '').replace(',', '.')
+    : cleaned;
+  const num = Number(normalized);
+  return Number.isFinite(num) ? Math.round(num * 100) / 100 : NaN;
+}
+
+function formatBrlPreview(amount: number): string {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(amount);
+}
 
 const PROMOTE_TARGETS: Array<{ type: RecordType; label: string }> = [
   { type: 'tarefa', label: 'Tarefa' },
@@ -54,33 +99,83 @@ export function InboxView() {
   const {
     records,
     areas,
+    objectives,
     projects,
     rules,
     isOnline,
+    vaultConfigured,
+    isVaultUnlocked,
+    openVaultModal,
     createRecord,
     updateRecord,
     archiveRecord,
+    deleteRecord,
     setOpenRecordId,
     openAiSettings,
     notify,
   } = useAnotai();
-  const { user } = useAuth();
+  const { user, userProfile, isTestMode } = useAuth();
   const geminiKey = useGeminiKeyStatus(user?.uid);
+  const isFinanceOnly = !isTestMode && userProfile?.role === 'finance_only';
+  const todayYmd = useMemo(() => toYmd(), []);
+  const tomorrowYmd = useMemo(() => shiftYmd(todayYmd, 1), [todayYmd]);
 
+  const [mode, setMode] = useState<InboxCaptureMode>('entrada');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceLabel, setSourceLabel] = useState('');
   const [dismissedAutoUrl, setDismissedAutoUrl] = useState('');
   const [privacyLevel, setPrivacyLevel] = useState<PrivacyLevel>('pessoal');
+  const [tags, setTags] = useState<TagItem[]>([]);
+  const [areaId, setAreaId] = useState('');
+  const [projectId, setProjectId] = useState('');
+  const [objectiveId, setObjectiveId] = useState('');
   const [showLinkRow, setShowLinkRow] = useState(false);
+  const [showClassifyRow, setShowClassifyRow] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const mobileToolsRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+
+  // Tarefa fields
+  const [taskPreset, setTaskPreset] = useState<TaskDatePreset>('hoje');
+  const [scheduledDate, setScheduledDate] = useState(todayYmd);
+  const [startDate, setStartDate] = useState(todayYmd);
+  const [endDate, setEndDate] = useState(() => shiftYmd(todayYmd, 2));
+  const [scheduledTime, setScheduledTime] = useState('');
+  const [isFixedSchedule, setIsFixedSchedule] = useState(false);
+
+  // Gasto Rápido fields
+  const [gastoAmountStr, setGastoAmountStr] = useState('');
+  const [gastoDesc, setGastoDesc] = useState('');
+  const [gastoDate, setGastoDate] = useState(todayYmd);
+  const [submittingGasto, setSubmittingGasto] = useState(false);
+
   const [attachments, setAttachments] = useState<RecordAttachment[]>([]);
-  const [errors, setErrors] = useState<{ title?: string; sourceUrl?: string }>({});
+  const [errors, setErrors] = useState<{
+    title?: string;
+    sourceUrl?: string;
+    gastoAmount?: string;
+    gastoDesc?: string;
+  }>({});
   const [attachError, setAttachError] = useState('');
   const [filterMode, setFilterMode] = useState<'pendentes' | 'arquivadas'>('pendentes');
+
+  useEffect(() => {
+    return () => {
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   useEffect(() => {
     if (!mobileToolsOpen) return;
@@ -105,6 +200,7 @@ export function InboxView() {
   const [aiErrors, setAiErrors] = useState<Record<string, string>>({});
   const [aiMissingKeyIds, setAiMissingKeyIds] = useState<Record<string, boolean>>({});
   const [restrictedConfirmItem, setRestrictedConfirmItem] = useState<KnowledgeRecord | null>(null);
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState<KnowledgeRecord | null>(null);
 
   useEffect(() => {
     if (geminiKey.configured) {
@@ -135,16 +231,14 @@ export function InboxView() {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [records, filterMode]);
 
+  const activeAreas = useMemo(() => areas.filter((a) => !a.archived), [areas]);
   const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a.name])), [areas]);
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
 
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const appendLocalFile = (file: File) => {
     setAttachError('');
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 4_000_000) {
-      setAttachError('Arquivo excede o limite local de 4 MB.');
-      e.target.value = '';
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setAttachError(`"${file.name}" excede o limite local de 4 MB.`);
       return;
     }
     const reader = new FileReader();
@@ -165,11 +259,181 @@ export function InboxView() {
       ]);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files) return;
+    Array.from(files).forEach(appendLocalFile);
     e.target.value = '';
   };
 
-  const handleCapture = async (e: React.FormEvent, applyRule = false) => {
-    e.preventDefault();
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file' && (item.type.startsWith('image/') || item.type.startsWith('audio/'))) {
+        const file = item.getAsFile();
+        if (file) {
+          appendLocalFile(file);
+        }
+      }
+    }
+  };
+
+  const handleToggleAudioRecording = async () => {
+    setAttachError('');
+    if (isRecordingAudio) {
+      mediaRecorderRef.current?.stop();
+      setIsRecordingAudio(false);
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setAttachError('Gravação direta de áudio não disponível neste navegador. Use Enviar áudio para anexar um arquivo.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const preferredMime = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
+        const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        if (blob.size === 0) return;
+        if (blob.size > MAX_ATTACHMENT_BYTES) {
+          setAttachError('A gravação excedeu o limite local de 4 MB.');
+          return;
+        }
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const filename = `audio-${hh}h${mm}.${ext}`;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result !== 'string') return;
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id: createId('att'),
+              name: filename,
+              mimeType,
+              sizeBytes: blob.size,
+              dataUrl: reader.result as string,
+              createdAt: now.toISOString(),
+            },
+          ]);
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingSeconds(0);
+      setIsRecordingAudio(true);
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      setAttachError('Não foi possível acessar o microfone. Verifique a permissão ou anexe um arquivo de áudio.');
+    }
+  };
+
+  const handleSubmitGasto = async () => {
+    const parsedAmount = parseBrlAmount(gastoAmountStr);
+    const cleanDesc = gastoDesc.trim();
+    const nextErrs: { gastoAmount?: string; gastoDesc?: string } = {};
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      nextErrs.gastoAmount = 'Informe um valor maior que zero.';
+    }
+    if (!cleanDesc) {
+      nextErrs.gastoDesc = 'Descreva brevemente o gasto.';
+    }
+    if (nextErrs.gastoAmount || nextErrs.gastoDesc) {
+      setErrors(nextErrs);
+      return;
+    }
+
+    setSubmittingGasto(true);
+    try {
+      const cleanDate = gastoDate || todayYmd;
+      const nowIso = new Date().toISOString();
+      const storageUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || SANDBOX_TEST_UID;
+
+      const linkedTags: TagItem[] = [
+        { label: 'gasto-rapido', dimension: 'origem' },
+        ...tags.filter((t) => normalizeText(t.label) !== 'gasto-rapido'),
+      ];
+      const linkedRecord = await createRecord({
+        recordType: 'entrada',
+        title: `${cleanDesc} · ${formatBrlPreview(parsedAmount)}`,
+        content: `Gasto rápido enviado à Caixa de Entrada Financeira (${cleanDate}).`,
+        privacyLevel: 'pessoal',
+        scheduledDate: cleanDate,
+        tags: linkedTags,
+      });
+
+      const inboxItem: FinanceInboxItem = {
+        id: createId('finbox'),
+        ownerUid: storageUid,
+        amount: parsedAmount,
+        description: cleanDesc,
+        txDate: cleanDate,
+        status: 'pending',
+        linkedRecordId: linkedRecord.id,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await localRepo.saveFinanceInboxItem(inboxItem);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('anotai:finance-inbox-updated'));
+      }
+      if (!isTestMode && user?.uid) {
+        void upsertFinanceInboxItemFirestore(user.uid, inboxItem, false).catch(() => {
+          // Non-blocking: item remains safely stored in IndexedDB fin_inbox
+        });
+      }
+
+      setGastoAmountStr('');
+      setGastoDesc('');
+      setGastoDate(todayYmd);
+      setTags([]);
+      setErrors({});
+      notify('Gasto enviado para a Caixa de Entrada Financeira.', 'ok');
+    } finally {
+      setSubmittingGasto(false);
+    }
+  };
+
+  const handleCapture = async (e?: React.FormEvent, applyRule = false) => {
+    if (e) e.preventDefault();
+    if (mode === 'gasto') {
+      await handleSubmitGasto();
+      return;
+    }
+
     const resolvedUrl = sourceUrl.trim() || detectedUrl;
     const check = validateCaptureInput({
       title,
@@ -183,8 +447,46 @@ export function InboxView() {
     }
     setErrors({});
 
+    const effectiveType: RecordType =
+      mode === 'tarefa'
+        ? 'tarefa'
+        : applyRule && liveSuggestion?.recordType
+          ? liveSuggestion.recordType
+          : 'entrada';
+
+    let finalScheduledDate: string | null = null;
+    let finalStartDate: string | null = null;
+    let finalEndDate: string | null = null;
+    let finalTime: string | null = null;
+    let finalFlexible = true;
+
+    if (effectiveType === 'tarefa') {
+      if (taskPreset === 'periodo') {
+        const s = startDate || todayYmd;
+        const eDate = endDate && endDate >= s ? endDate : s;
+        finalStartDate = s;
+        finalEndDate = eDate;
+        finalScheduledDate = s;
+      } else if (taskPreset === 'amanha') {
+        finalScheduledDate = tomorrowYmd;
+      } else {
+        finalScheduledDate = scheduledDate || todayYmd;
+      }
+      finalTime = scheduledTime.trim() ? scheduledTime.trim() : null;
+      finalFlexible = !(isFixedSchedule || Boolean(finalTime));
+    }
+
+    const mergedTags: TagItem[] = [...tags];
+    if (applyRule && liveSuggestion) {
+      for (const label of liveSuggestion.tags) {
+        if (!mergedTags.some((t) => normalizeText(t.label) === normalizeText(label))) {
+          mergedTags.push({ label, dimension: 'assunto' });
+        }
+      }
+    }
+
     await createRecord({
-      recordType: applyRule && liveSuggestion?.recordType ? liveSuggestion.recordType : 'entrada',
+      recordType: effectiveType,
       title:
         title.trim() || content.trim() || resolvedUrl || attachments.length === 0
           ? title
@@ -194,17 +496,24 @@ export function InboxView() {
       sourceLabel,
       privacyLevel,
       attachments,
-      areaIds: applyRule && liveSuggestion?.areaId ? [liveSuggestion.areaId] : [],
-      projectId: applyRule && liveSuggestion?.projectId ? liveSuggestion.projectId : null,
+      areaIds: areaId
+        ? [areaId]
+        : applyRule && liveSuggestion?.areaId
+          ? [liveSuggestion.areaId]
+          : [],
+      objectiveId: objectiveId || null,
+      projectId: projectId || (applyRule && liveSuggestion?.projectId ? liveSuggestion.projectId : null),
       frontName: applyRule && liveSuggestion?.frontName ? liveSuggestion.frontName : null,
       epistemicType:
         applyRule && liveSuggestion?.epistemicType
           ? liveSuggestion.epistemicType
           : 'nao_definido',
-      tags:
-        applyRule && liveSuggestion
-          ? liveSuggestion.tags.map((label) => ({ label, dimension: 'assunto' }))
-          : [],
+      isFlexible: finalFlexible,
+      scheduledDate: finalScheduledDate,
+      scheduledTime: finalTime,
+      startDate: finalStartDate,
+      endDate: finalEndDate,
+      tags: mergedTags,
     });
 
     setTitle('');
@@ -213,12 +522,21 @@ export function InboxView() {
     setSourceLabel('');
     setDismissedAutoUrl('');
     setPrivacyLevel('pessoal');
+    setTags([]);
+    setAreaId('');
+    setProjectId('');
+    setObjectiveId('');
     setAttachments([]);
     setShowLinkRow(false);
+    setShowClassifyRow(false);
+    setScheduledTime('');
+    setIsFixedSchedule(false);
     notify(
       applyRule && liveSuggestion
         ? `Salvo e organizado pela regra "${liveSuggestion.ruleName}".`
-        : 'Registro adicionado à Entrada.',
+        : effectiveType === 'tarefa'
+          ? 'Tarefa salva em Tarefas e hábitos.'
+          : 'Registro adicionado à Entrada.',
       'ok'
     );
   };
@@ -408,280 +726,809 @@ export function InboxView() {
       {/* Capture Composer */}
       <form
         onSubmit={(e) => void handleCapture(e, false)}
-        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"
+        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
       >
         <div className="space-y-3">
-          <label htmlFor="inbox-title" className="sr-only">
-            Título opcional
-          </label>
-          <input
-            id="inbox-title"
-            type="text"
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (errors.title) setErrors((p) => ({ ...p, title: undefined }));
-            }}
-            placeholder="Título opcional"
-            className="w-full border-b border-[var(--border)] bg-transparent pb-2 font-display text-lg font-medium text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none"
-          />
-          <label htmlFor="inbox-content" className="sr-only">
-            Conteúdo da captura
-          </label>
-          <textarea
-            id="inbox-content"
-            rows={3}
-            value={content}
-            onChange={(e) => {
-              setContent(e.target.value);
-              if (errors.title) setErrors((p) => ({ ...p, title: undefined }));
-            }}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault();
-                void handleCapture(e, false);
-              }
-            }}
-            placeholder="Escreva livremente: ideia de artigo, tarefa, link de notícia, referência, oportunidade..."
-            className="w-full resize-y bg-transparent text-[15px] leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none"
-          />
-          {detectedUrl && (
-            <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-              <span className="flex min-w-0 items-center gap-1.5 truncate">
-                <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-                <span className="truncate">
-                  Link detectado automaticamente:{' '}
-                  <strong className="font-medium text-[var(--foreground)]">
-                    {extractUrlHostname(detectedUrl)}
-                  </strong>
-                </span>
-              </span>
+          {/* Mode Selector */}
+          <div
+            role="tablist"
+            aria-label="Modo de captura na Entrada"
+            className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-subtle)] p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'entrada'}
+              onClick={() => {
+                setMode('entrada');
+                setErrors({});
+              }}
+              className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                mode === 'entrada'
+                  ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-sm'
+                  : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              <Inbox className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Entrada</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'tarefa'}
+              onClick={() => {
+                setMode('tarefa');
+                setErrors({});
+              }}
+              className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                mode === 'tarefa'
+                  ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-sm'
+                  : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              <CheckSquare className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span>Tarefa</span>
+            </button>
+            {!isFinanceOnly && (
               <button
                 type="button"
-                onClick={() => setDismissedAutoUrl(detectedUrl)}
-                aria-label="Ignorar link detectado"
-                className="shrink-0 text-[var(--muted)] hover:text-[var(--foreground)]"
+                role="tab"
+                aria-selected={mode === 'gasto'}
+                onClick={() => {
+                  setMode('gasto');
+                  setErrors({});
+                }}
+                className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  mode === 'gasto'
+                    ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-sm'
+                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                }`}
               >
-                <X className="h-3.5 w-3.5" />
+                <Receipt className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>Gasto Rápido</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
-          {errors.title && (
-            <p className="text-xs text-[var(--status-alert)]" role="alert">
-              {errors.title}
-            </p>
-          )}
-
-          {showLinkRow && (
-            <div className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2">
+          {mode === 'gasto' ? (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="inbox-gasto-amount" className="mb-1 block text-xs text-[var(--muted)]">
+                    Valor (R$)
+                  </label>
+                  <input
+                    id="inbox-gasto-amount"
+                    type="text"
+                    inputMode="decimal"
+                    value={gastoAmountStr}
+                    onChange={(e) => {
+                      setGastoAmountStr(e.target.value);
+                      if (errors.gastoAmount) setErrors((p) => ({ ...p, gastoAmount: undefined }));
+                    }}
+                    placeholder="0,00"
+                    className="font-mono-tabular min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  {errors.gastoAmount && (
+                    <p className="mt-1 text-xs text-[var(--status-alert)]" role="alert">
+                      {errors.gastoAmount}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label htmlFor="inbox-gasto-date" className="mb-1 block text-xs text-[var(--muted)]">
+                    Data
+                  </label>
+                  <input
+                    id="inbox-gasto-date"
+                    type="date"
+                    value={gastoDate}
+                    onChange={(e) => setGastoDate(e.target.value)}
+                    className="font-mono-tabular min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base text-[var(--foreground)] focus:border-[var(--accent)] focus:outline-none sm:text-sm"
+                  />
+                </div>
+              </div>
               <div>
-                <label htmlFor="inbox-url" className="mb-1 block text-xs text-[var(--muted)]">
-                  Link / notícia
+                <label htmlFor="inbox-gasto-desc" className="mb-1 block text-xs text-[var(--muted)]">
+                  Descrição
                 </label>
                 <input
-                  id="inbox-url"
-                  type="url"
-                  value={sourceUrl}
+                  id="inbox-gasto-desc"
+                  type="text"
+                  value={gastoDesc}
                   onChange={(e) => {
-                    setSourceUrl(e.target.value);
-                    if (errors.sourceUrl) setErrors((p) => ({ ...p, sourceUrl: undefined }));
+                    setGastoDesc(e.target.value);
+                    if (errors.gastoDesc) setErrors((p) => ({ ...p, gastoDesc: undefined }));
                   }}
-                  placeholder="https://..."
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
+                  placeholder="Ex.: Padaria do bairro, Uber, Farmácia..."
+                  className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none"
                 />
-                {errors.sourceUrl && (
+                {errors.gastoDesc && (
                   <p className="mt-1 text-xs text-[var(--status-alert)]" role="alert">
-                    {errors.sourceUrl}
+                    {errors.gastoDesc}
                   </p>
                 )}
               </div>
-              <div>
-                <label htmlFor="inbox-source" className="mb-1 block text-xs text-[var(--muted)]">
-                  Descrição da fonte
-                </label>
-                <input
-                  id="inbox-source"
-                  type="text"
-                  value={sourceLabel}
-                  onChange={(e) => setSourceLabel(e.target.value)}
-                  placeholder="Ex.: Câmara Municipal, entrevista, livro"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
-                />
+              <TagInputWithSuggestions
+                tags={tags}
+                onChange={setTags}
+                records={records}
+                inputId="inbox-gasto-tags"
+                compact
+              />
+              <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-[var(--muted)]">
+                  Fica privado na sua Caixa de Entrada Financeira até você confirmar no Painel Financeiro.
+                </p>
+                <button
+                  type="submit"
+                  disabled={submittingGasto}
+                  className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:text-sm"
+                >
+                  <Receipt className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{submittingGasto ? 'Enviando...' : 'Registrar gasto'}</span>
+                </button>
               </div>
             </div>
-          )}
+          ) : (
+            <>
+              {mode === 'tarefa' && (
+                <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]/55 p-3.5">
+                  <div>
+                    <label htmlFor="inbox-task-title" className="mb-1 block text-xs text-[var(--muted)]">
+                      O que precisa ser feito
+                    </label>
+                    <input
+                      id="inbox-task-title"
+                      type="text"
+                      value={title}
+                      onChange={(e) => {
+                        setTitle(e.target.value);
+                        if (errors.title) setErrors((p) => ({ ...p, title: undefined }));
+                      }}
+                      placeholder="Ex.: Enviar documentos, Revisar contrato, Ir ao cartório..."
+                      className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 inline-flex items-center gap-1 text-xs text-[var(--muted)]">
+                      <CalendarDays className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      Quando:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTaskPreset('hoje');
+                        setScheduledDate(todayYmd);
+                      }}
+                      className={`min-h-[36px] rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        taskPreset === 'hoje'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--foreground)]'
+                      }`}
+                    >
+                      Hoje
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTaskPreset('amanha');
+                        setScheduledDate(tomorrowYmd);
+                      }}
+                      className={`min-h-[36px] rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        taskPreset === 'amanha'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--foreground)]'
+                      }`}
+                    >
+                      Amanhã
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTaskPreset('periodo');
+                        const s = startDate || scheduledDate || todayYmd;
+                        setStartDate(s);
+                        if (!endDate || endDate < s) setEndDate(shiftYmd(s, 2));
+                      }}
+                      className={`min-h-[36px] rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        taskPreset === 'periodo'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--foreground)]'
+                      }`}
+                    >
+                      Vários dias
+                    </button>
+                  </div>
+                  {taskPreset === 'periodo' ? (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="inbox-task-start" className="mb-1 block text-xs text-[var(--muted)]">
+                          Início
+                        </label>
+                        <input
+                          id="inbox-task-start"
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setStartDate(v);
+                            if (v && endDate < v) setEndDate(v);
+                          }}
+                          className="font-mono-tabular min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base text-[var(--foreground)] sm:text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="inbox-task-end" className="mb-1 block text-xs text-[var(--muted)]">
+                          Fim
+                        </label>
+                        <input
+                          id="inbox-task-end"
+                          type="date"
+                          value={endDate}
+                          min={startDate || todayYmd}
+                          onChange={(e) => setEndDate(e.target.value)}
+                          className="font-mono-tabular min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base text-[var(--foreground)] sm:text-xs"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="inbox-task-date" className="mb-1 block text-xs text-[var(--muted)]">
+                          Data
+                        </label>
+                        <input
+                          id="inbox-task-date"
+                          type="date"
+                          value={scheduledDate}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setScheduledDate(v);
+                            if (v === tomorrowYmd) setTaskPreset('amanha');
+                            else setTaskPreset('hoje');
+                          }}
+                          className="font-mono-tabular min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base text-[var(--foreground)] sm:text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="inbox-task-time" className="mb-1 flex items-center gap-1 text-xs text-[var(--muted)]">
+                          <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                          Horário (opcional)
+                        </label>
+                        <input
+                          id="inbox-task-time"
+                          type="time"
+                          value={scheduledTime}
+                          onChange={(e) => {
+                            setScheduledTime(e.target.value);
+                            if (e.target.value) setIsFixedSchedule(true);
+                          }}
+                          className="font-mono-tabular min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base text-[var(--foreground)] sm:text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                    <input
+                      type="checkbox"
+                      checked={isFixedSchedule || Boolean(scheduledTime)}
+                      onChange={(e) => setIsFixedSchedule(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--accent)]"
+                    />
+                    <span>Horário fixo (destacar como compromisso em Tarefas e hábitos)</span>
+                  </label>
+                </div>
+              )}
 
-          {attachError && (
-            <p className="text-xs text-[var(--status-alert)]" role="alert">
-              {attachError}
-            </p>
-          )}
+              {mode === 'entrada' && (
+                <>
+                  <label htmlFor="inbox-title" className="sr-only">
+                    Título opcional
+                  </label>
+                  <input
+                    id="inbox-title"
+                    type="text"
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (errors.title) setErrors((p) => ({ ...p, title: undefined }));
+                    }}
+                    placeholder="Título opcional"
+                    className="w-full border-b border-[var(--border)] bg-transparent pb-2 font-display text-lg font-medium text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </>
+              )}
 
-          {attachments.length > 0 && (
-            <ul className="space-y-1 border-t border-[var(--border)] pt-2 text-xs text-[var(--muted)]">
-              {attachments.map((att) => (
-                <li key={att.id} className="flex items-center justify-between gap-2">
-                  <span className="truncate">
-                    {att.name} ·{' '}
-                    <span className="font-mono-tabular">{formatBytes(att.sizeBytes)}</span>
+              <label htmlFor="inbox-content" className="sr-only">
+                Conteúdo da captura
+              </label>
+              <textarea
+                id="inbox-content"
+                rows={mode === 'tarefa' ? 2 : 3}
+                value={content}
+                onChange={(e) => {
+                  setContent(e.target.value);
+                  if (errors.title) setErrors((p) => ({ ...p, title: undefined }));
+                }}
+                onPaste={handlePaste}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleCapture(undefined, false);
+                  }
+                }}
+                placeholder={
+                  mode === 'tarefa'
+                    ? 'Observações ou detalhes da tarefa (opcional — cole imagem ou áudio com Ctrl+V)...'
+                    : 'Escreva livremente, grave áudio ou cole um link, texto ou imagem...'
+                }
+                className="w-full resize-y bg-transparent text-base leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none sm:text-[15px]"
+              />
+
+              {detectedUrl && (
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                    <span className="truncate">
+                      Link detectado automaticamente:{' '}
+                      <strong className="font-medium text-[var(--foreground)]">
+                        {extractUrlHostname(detectedUrl)}
+                      </strong>
+                    </span>
                   </span>
                   <button
                     type="button"
-                    onClick={() => setAttachments((p) => p.filter((x) => x.id !== att.id))}
-                    className="hover:text-[var(--status-alert)]"
+                    onClick={() => setDismissedAutoUrl(detectedUrl)}
+                    aria-label="Ignorar link detectado"
+                    className="shrink-0 text-[var(--muted)] hover:text-[var(--foreground)]"
                   >
-                    Remover
+                    <X className="h-3.5 w-3.5" />
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
+                </div>
+              )}
 
-          {liveSuggestion && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs">
-              <span className="flex items-center gap-2 text-[var(--foreground)]">
-                <Tag className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-                <span>
-                  Regra local <strong>{liveSuggestion.ruleName}</strong> sugere classificar como{' '}
-                  {liveSuggestion.recordType
-                    ? RECORD_TYPE_LABELS[liveSuggestion.recordType]
-                    : 'Nota'}
-                  {liveSuggestion.frontName ? ` · ${liveSuggestion.frontName}` : ''}
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={(e) => void handleCapture(e, true)}
-                className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
-              >
-                Confirmar e classificar agora
-              </button>
-            </div>
-          )}
+              {errors.title && (
+                <p className="text-xs text-[var(--status-alert)]" role="alert">
+                  {errors.title}
+                </p>
+              )}
 
-          <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="sr-only"
-              onChange={handleFile}
-              aria-label="Anexar arquivo ou imagem na Entrada"
-            />
+              <TagInputWithSuggestions
+                tags={tags}
+                onChange={setTags}
+                records={records}
+                inputId="inbox-tags"
+                compact
+              />
 
-            {/* Desktop: all composer controls inline */}
-            <div className="hidden flex-wrap items-center gap-4 text-xs text-[var(--muted)] sm:flex">
-              <button
-                type="button"
-                onClick={() => setShowLinkRow((p) => !p)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 hover:text-[var(--foreground)]"
-              >
-                <Link2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                {showLinkRow ? 'Ocultar link' : 'Adicionar link'}
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex min-h-[36px] items-center gap-1.5 hover:text-[var(--foreground)]"
-              >
-                <Paperclip className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Anexar arquivo</span>
-              </button>
-              <select
-                value={privacyLevel}
-                onChange={(e) => setPrivacyLevel(e.target.value as PrivacyLevel)}
-                aria-label="Nível de privacidade"
-                className="rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-xs text-[var(--foreground)]"
-              >
-                {(['pessoal', 'restrito', 'sensivel'] as PrivacyLevel[]).map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {PRIVACY_LABELS[lvl]}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Mobile: compact single-row icons + "+" overflow menu */}
-            <div className="flex items-center gap-1 text-[var(--muted)] sm:hidden">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Anexar arquivo"
-                title="Anexar arquivo"
-                className="flex h-10 w-10 items-center justify-center rounded-lg hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
-              >
-                <Paperclip className="h-[18px] w-[18px]" strokeWidth={1.75} />
-              </button>
-              <div ref={mobileToolsRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setMobileToolsOpen((v) => !v)}
-                  aria-expanded={mobileToolsOpen}
-                  aria-haspopup="menu"
-                  aria-label="Mais opções da captura"
-                  className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
-                    mobileToolsOpen
-                      ? 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                      : 'hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
-                  }`}
-                >
-                  <Plus className="h-[18px] w-[18px]" strokeWidth={1.9} />
-                </button>
-                {mobileToolsOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Opções extras de captura"
-                    className="absolute left-0 top-full z-30 mt-1.5 w-56 rounded-lg border border-[var(--border)] bg-[var(--surface)] py-1.5 text-xs text-[var(--foreground)] shadow-sm"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setShowLinkRow((p) => !p);
-                        setMobileToolsOpen(false);
+              {showLinkRow && (
+                <div className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="inbox-url" className="mb-1 block text-xs text-[var(--muted)]">
+                      Link / notícia
+                    </label>
+                    <input
+                      id="inbox-url"
+                      type="url"
+                      value={sourceUrl}
+                      onChange={(e) => {
+                        setSourceUrl(e.target.value);
+                        if (errors.sourceUrl) setErrors((p) => ({ ...p, sourceUrl: undefined }));
                       }}
-                      className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-[var(--surface-subtle)]"
+                      placeholder="https://..."
+                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
+                    />
+                    {errors.sourceUrl && (
+                      <p className="mt-1 text-xs text-[var(--status-alert)]" role="alert">
+                        {errors.sourceUrl}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label htmlFor="inbox-source" className="mb-1 block text-xs text-[var(--muted)]">
+                      Descrição da fonte
+                    </label>
+                    <input
+                      id="inbox-source"
+                      type="text"
+                      value={sourceLabel}
+                      onChange={(e) => setSourceLabel(e.target.value)}
+                      placeholder="Ex.: Câmara Municipal, entrevista, livro"
+                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {showClassifyRow && (
+                <div className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="inbox-area" className="mb-1 block text-xs text-[var(--muted)]">
+                      Área da vida
+                    </label>
+                    <select
+                      id="inbox-area"
+                      value={areaId}
+                      onChange={(e) => setAreaId(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
                     >
-                      <Link2 className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
-                      <span>{showLinkRow ? 'Ocultar link manual' : 'Link / fonte manual'}</span>
-                    </button>
-                    <div className="mt-1 border-t border-[var(--border)] px-3 pt-2 pb-1">
-                      <label className="mb-1 block text-[11px] text-[var(--muted)]">
-                        Privacidade
-                      </label>
-                      <select
-                        value={privacyLevel}
-                        onChange={(e) => setPrivacyLevel(e.target.value as PrivacyLevel)}
-                        aria-label="Nível de privacidade (mobile)"
-                        className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-xs text-[var(--foreground)]"
-                      >
-                        {(['pessoal', 'restrito', 'sensivel'] as PrivacyLevel[]).map((lvl) => (
-                          <option key={lvl} value={lvl}>
-                            {PRIVACY_LABELS[lvl]}
+                      <option value="">Sem área</option>
+                      {activeAreas.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="inbox-project" className="mb-1 block text-xs text-[var(--muted)]">
+                      Projeto
+                    </label>
+                    <select
+                      id="inbox-project"
+                      value={projectId}
+                      onChange={(e) => setProjectId(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
+                    >
+                      <option value="">Nenhum</option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="inbox-objective" className="mb-1 block text-xs text-[var(--muted)]">
+                      Objetivo
+                    </label>
+                    <select
+                      id="inbox-objective"
+                      value={objectiveId}
+                      onChange={(e) => setObjectiveId(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
+                    >
+                      <option value="">Nenhum</option>
+                      {objectives
+                        .filter((o) => o.status !== 'arquivado')
+                        .map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.title}
                           </option>
                         ))}
-                      </select>
-                    </div>
+                    </select>
                   </div>
-                )}
-              </div>
-              {privacyLevel !== 'pessoal' && (
-                <span className="ml-1 inline-flex items-center gap-1 text-[11px] text-[var(--accent)]">
-                  <Lock className="h-3 w-3" strokeWidth={1.75} />
-                  {PRIVACY_LABELS[privacyLevel]}
-                </span>
+                </div>
               )}
-            </div>
 
-            <button
-              type="submit"
-              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] sm:text-sm"
-            >
-              <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-              <span className="sm:hidden">Capturar</span>
-              <span className="hidden sm:inline">Capturar na Entrada</span>
-            </button>
-          </div>
+              {attachError && (
+                <p className="text-xs text-[var(--status-alert)]" role="alert">
+                  {attachError}
+                </p>
+              )}
+
+              {attachments.length > 0 && (
+                <ul className="flex flex-wrap gap-2.5 border-t border-[var(--border)] pt-3">
+                  {attachments.map((att) => {
+                    const isImage =
+                      att.mimeType.startsWith('image/') && att.dataUrl?.startsWith('data:image/');
+                    const isAudio =
+                      att.mimeType.startsWith('audio/') && att.dataUrl?.startsWith('data:audio/');
+                    return (
+                      <li
+                        key={att.id}
+                        className="group relative flex flex-col gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] p-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 pr-5">
+                          {isImage ? (
+                            <ImagePlus className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                          ) : isAudio ? (
+                            <FileAudio className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                          ) : (
+                            <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                          )}
+                          <span className="max-w-[180px] truncate font-medium text-[var(--foreground)]">
+                            {att.name}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
+                            {formatBytes(att.sizeBytes)}
+                          </span>
+                        </div>
+                        {isImage && att.dataUrl && (
+                          <img
+                            src={att.dataUrl}
+                            alt={att.name}
+                            className="h-20 w-28 rounded object-cover"
+                          />
+                        )}
+                        {isAudio && att.dataUrl && (
+                          <audio controls preload="metadata" src={att.dataUrl} className="h-8 w-56" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setAttachments((p) => p.filter((x) => x.id !== att.id))}
+                          aria-label={`Remover anexo "${att.name}"`}
+                          className="absolute right-1.5 top-1.5 rounded p-0.5 text-[var(--muted-soft)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {privacyLevel === 'sensivel' && (
+                <p className="text-[11px] leading-relaxed text-[var(--muted)]">
+                  {vaultConfigured ? (
+                    isVaultUnlocked
+                      ? 'Cofre desbloqueado: este registro será criptografado em AES-256-GCM ao salvar.'
+                      : (
+                        <>
+                          Cofre trancado: será criptografado ao destrancar.{' '}
+                          <button
+                            type="button"
+                            onClick={() => openVaultModal('unlock')}
+                            className="font-medium text-[var(--accent)] hover:underline"
+                          >
+                            Desbloquear agora
+                          </button>
+                        </>
+                      )
+                  ) : (
+                    <>
+                      Marcado como sensível (nunca enviado a IA externa).{' '}
+                      <button
+                        type="button"
+                        onClick={() => openVaultModal('setup')}
+                        className="font-medium text-[var(--accent)] hover:underline"
+                      >
+                        Ativar cofre
+                      </button>
+                    </>
+                  )}
+                </p>
+              )}
+
+              {liveSuggestion && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs">
+                  <span className="flex items-center gap-2 text-[var(--foreground)]">
+                    <Tag className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                    <span>
+                      Regra local <strong>{liveSuggestion.ruleName}</strong> sugere classificar como{' '}
+                      {liveSuggestion.recordType
+                        ? RECORD_TYPE_LABELS[liveSuggestion.recordType]
+                        : 'Nota'}
+                      {liveSuggestion.frontName ? ` · ${liveSuggestion.frontName}` : ''}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => void handleCapture(e, true)}
+                    className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
+                  >
+                    Confirmar e classificar agora
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+                <input
+                  ref={audioFileInputRef}
+                  type="file"
+                  accept="audio/*"
+                  onChange={handleFile}
+                  className="sr-only"
+                  aria-label="Enviar arquivo de áudio na Entrada"
+                />
+                <input
+                  ref={docFileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,.md,.csv,.doc,.docx,.xls,.xlsx"
+                  onChange={handleFile}
+                  className="sr-only"
+                  aria-label="Anexar arquivo na Entrada"
+                />
+
+                {/* Media & details toolbar */}
+                <div className="flex flex-wrap items-center gap-1 text-[var(--muted)]">
+                  <label
+                    title="Anexar imagem"
+                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:h-9 sm:w-9"
+                  >
+                    <ImagePlus className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleFile}
+                      className="sr-only"
+                      aria-label="Anexar imagem na Entrada"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleAudioRecording()}
+                    aria-pressed={isRecordingAudio}
+                    aria-label={isRecordingAudio ? 'Parar gravação de áudio' : 'Gravar áudio'}
+                    title={isRecordingAudio ? 'Parar gravação' : 'Gravar áudio'}
+                    className={`flex h-10 items-center justify-center rounded-lg transition-colors sm:h-9 ${
+                      isRecordingAudio
+                        ? 'gap-1.5 bg-[var(--status-alert-soft)] px-2.5 text-xs font-medium text-[var(--status-alert)]'
+                        : 'w-10 hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:w-9'
+                    }`}
+                  >
+                    {isRecordingAudio ? (
+                      <>
+                        <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                        <span className="font-mono-tabular">
+                          {formatRecordingClock(recordingSeconds)}
+                        </span>
+                      </>
+                    ) : (
+                      <Mic className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {/* Desktop inline buttons */}
+                  <button
+                    type="button"
+                    onClick={() => audioFileInputRef.current?.click()}
+                    aria-label="Enviar arquivo de áudio"
+                    title="Enviar áudio"
+                    className="hidden h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:inline-flex"
+                  >
+                    <FileAudio className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => docFileInputRef.current?.click()}
+                    aria-label="Anexar arquivo"
+                    title="Anexar arquivo"
+                    className="hidden h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:inline-flex"
+                  >
+                    <Paperclip className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowLinkRow((p) => !p)}
+                    aria-pressed={showLinkRow}
+                    aria-label={showLinkRow ? 'Ocultar link manual' : 'Link de fonte manual'}
+                    title="Link de fonte manual"
+                    className={`hidden h-9 w-9 items-center justify-center rounded-lg transition-colors sm:inline-flex ${
+                      showLinkRow
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    <Link2 className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowClassifyRow((p) => !p)}
+                    className="hidden min-h-[36px] items-center rounded-lg px-2.5 text-xs font-medium hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] sm:inline-flex"
+                  >
+                    {showClassifyRow ? 'Ocultar vínculos' : 'Área / Projeto / Objetivo'}
+                  </button>
+                  <select
+                    value={privacyLevel}
+                    onChange={(e) => setPrivacyLevel(e.target.value as PrivacyLevel)}
+                    aria-label="Nível de privacidade"
+                    className="hidden rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-xs text-[var(--foreground)] sm:inline-block"
+                  >
+                    {(['pessoal', 'restrito', 'sensivel'] as PrivacyLevel[]).map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        {PRIVACY_LABELS[lvl]}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* Mobile overflow menu */}
+                  <div ref={mobileToolsRef} className="relative sm:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setMobileToolsOpen((v) => !v)}
+                      aria-expanded={mobileToolsOpen}
+                      aria-haspopup="menu"
+                      aria-label="Mais opções da captura"
+                      className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
+                        mobileToolsOpen
+                          ? 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                          : 'hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                      }`}
+                    >
+                      <Plus className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                    </button>
+                    {mobileToolsOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Opções extras de captura"
+                        className="absolute left-0 top-full z-30 mt-1.5 w-60 rounded-lg border border-[var(--border)] bg-[var(--surface)] py-1.5 text-xs text-[var(--foreground)] shadow-sm"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMobileToolsOpen(false);
+                            audioFileInputRef.current?.click();
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-[var(--surface-subtle)]"
+                        >
+                          <FileAudio className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                          <span>Enviar áudio</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMobileToolsOpen(false);
+                            docFileInputRef.current?.click();
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-[var(--surface-subtle)]"
+                        >
+                          <Paperclip className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                          <span>Anexar arquivo</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowLinkRow((p) => !p);
+                            setMobileToolsOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-[var(--surface-subtle)]"
+                        >
+                          <Link2 className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                          <span>{showLinkRow ? 'Ocultar link manual' : 'Link / fonte manual'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowClassifyRow((p) => !p);
+                            setMobileToolsOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-[var(--surface-subtle)]"
+                        >
+                          <Tag className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                          <span>{showClassifyRow ? 'Ocultar vínculos' : 'Área / Projeto / Objetivo'}</span>
+                        </button>
+                        <div className="mt-1 border-t border-[var(--border)] px-3 pt-2 pb-1">
+                          <label className="mb-1 block text-[11px] text-[var(--muted)]">
+                            Privacidade
+                          </label>
+                          <select
+                            value={privacyLevel}
+                            onChange={(e) => setPrivacyLevel(e.target.value as PrivacyLevel)}
+                            aria-label="Nível de privacidade (mobile)"
+                            className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-base text-[var(--foreground)]"
+                          >
+                            {(['pessoal', 'restrito', 'sensivel'] as PrivacyLevel[]).map((lvl) => (
+                              <option key={lvl} value={lvl}>
+                                {PRIVACY_LABELS[lvl]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] sm:text-sm"
+                >
+                  <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+                  <span>
+                    {mode === 'tarefa' ? 'Salvar tarefa' : 'Capturar'}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </form>
 
@@ -765,6 +1612,15 @@ export function InboxView() {
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
                         >
                           <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmItem(item)}
+                          aria-label={`Excluir "${item.title}"`}
+                          title="Excluir definitivamente"
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] transition-colors hover:border-[var(--status-alert)]/40 hover:bg-[var(--status-alert-soft)] hover:text-[var(--status-alert)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                         </button>
                       </div>
                     </div>
@@ -936,6 +1792,24 @@ export function InboxView() {
           const target = restrictedConfirmItem;
           setRestrictedConfirmItem(null);
           if (target) void executeAiTriage(target);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteConfirmItem)}
+        title="Excluir registro definitivamente?"
+        description={
+          deleteConfirmItem
+            ? `Tem certeza que deseja excluir "${deleteConfirmItem.title}" da Entrada? Esta ação removerá o item deste aparelho e da nuvem.`
+            : ''
+        }
+        confirmLabel="Excluir definitivamente"
+        destructive
+        onCancel={() => setDeleteConfirmItem(null)}
+        onConfirm={() => {
+          const target = deleteConfirmItem;
+          setDeleteConfirmItem(null);
+          if (target) void deleteRecord(target.id);
         }}
       />
     </div>

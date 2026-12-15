@@ -1,22 +1,46 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { consumePendingQuickExpense, QUICK_EXPENSE_EVENT } from '../../utils/shareTarget';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FinanceProvider, useFinance } from './context/FinanceContext';
 import { Shell } from './components/Shell';
-import { EntryModal, type EntryModalInitialDraft } from './components/modals/EntryModal';
+import type { EntryModalInitialDraft } from './components/modals/EntryModal';
 import {
   buildQuickExpenseDraft,
   type PendingQuickExpense,
 } from './utils/quickGastoParser';
 import { OverviewView } from './components/views/OverviewView';
-import { TransactionsView } from './components/views/TransactionsView';
-import { BudgetsView } from './components/views/BudgetsView';
-import { ComparisonView } from './components/views/ComparisonView';
-import { InsightsView } from './components/views/InsightsView';
-import { AssistantView } from './components/views/AssistantView';
-import { SettingsView } from './components/views/SettingsView';
-import { ShoppingListView } from './components/views/ShoppingListView';
+
+const EntryModal = lazy(() =>
+  import('./components/modals/EntryModal').then((m) => ({ default: m.EntryModal }))
+);
+const TransactionsView = lazy(() =>
+  import('./components/views/TransactionsView').then((m) => ({ default: m.TransactionsView }))
+);
+const BudgetsView = lazy(() =>
+  import('./components/views/BudgetsView').then((m) => ({ default: m.BudgetsView }))
+);
+const ComparisonView = lazy(() =>
+  import('./components/views/ComparisonView').then((m) => ({ default: m.ComparisonView }))
+);
+const InsightsView = lazy(() =>
+  import('./components/views/InsightsView').then((m) => ({ default: m.InsightsView }))
+);
+const AssistantView = lazy(() =>
+  import('./components/views/AssistantView').then((m) => ({ default: m.AssistantView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/views/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const ShoppingListView = lazy(() =>
+  import('./components/views/ShoppingListView').then((m) => ({ default: m.ShoppingListView }))
+);
+
+const TabFallback: React.FC = () => (
+  <div className="flex min-h-[200px] items-center justify-center text-sm text-[var(--muted)]">
+    Carregando...
+  </div>
+);
 
 const FinanceiroRoutes: React.FC = () => {
   const { ready, configs } = useFinance();
@@ -59,26 +83,77 @@ const FinanceiroRoutes: React.FC = () => {
           }
         >
           <Route index element={<OverviewView />} />
-          <Route path="lancamentos" element={<TransactionsView />} />
-          <Route path="metas" element={<BudgetsView />} />
-          <Route path="comparativo" element={<ComparisonView />} />
-          <Route path="insights" element={<InsightsView />} />
-          <Route path="ia" element={<AssistantView />} />
-          <Route path="compras" element={<ShoppingListView />} />
-          <Route path="configuracoes" element={<SettingsView />} />
+          <Route
+            path="lancamentos"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <TransactionsView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="metas"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <BudgetsView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="comparativo"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <ComparisonView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="insights"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <InsightsView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="ia"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <AssistantView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="compras"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <ShoppingListView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="configuracoes"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <SettingsView />
+              </Suspense>
+            }
+          />
         </Route>
         <Route path="*" element={<Navigate to="/financeiro" replace />} />
       </Routes>
 
       {entryModalTab && (
-        <EntryModal
-          initialTab={entryModalTab}
-          initialDraft={entryInitialDraft}
-          onClose={() => {
-            setEntryModalTab(null);
-            setEntryInitialDraft(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <EntryModal
+            initialTab={entryModalTab}
+            initialDraft={entryInitialDraft}
+            onClose={() => {
+              setEntryModalTab(null);
+              setEntryInitialDraft(null);
+            }}
+          />
+        </Suspense>
       )}
     </>
   );

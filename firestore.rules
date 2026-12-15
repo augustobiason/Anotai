@@ -208,29 +208,32 @@ service cloud.firestore {
     function isValidCloudRecord(data, userId, recordId) {
       return data.keys().hasAll([
           'ownerUid', 'id', 'recordType', 'title', 'content', 'areaIds',
-          'projectId', 'frontName', 'status', 'epistemicType', 'privacyLevel',
+          'projectId', 'objectiveId', 'frontName', 'status', 'epistemicType', 'privacyLevel',
           'isEncrypted', 'encryptedPayload', 'tags', 'sourceUrl', 'sourceLabel',
           'attachments', 'linkedRecordIds', 'opportunityMeta', 'isFlexible',
-          'scheduledDate', 'scheduledTime', 'dueDate', 'deviceId', 'version',
-          'archivedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'scheduledDate', 'scheduledTime', 'startDate', 'endDate', 'dueDate',
+          'order', 'deviceId', 'version', 'archivedAt', 'clientCreatedAt',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerUid', 'id', 'recordType', 'title', 'content', 'areaIds',
-          'projectId', 'frontName', 'status', 'epistemicType', 'privacyLevel',
+          'projectId', 'objectiveId', 'frontName', 'status', 'epistemicType', 'privacyLevel',
           'isEncrypted', 'encryptedPayload', 'tags', 'sourceUrl', 'sourceLabel',
           'attachments', 'linkedRecordIds', 'opportunityMeta', 'isFlexible',
-          'scheduledDate', 'scheduledTime', 'dueDate', 'deviceId', 'version',
-          'archivedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'scheduledDate', 'scheduledTime', 'startDate', 'endDate', 'dueDate',
+          'order', 'deviceId', 'version', 'archivedAt', 'clientCreatedAt',
+          'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
         && data.id == recordId
         && isValidId(data.id)
-        && data.recordType in ['entrada', 'acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade', 'compromisso']
+        && data.recordType in ['entrada', 'tarefa', 'acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade', 'compromisso']
         && data.title is string && data.title.size() <= 500
         && data.content is string && data.content.size() <= 60000
         && isStringList(data.areaIds, 20)
         && isOptString(data.projectId, 128)
+        && isOptString(data.objectiveId, 128)
         && isOptString(data.frontName, 120)
         && data.status in ['ativo', 'concluido', 'aguardando', 'arquivado']
         && data.epistemicType in ['nao_definido', 'fato', 'interpretacao', 'opiniao', 'hipotese', 'proposta']
@@ -248,7 +251,10 @@ service cloud.firestore {
         && data.isFlexible is bool
         && isOptString(data.scheduledDate, 20)
         && isOptString(data.scheduledTime, 10)
+        && isOptString(data.startDate, 20)
+        && isOptString(data.endDate, 20)
         && isOptString(data.dueDate, 20)
+        && isOptNumber(data.order, 0, 1000000)
         && data.deviceId is string && data.deviceId.size() <= 128
         && data.version is int && data.version >= 1 && data.version <= 100000
         && isOptString(data.archivedAt, 40)
@@ -385,12 +391,12 @@ service cloud.firestore {
       return data.keys().hasAll([
           'ownerUid', 'id', 'name', 'description', 'areaId', 'cadence',
           'targetPerWeek', 'daysOfWeek', 'preferredPeriod', 'paused', 'archived',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'order', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerUid', 'id', 'name', 'description', 'areaId', 'cadence',
           'targetPerWeek', 'daysOfWeek', 'preferredPeriod', 'paused', 'archived',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'order', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -407,6 +413,7 @@ service cloud.firestore {
         && data.preferredPeriod in ['manha', 'tarde', 'noite', 'qualquer']
         && data.paused is bool
         && data.archived is bool
+        && isOptNumber(data.order, 0, 1000000)
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -572,7 +579,7 @@ service cloud.firestore {
         && isStringList(data.sourceRecordIds, 20)
         && isStringList(data.areaIds, 20)
         && isOptString(data.projectId, 128)
-        && data.suggestedRecordType in ['acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade']
+        && data.suggestedRecordType in ['tarefa', 'acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade']
         && isOptString(data.convertedRecordId, 128)
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
@@ -981,6 +988,36 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFinanceInboxItem(data, userId, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'amount', 'description', 'txDate', 'status',
+          'linkedRecordId', 'confirmedTxId', 'sharedChoice', 'bank', 'cat',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'amount', 'description', 'txDate', 'status',
+          'linkedRecordId', 'confirmedTxId', 'sharedChoice', 'bank', 'cat',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == itemId
+        && isValidId(data.id)
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000000
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && data.txDate is string && data.txDate.size() == 10 && data.txDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.status in ['pending', 'confirmed', 'discarded']
+        && isOptString(data.linkedRecordId, 128)
+        && (data.confirmedTxId == null || (data.confirmedTxId is int && data.confirmedTxId >= 1 && data.confirmedTxId <= 1000000000))
+        && (data.sharedChoice == null || data.sharedChoice in ['individual', 'compartilhado'])
+        && isOptString(data.bank, 80)
+        && isOptString(data.cat, 80)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
 
     // Connection health probe
@@ -1119,11 +1156,12 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'recordType', 'title', 'content', 'areaIds', 'projectId', 'frontName',
+            'recordType', 'title', 'content', 'areaIds', 'projectId', 'objectiveId', 'frontName',
             'status', 'epistemicType', 'privacyLevel', 'isEncrypted', 'encryptedPayload',
             'tags', 'sourceUrl', 'sourceLabel', 'attachments', 'linkedRecordIds',
             'opportunityMeta', 'isFlexible', 'scheduledDate', 'scheduledTime',
-            'dueDate', 'deviceId', 'version', 'archivedAt', 'clientUpdatedAt', 'updatedAt'
+            'startDate', 'endDate', 'dueDate', 'order', 'deviceId', 'version', 'archivedAt',
+            'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(recordId) && parentUserOwned(userId);
@@ -1249,7 +1287,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'description', 'areaId', 'cadence', 'targetPerWeek',
-            'daysOfWeek', 'preferredPeriod', 'paused', 'archived',
+            'daysOfWeek', 'preferredPeriod', 'paused', 'archived', 'order',
             'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
@@ -1540,6 +1578,33 @@ service cloud.firestore {
         allow delete: if isVerified()
           && isValidId(shareId)
           && (isVerifiedOwner(userId) || existing().senderUid == request.auth.uid);
+      }
+
+      // Financeiro Module: Private Quick Expense Inbox (strictly owner-only)
+      match /financeiro/inbox/items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidFinanceInboxItem(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidFinanceInboxItem(incoming(), userId, itemId)
+          && existing().status == 'pending'
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().clientCreatedAt == existing().clientCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'amount', 'description', 'txDate', 'status', 'linkedRecordId',
+            'confirmedTxId', 'sharedChoice', 'bank', 'cat', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && parentUserOwned(userId);
       }
 
       // Personal Shopping Categories (strictly private per userId)

@@ -224,9 +224,9 @@ export function ReviewsView() {
         .filter((o) => o.status !== 'arquivado')
         .map((obj) => ({
           objective: obj,
-          progress: computeObjectiveProgress(obj, projects, milestones),
+          progress: computeObjectiveProgress(obj, projects, records),
         })),
-    [objectives, projects, milestones]
+    [objectives, projects, records]
   );
 
   const linkedFinanceMonthKey =
@@ -1015,7 +1015,9 @@ export function ReviewsView() {
                 </p>
                 <p className="mt-0.5 text-[11px] text-[var(--muted)]">
                   {liveMetrics.milestonesCompleted}{' '}
-                  {liveMetrics.milestonesCompleted === 1 ? 'marco concluído' : 'marcos concluídos'}
+                  {liveMetrics.milestonesCompleted === 1
+                    ? 'tarefa de projeto concluída'
+                    : 'tarefas de projeto concluídas'}
                 </p>
               </div>
 
