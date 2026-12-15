@@ -641,6 +641,46 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "amount", "description", "txDate", "status", "linkedRecordId", "confirmedTxId", "sharedChoice", "bank", "cat", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "MealRecipe": {
+      "title": "MealRecipe",
+      "description": "Couple-shared culinary recipe in Alimentação Planejada.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "prepTime": { "type": "string", "maxLength": 60 },
+        "servings": { "type": "string", "maxLength": 60 },
+        "ingredients": { "type": "array" },
+        "steps": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "coupleId", "createdByName", "title", "category", "prepTime", "servings", "ingredients", "steps", "notes", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "WeeklyMealPlan": {
+      "title": "WeeklyMealPlan",
+      "description": "Flexible Sunday-to-Saturday weekly meal plan stored per weekKey.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "weekKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "days": { "type": "object" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "weekKey", "ownerUid", "coupleId", "days", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -779,6 +819,14 @@
     "/shared_finances/{coupleId}/shopping_lists/{listId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/ShoppingListItem" },
       "description": "Couple-shared shopping checklist items grouped inside a shared shopping list."
+    },
+    "/shared_finances/{coupleId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/MealRecipe" },
+      "description": "Couple-shared recipes synchronized between space members."
+    },
+    "/shared_finances/{coupleId}/meal_plans/{weekKey}": {
+      "schema": { "$ref": "#/entities/WeeklyMealPlan" },
+      "description": "Couple-shared weekly meal plans (Sunday to Saturday) synchronized between space members."
     }
   }
 }

@@ -638,8 +638,16 @@ export const OverviewView: React.FC = () => {
           <div className="flex flex-wrap justify-center gap-2 pt-2">
             <button
               type="button"
-              onClick={() => openEntryModal('ai')}
+              onClick={() => openEntryModal('manual')}
               className="btn btn-primary"
+            >
+              <Plus size={15} />
+              <span>Lançamento Manual</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openEntryModal('ai')}
+              className="btn btn-secondary"
             >
               <Sparkles size={15} />
               <span>Lançamento Rápido (IA)</span>

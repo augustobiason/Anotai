@@ -26,6 +26,7 @@ import {
   Sun,
   Target,
   Unlock,
+  UtensilsCrossed,
   Wallet,
   WifiOff,
   X,
@@ -64,6 +65,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'inicio', label: 'Início', icon: Home },
   { id: 'entrada', label: 'Entrada', icon: Inbox },
   { id: 'financeiro', label: 'Painel Financeiro', icon: Wallet },
+  { id: 'alimentacao', label: 'Alimentação', icon: UtensilsCrossed },
   { id: 'rotina', label: 'Tarefas e hábitos', icon: CalendarCheck2 },
   { id: 'objetivos', label: 'Objetivos', icon: Target },
   { id: 'projetos', label: 'Projetos', icon: FolderKanban },
@@ -79,6 +81,7 @@ const MOBILE_MENU_MODULE_IDS: ModuleId[] = [
   'inicio',
   'entrada',
   'financeiro',
+  'alimentacao',
   'rotina',
   'objetivos',
   'projetos',
@@ -101,6 +104,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   radar: 'Radar',
   revisoes: 'Revisões',
   financeiro: 'Painel Financeiro',
+  alimentacao: 'Alimentação Planejada',
   configuracoes: 'Configurações',
 };
 
@@ -571,8 +575,8 @@ export function Layout({ children }: LayoutProps) {
                       activeModule === 'areas' &&
                       selectedAreaId === entry.id) ||
                     (entry.kind === 'module' &&
-                      entry.id === 'financeiro' &&
-                      activeModule === 'financeiro');
+                      (entry.id === 'financeiro' || entry.id === 'alimentacao') &&
+                      activeModule === entry.id);
                   return (
                     <li key={entry.key}>
                       <button
@@ -580,6 +584,7 @@ export function Layout({ children }: LayoutProps) {
                         onClick={() => {
                           if (entry.kind === 'module') {
                             if (entry.id === 'financeiro') setActiveModule('financeiro');
+                            else if (entry.id === 'alimentacao') setActiveModule('alimentacao');
                           } else if (entry.kind === 'project') {
                             openProjectWorkspace(entry.id);
                           } else {
@@ -595,6 +600,14 @@ export function Layout({ children }: LayoutProps) {
                         <span className="flex min-w-0 items-center gap-2">
                           {entry.kind === 'module' && entry.id === 'financeiro' && (
                             <Wallet
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          {entry.kind === 'module' && entry.id === 'alimentacao' && (
+                            <UtensilsCrossed
                               className={`h-3.5 w-3.5 shrink-0 ${
                                 isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                               }`}
@@ -1162,6 +1175,7 @@ export function Layout({ children }: LayoutProps) {
                           setMoreOpen(false);
                           if (entry.kind === 'module') {
                             if (entry.id === 'financeiro') setActiveModule('financeiro');
+                            else if (entry.id === 'alimentacao') setActiveModule('alimentacao');
                           } else if (entry.kind === 'project') {
                             openProjectWorkspace(entry.id);
                           } else {
@@ -1172,6 +1186,12 @@ export function Layout({ children }: LayoutProps) {
                       >
                         {entry.kind === 'module' && entry.id === 'financeiro' && (
                           <Wallet className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                        )}
+                        {entry.kind === 'module' && entry.id === 'alimentacao' && (
+                          <UtensilsCrossed
+                            className="h-3 w-3 text-[var(--accent)]"
+                            strokeWidth={1.75}
+                          />
                         )}
                         {entry.kind === 'area' && entry.areaIcon && (
                           <AreaIcon

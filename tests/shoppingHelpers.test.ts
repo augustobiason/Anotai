@@ -279,26 +279,21 @@ test('buildSmartSuggestions ranks by frequency, scopes exclusion to activeListId
   );
 });
 
-test('groupPendingItemsByCategory isolates items per activeListId and respects category filter', () => {
+test('groupPendingItemsByCategory groups pending items by category and respects category filter', () => {
   const seed = buildSandboxShoppingSeed('sandbox_test_user');
-  const sharedGroups = groupPendingItemsByCategory(
-    seed.items,
-    seed.categories,
-    'all',
-    'lst_casal_fds_demo'
-  );
-  assert.equal(sharedGroups.length, 2);
-  for (const g of sharedGroups) {
-    assert.ok(g.items.every((i) => !i.checked && i.listId === 'lst_casal_fds_demo'));
+  const allGroups = groupPendingItemsByCategory(seed.items, seed.categories, 'all');
+  assert.equal(allGroups.length, 4);
+  for (const g of allGroups) {
+    assert.ok(g.items.every((i) => !i.checked && i.isShared === g.category.isShared));
   }
 
   const privateGroups = groupPendingItemsByCategory(
     seed.items,
     seed.categories,
-    'cat_farmacia',
-    DEFAULT_PRIVATE_LIST_ID
+    'cat_farmacia'
   );
   assert.equal(privateGroups.length, 1);
   assert.equal(privateGroups[0].category.id, 'cat_farmacia');
+  assert.equal(privateGroups[0].category.isShared, false);
   assert.equal(privateGroups[0].items[0].name, 'Protetor solar facial');
 });

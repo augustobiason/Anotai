@@ -8,6 +8,7 @@ import {
   FileUp,
   HardDrive,
   Loader2,
+  PenLine,
   Sparkles,
   Table2,
   Trash2,
@@ -77,7 +78,7 @@ export interface EntryModalInitialDraft {
 }
 
 interface EntryModalProps {
-  initialTab?: 'ai' | 'file' | 'paste';
+  initialTab?: 'manual' | 'ai' | 'file' | 'paste';
   initialDraft?: EntryModalInitialDraft | null;
   onClose: () => void;
 }
@@ -94,7 +95,7 @@ interface AiPreviewItem {
 }
 
 export const EntryModal: React.FC<EntryModalProps> = ({
-  initialTab = 'ai',
+  initialTab = 'manual',
   initialDraft = null,
   onClose,
 }) => {
@@ -123,8 +124,25 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   const navigate = useNavigate();
   const geminiKey = useGeminiKeyStatus(user.uid);
 
-  const [tab, setTab] = useState<'ai' | 'file' | 'paste'>(initialTab);
+  const [tab, setTab] = useState<'manual' | 'ai' | 'file' | 'paste'>(initialTab);
   const [aiSharePartner, setAiSharePartner] = useState(false);
+
+  // Tab 0: Manual Entry Form
+  const [manualType, setManualType] = useState<'despesa' | 'receita'>('despesa');
+  const [manualDate, setManualDate] = useState<string>(() => isoOffset(0));
+  const [manualAmount, setManualAmount] = useState('');
+  const [manualDesc, setManualDesc] = useState('');
+  const [manualCat, setManualCat] = useState<string>(
+    () => configs.categorias.out[0] || 'Outros'
+  );
+  const [manualBank, setManualBank] = useState<string>(
+    () => configs.formatos.formats[0]?.name || ''
+  );
+  const [manualMod, setManualMod] = useState<Modality>('');
+  const [manualKind, setManualKind] = useState<'' | 'fixa' | 'variavel'>('');
+  const [manualSharePartner, setManualSharePartner] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
+  const [manualError, setManualError] = useState('');
 
   // Tab 1: AI Quick Entry (+ Calendar import)
   const [aiPrompt, setAiPrompt] = useState(initialDraft?.prompt ?? '');
@@ -174,6 +192,133 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
   const allCats = useMemo(() => allCatsOf(configs.categorias), [configs.categorias]);
   const existingKeys = useMemo(() => new Set(allTransactions.map(dupId)), [allTransactions]);
+
+  const manualCategoryOptions = useMemo(() => {
+    const primary = manualType === 'despesa' ? configs.categorias.out : configs.categorias.inn;
+    const neutral = configs.categorias.neu || [];
+    const seen = new Set<string>();
+    const combined: string[] = [];
+    for (const c of [...primary, ...neutral, ...allCats]) {
+      if (c && !seen.has(c)) {
+        seen.add(c);
+        combined.push(c);
+      }
+    }
+    return combined;
+  }, [manualType, configs.categorias, allCats]);
+
+  const bankSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const f of configs.formatos.formats) {
+      if (f.name && !seen.has(f.name)) {
+        seen.add(f.name);
+        out.push(f.name);
+      }
+    }
+    for (const tx of allTransactions) {
+      if (tx.bank && !seen.has(tx.bank)) {
+        seen.add(tx.bank);
+        out.push(tx.bank);
+      }
+    }
+    return out.sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [configs.formatos.formats, allTransactions]);
+
+  const handleManualTypeChange = (nextType: 'despesa' | 'receita') => {
+    setManualType(nextType);
+    const list = nextType === 'despesa' ? configs.categorias.out : configs.categorias.inn;
+    if (list.length > 0 && !list.includes(manualCat) && !configs.categorias.neu.includes(manualCat)) {
+      setManualCat(list[0]);
+    }
+  };
+
+  const parseManualNumericAmount = (raw: string): number => {
+    const cleaned = String(raw || '')
+      .trim()
+      .replace(/[R$\s]/g, '');
+    if (!cleaned) return NaN;
+    let normalized = cleaned;
+    if (cleaned.includes(',') && cleaned.includes('.')) {
+      normalized =
+        cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')
+          ? cleaned.replace(/\./g, '').replace(',', '.')
+          : cleaned.replace(/,/g, '');
+    } else if (cleaned.includes(',')) {
+      normalized = cleaned.replace(',', '.');
+    }
+    const parsed = Number(normalized);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  };
+
+  const handleSubmitManual = async (e: React.FormEvent, keepOpen = false) => {
+    e.preventDefault();
+    setManualError('');
+    const parsedAmount = parseManualNumericAmount(manualAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setManualError('Informe um valor maior que zero.');
+      return;
+    }
+    const cleanDesc = manualDesc.trim();
+    if (!cleanDesc) {
+      setManualError('Informe uma descrição para o lançamento.');
+      return;
+    }
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(manualDate) ? manualDate : isoOffset(0);
+    const signedVal =
+      manualType === 'despesa'
+        ? -Math.round(Math.abs(parsedAmount) * 100) / 100
+        : Math.round(Math.abs(parsedAmount) * 100) / 100;
+    const cleanBank = manualBank.trim() || 'Outro';
+    const chosenCat = manualCat.trim()
+      ? catMap(manualCat.trim(), configs.categorias.ren)
+      : classify(cleanDesc, signedVal, cleanBank, configs.categorias);
+
+    setManualSaving(true);
+    try {
+      const row: Transaction = migrateRow(
+        {
+          id: 0,
+          date: cleanDate,
+          bank: cleanBank,
+          desc: cleanDesc.slice(0, 300),
+          cat: chosenCat,
+          val: signedVal,
+          mod: manualMod,
+          kind: manualKind,
+          ign: false,
+          orig: cleanDesc.slice(0, 300),
+        },
+        configs.categorias.ren
+      );
+      if (!manualCat.trim()) {
+        applyRule(row, configs.regras.rules);
+      }
+      const { id: _id, ...rest } = row;
+      const created = addTransactions([rest]);
+      if (manualSharePartner && partnerLink && created[0]) {
+        const half = Math.round((created[0].val / 2) * 100) / 100;
+        const other = Math.round((created[0].val - half) * 100) / 100;
+        await shareTransactionWithPartner(created[0].id, created[0].val, half, other);
+      }
+      showToast(
+        manualSharePartner && partnerLink
+          ? 'Lançamento incluído e compartilhado (50/50) com o casal.'
+          : 'Lançamento incluído no Painel Financeiro.'
+      );
+      if (keepOpen) {
+        setManualAmount('');
+        setManualDesc('');
+        setManualSharePartner(false);
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'Erro ao incluir lançamento.');
+    } finally {
+      setManualSaving(false);
+    }
+  };
 
   const bankRanges = useMemo(() => {
     const map: Record<string, { min: string; max: string; count: number }> = {};
@@ -648,39 +793,230 @@ export const EntryModal: React.FC<EntryModalProps> = ({
           </button>
         </div>
 
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="seg">
+        <div className="mb-4 flex min-w-0 items-center justify-between gap-2">
+          <div className="seg w-full sm:w-auto">
             <button
               type="button"
-              disabled={batchImporting}
+              disabled={batchImporting || manualSaving}
+              aria-pressed={tab === 'manual'}
+              onClick={() => setTab('manual')}
+            >
+              <PenLine size={13} />
+              <span>Manual</span>
+            </button>
+            <button
+              type="button"
+              disabled={batchImporting || manualSaving}
               aria-pressed={tab === 'ai'}
               onClick={() => setTab('ai')}
             >
               <Sparkles size={13} />
-              <span>Lançamento Rápido (IA)</span>
+              <span>Rápido (IA)</span>
             </button>
             <button
               type="button"
-              disabled={batchImporting}
+              disabled={batchImporting || manualSaving}
               aria-pressed={tab === 'file'}
               onClick={() => setTab('file')}
             >
               <FileUp size={13} />
-              <span>Arquivo (.xlsx, .csv, .ofx, .pdf)</span>
+              <span>Arquivo</span>
             </button>
             <button
               type="button"
-              disabled={batchImporting}
+              disabled={batchImporting || manualSaving}
               aria-pressed={tab === 'paste'}
               onClick={() => setTab('paste')}
             >
               <ClipboardPaste size={13} />
-              <span>Colar Extrato</span>
+              <span>Colar</span>
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto pr-1">
+        <div className="min-w-0 flex-1 overflow-y-auto pr-1">
+          {tab === 'manual' && (
+            <form onSubmit={(e) => void handleSubmitManual(e, false)} className="space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="seg">
+                  <button
+                    type="button"
+                    aria-pressed={manualType === 'despesa'}
+                    onClick={() => handleManualTypeChange('despesa')}
+                  >
+                    <span>Despesa (-)</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={manualType === 'receita'}
+                    onClick={() => handleManualTypeChange('receita')}
+                  >
+                    <span>Receita (+)</span>
+                  </button>
+                </div>
+                <span className="text-xs text-[var(--muted)]">
+                  Preenchimento direto no extrato
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="text-xs font-medium text-[var(--muted)]">
+                  Valor (R$)
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    disabled={manualSaving}
+                    value={manualAmount}
+                    onChange={(e) => {
+                      setManualAmount(e.target.value);
+                      if (manualError) setManualError('');
+                    }}
+                    placeholder="Ex: 48,90"
+                    className="pf-input mt-1 min-h-[44px] w-full font-mono-tabular tabular-nums"
+                  />
+                </label>
+
+                <label className="text-xs font-medium text-[var(--muted)]">
+                  Data
+                  <input
+                    type="date"
+                    required
+                    disabled={manualSaving}
+                    value={manualDate}
+                    onChange={(e) => setManualDate(e.target.value)}
+                    className="pf-input mt-1 min-h-[44px] w-full tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs font-medium text-[var(--muted)]">
+                Descrição
+                <input
+                  type="text"
+                  required
+                  maxLength={300}
+                  disabled={manualSaving}
+                  value={manualDesc}
+                  onChange={(e) => {
+                    setManualDesc(e.target.value);
+                    if (manualError) setManualError('');
+                  }}
+                  placeholder="Ex: Supermercado, Farmácia, Combustível..."
+                  className="pf-input mt-1 min-h-[44px] w-full"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="text-xs font-medium text-[var(--muted)]">
+                  Categoria
+                  <select
+                    value={manualCat}
+                    disabled={manualSaving}
+                    onChange={(e) => setManualCat(e.target.value)}
+                    className="pf-select mt-1 min-h-[44px] w-full"
+                  >
+                    {manualCategoryOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="text-xs font-medium text-[var(--muted)]">
+                  Banco / Cartão
+                  <input
+                    type="text"
+                    list="manual-bank-options"
+                    disabled={manualSaving}
+                    value={manualBank}
+                    onChange={(e) => setManualBank(e.target.value)}
+                    placeholder="Ex: Nubank, Santander, Pluxee..."
+                    className="pf-input mt-1 min-h-[44px] w-full"
+                  />
+                  <datalist id="manual-bank-options">
+                    {bankSuggestions.map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="text-xs font-medium text-[var(--muted)]">
+                  Forma de pagamento
+                  <select
+                    value={manualMod}
+                    disabled={manualSaving}
+                    onChange={(e) => setManualMod(e.target.value as Modality)}
+                    className="pf-select mt-1 min-h-[44px] w-full"
+                  >
+                    <option value="">Não informar</option>
+                    {MODS.filter((m) => m !== '').map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="text-xs font-medium text-[var(--muted)]">
+                  Tipo de gasto
+                  <select
+                    value={manualKind}
+                    disabled={manualSaving}
+                    onChange={(e) => setManualKind(e.target.value as '' | 'fixa' | 'variavel')}
+                    className="pf-select mt-1 min-h-[44px] w-full"
+                  >
+                    <option value="">Padrão</option>
+                    <option value="variavel">Variável</option>
+                    <option value="fixa">Fixa</option>
+                  </select>
+                </label>
+              </div>
+
+              {partnerLink && (
+                <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5 text-xs font-medium text-[var(--foreground)]">
+                  <input
+                    type="checkbox"
+                    checked={manualSharePartner}
+                    disabled={manualSaving}
+                    onChange={(e) => setManualSharePartner(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--accent)]"
+                  />
+                  <Users size={14} className="shrink-0 text-[var(--accent)]" />
+                  <span>Compartilhar 50/50 como Casal ({partnerLink.partnerName})</span>
+                </label>
+              )}
+
+              {manualError && (
+                <div className="rounded-[var(--radius-md)] border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)]">
+                  {manualError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border)] pt-3">
+                <button
+                  type="button"
+                  disabled={manualSaving}
+                  onClick={(e) => void handleSubmitManual(e, true)}
+                  className="btn btn-secondary min-h-[44px]"
+                >
+                  Salvar e incluir outro
+                </button>
+                <button
+                  type="submit"
+                  disabled={manualSaving}
+                  className="btn btn-primary min-h-[44px]"
+                >
+                  {manualSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                  <span>Incluir lançamento</span>
+                </button>
+              </div>
+            </form>
+          )}
+
           {tab === 'ai' && (
             <div className="space-y-3">
               <p className="text-xs text-[var(--muted)]">

@@ -61,6 +61,9 @@ const ReviewsView = lazy(() =>
 const FinanceiroView = lazy(() =>
   import('./components/views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }))
 );
+const AlimentacaoView = lazy(() =>
+  import('./modules/alimentacao/AlimentacaoView').then((m) => ({ default: m.AlimentacaoView }))
+);
 
 const QuickCaptureModal = lazy(() =>
   import('./components/QuickCaptureModal').then((m) => ({ default: m.QuickCaptureModal }))
@@ -234,6 +237,8 @@ function AnotaiShell() {
         return <ReviewsView />;
       case 'financeiro':
         return <FinanceiroView />;
+      case 'alimentacao':
+        return <AlimentacaoView onToast={(msg) => notify(msg, 'ok')} />;
       default:
         return isFinanceOnly ? <FinanceiroView /> : <HomeView />;
     }

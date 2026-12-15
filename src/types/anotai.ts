@@ -10,6 +10,7 @@ export type ModuleId =
   | 'radar'
   | 'revisoes'
   | 'financeiro'
+  | 'alimentacao'
   | 'configuracoes';
 
 export type UserRole = 'admin' | 'finance_only';

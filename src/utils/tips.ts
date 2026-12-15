@@ -31,6 +31,7 @@ export const ALL_MODULE_IDS: ModuleId[] = [
   'radar',
   'revisoes',
   'financeiro',
+  'alimentacao',
   'configuracoes',
 ];
 
@@ -262,6 +263,47 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     subroutes: ['/financeiro', '/financeiro/comparativo'],
     title: 'Fechamento e Revisões do Anotaí',
     body: 'Os dados consolidados neste painel alimentam automaticamente o resumo financeiro nas Revisões semanais e mensais do Anotaí, mantendo seus fechamentos sincronizados.',
+  },
+  {
+    id: 'financeiro-alimentacao-cardapio',
+    module: 'financeiro',
+    kind: 'dica',
+    subroutes: ['/financeiro/alimentacao'],
+    title: 'Cardápio semanal sem rigidez',
+    body: 'Ative café, almoço, lanche ou jantar apenas nos dias em que quiser planejar, alternando entre receitas salvas e anotações livres como marmita ou sobra.',
+  },
+  {
+    id: 'financeiro-alimentacao-compras',
+    module: 'financeiro',
+    kind: 'dica',
+    subroutes: ['/financeiro/alimentacao'],
+    title: 'Envie direto para a Lista de Compras',
+    body: 'Use o botão de envio no cardápio da semana ou dentro de uma receita, desmarque o que já tem em casa e escolha a categoria destino sem envolver valores financeiros.',
+  },
+
+  // Alimentação Planejada (Anotaí)
+  {
+    id: 'alimentacao-cardapio-flexivel',
+    module: 'alimentacao',
+    kind: 'dica',
+    title: 'Planeje apenas os dias desejados',
+    body: 'O cardápio de domingo a sábado não gera alertas em dias vazios. Você pode duplicar ou mover refeições entre dias e copiar a semana anterior em um toque.',
+  },
+  {
+    id: 'alimentacao-modo-cozinha',
+    module: 'alimentacao',
+    kind: 'dica',
+    title: 'Modo Cozinha e filtro pelo que há em casa',
+    body: 'No caderno de receitas, filtre pelos ingredientes disponíveis na despensa e ative o Modo Cozinha para marcar ingredientes e ler os passos em fonte maior no celular.',
+  },
+  {
+    id: 'alimentacao-ia-lista-compras',
+    module: 'alimentacao',
+    kind: 'dica',
+    title: 'Cole receitas com IA e abasteça as compras',
+    body: 'Use "Colar receita/texto" para estruturar receitas com sua chave Gemini antes de salvar e envie os ingredientes faltantes direto para qualquer categoria da Lista de Compras.',
+    actionLabel: 'Abrir Lista de Compras',
+    targetModule: 'financeiro',
   },
 
   // Configurações

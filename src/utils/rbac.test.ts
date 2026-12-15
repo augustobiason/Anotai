@@ -46,10 +46,13 @@ test('route and module path mapping resolves consistently', () => {
   assert.equal(pathToModule('/financeiro/'), 'financeiro');
   assert.equal(pathToModule('/financeiro/lancamentos'), 'financeiro');
   assert.equal(pathToModule('/financeiro/configuracoes'), 'financeiro');
+  assert.equal(pathToModule('/financeiro/alimentacao'), 'financeiro');
+  assert.equal(pathToModule('/alimentacao'), 'alimentacao');
   assert.equal(pathToModule('/entrada'), 'entrada');
   assert.equal(pathToModule('/desconhecido'), null);
   assert.equal(moduleToPath('inicio'), '/');
   assert.equal(moduleToPath('financeiro'), '/financeiro');
+  assert.equal(moduleToPath('alimentacao'), '/alimentacao');
   assert.equal(getDefaultModuleForRole('admin'), 'inicio');
   assert.equal(getDefaultPathForRole('admin'), '/');
   assert.equal(getDefaultModuleForRole('finance_only'), 'financeiro');
@@ -69,9 +72,11 @@ test('canAccessModule and resolveAuthorizedModule enforce RBAC RoleGuard', () =>
 
   assert.equal(canAccessModule(adminProfile, 'biblioteca'), true);
   assert.equal(canAccessModule(adminProfile, 'financeiro'), true);
+  assert.equal(canAccessModule(adminProfile, 'alimentacao'), true);
 
   assert.equal(canAccessModule(partnerProfile, 'financeiro'), true);
   assert.equal(canAccessModule(partnerProfile, 'inicio'), false);
+  assert.equal(canAccessModule(partnerProfile, 'alimentacao'), false);
   assert.equal(canAccessModule(partnerProfile, 'biblioteca'), false);
   assert.equal(canAccessModule(partnerProfile, 'entrada'), false);
   assert.equal(canAccessModule(partnerProfile, 'configuracoes'), false);

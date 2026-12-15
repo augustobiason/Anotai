@@ -8,6 +8,7 @@ import {
   computeObjectiveProgress,
   computeProjectMilestoneProgress,
   computeProjectTaskProgress,
+  getNextPendingProjectTask,
   createVersionSnapshot,
   deriveTitleFromCapture,
   escapeCsvCell,
@@ -900,3 +901,48 @@ test('extractTagSuggestions ranks by frequency, ignores accents, and excludes al
   assert.deepEqual(searchSaude.map((s) => s.label), ['saude']);
 });
 
+test('getNextPendingProjectTask returns the first non-completed project task sorted by order, date, and createdAt', () => {
+  const recs: KnowledgeRecord[] = [
+    {
+      ...baseRecord,
+      id: 't-done',
+      recordType: 'tarefa',
+      projectId: 'p1',
+      status: 'concluido',
+      order: 1,
+      title: 'Concluída',
+    },
+    {
+      ...baseRecord,
+      id: 't-late',
+      recordType: 'tarefa',
+      projectId: 'p1',
+      status: 'ativo',
+      order: 3,
+      scheduledDate: '2026-12-10',
+      title: 'Terceira',
+    },
+    {
+      ...baseRecord,
+      id: 't-first',
+      recordType: 'tarefa',
+      projectId: 'p1',
+      status: 'ativo',
+      order: 2,
+      scheduledDate: '2026-12-15',
+      title: 'Segunda na ordem, primeira pendente',
+    },
+    {
+      ...baseRecord,
+      id: 'n-1',
+      recordType: 'nota',
+      projectId: 'p1',
+      status: 'ativo',
+      order: 0,
+      title: 'Nota não é tarefa',
+    },
+  ];
+
+  assert.equal(getNextPendingProjectTask('p1', recs)?.id, 't-first');
+  assert.equal(getNextPendingProjectTask('p-none', recs), null);
+});

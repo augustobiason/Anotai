@@ -1328,3 +1328,107 @@ export async function requestFinanceChatAi(payload: {
     throw mapGeminiClientError(err);
   }
 }
+
+export interface ParsedAiRecipe {
+  title: string;
+  category: string;
+  prepTime: string;
+  servings: string;
+  ingredients: string[];
+  steps: string[];
+  notes: string;
+}
+
+const VALID_RECIPE_CATEGORIES = new Set([
+  'Café e Lanches',
+  'Almoço / Jantar',
+  'Saladas e Acompanhamentos',
+  'Sopas e Caldos',
+  'Massas',
+  'Doces e Sobremesas',
+  'Outro',
+]);
+
+export async function requestAiParseRecipe(rawText: string): Promise<ParsedAiRecipe> {
+  const trimmed = typeof rawText === 'string' ? rawText.trim().slice(0, 12000) : '';
+  if (!trimmed || trimmed.length < 8) {
+    throw new Error('Cole o texto da receita com ingredientes ou modo de preparo.');
+  }
+
+  const ai = getClientOrThrow();
+  ensureOnline();
+
+  try {
+    const response = await withTransientRetry(() =>
+      ai.models.generateContent({
+        model: TEXT_MODEL,
+        contents: JSON.stringify({
+          textoReceita: trimmed,
+          categoriasPermitidas: Array.from(VALID_RECIPE_CATEGORIES),
+        }),
+        config: {
+          systemInstruction:
+            'Extraia e organize uma receita culinária em português do Brasil a partir do texto colado. ' +
+            'Use tom limpo, objetivo e ZERO emojis. ' +
+            'Se alguma informação (como tempo ou rendimento) não estiver no texto, retorne string vazia "". ' +
+            'Escolha category exatamente entre categoriasPermitidas.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING, description: 'Título claro da receita' },
+              category: { type: Type.STRING, description: 'Uma das categoriasPermitidas' },
+              prepTime: { type: Type.STRING, description: 'Tempo estimado, ex: 30 min' },
+              servings: { type: Type.STRING, description: 'Rendimento, ex: 4 porções' },
+              ingredients: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'Lista limpa de ingredientes, um item por string (ex: 200 g de farinha de trigo)',
+              },
+              steps: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'Passos claros e ordenados do modo de preparo, sem numeração duplicada',
+              },
+              notes: {
+                type: Type.STRING,
+                description: 'Dicas de preparo, substituições ou observações do texto',
+              },
+            },
+            required: ['title', 'category', 'prepTime', 'servings', 'ingredients', 'steps', 'notes'],
+          },
+        },
+      })
+    );
+
+    const parsed = parseGeminiJson<Record<string, unknown>>(response.text);
+    const rawCat = cleanStr(parsed.category, 60);
+    const category = VALID_RECIPE_CATEGORIES.has(rawCat) ? rawCat : 'Almoço / Jantar';
+
+    return {
+      title: cleanStr(parsed.title, 200) || 'Receita importada',
+      category,
+      prepTime: cleanStr(parsed.prepTime, 60),
+      servings: cleanStr(parsed.servings, 60),
+      ingredients: Array.isArray(parsed.ingredients)
+        ? parsed.ingredients
+            .filter((x): x is string => typeof x === 'string')
+            .map((x) => cleanStr(x, 180))
+            .filter(Boolean)
+            .slice(0, 80)
+        : [],
+      steps: Array.isArray(parsed.steps)
+        ? parsed.steps
+            .filter((x): x is string => typeof x === 'string')
+            .map((x) => cleanStr(x, 600).replace(/^\d+[.)]\s*/, ''))
+            .filter(Boolean)
+            .slice(0, 60)
+        : [],
+      notes: cleanStr(parsed.notes, 1000),
+    };
+  } catch (err) {
+    throw mapGeminiClientError(err);
+  }
+}
+

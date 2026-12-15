@@ -169,10 +169,9 @@ function categoryRef(uid: string, category: ShoppingCategory, coupleId: string) 
 }
 
 function itemRef(uid: string, item: ShoppingItem, coupleId: string) {
-  const listId = resolveItemListId(item);
   return item.isShared
-    ? doc(db, 'shared_finances', coupleId, 'shopping_lists', listId, 'items', item.id)
-    : doc(db, 'users', uid, 'shopping_lists', listId, 'items', item.id);
+    ? doc(db, 'shared_finances', coupleId, 'shopping_items', item.id)
+    : doc(db, 'users', uid, 'shopping_items', item.id);
 }
 
 function catalogRef(uid: string, entry: ShoppingCatalogEntry, coupleId: string) {
@@ -195,14 +194,14 @@ function categoryDocPath(uid: string, id: string, isShared: boolean, coupleId: s
 
 function itemDocPath(
   uid: string,
-  listId: string,
+  _listId: string,
   id: string,
   isShared: boolean,
   coupleId: string
 ): string {
   return isShared
-    ? `shared_finances/${coupleId}/shopping_lists/${listId}/items/${id}`
-    : `users/${uid}/shopping_lists/${listId}/items/${id}`;
+    ? `shared_finances/${coupleId}/shopping_items/${id}`
+    : `users/${uid}/shopping_items/${id}`;
 }
 
 function catalogDocPath(uid: string, id: string, isShared: boolean, coupleId: string): string {
@@ -243,8 +242,8 @@ export async function resolveCoupleSpaceForShopping(
 
       const detId = buildDeterministicCoupleId(uid, partnerUid);
       const detRef = doc(db, 'shared_finances', detId);
-      const detSnap = await getDoc(detRef);
-      if (detSnap.exists()) {
+      const detSnap = await getDoc(detRef).catch(() => null);
+      if (detSnap && detSnap.exists()) {
         const data = detSnap.data();
         const members = Array.isArray(data?.members) ? (data.members as string[]) : [];
         if (
@@ -279,10 +278,62 @@ export async function resolveCoupleSpaceForShopping(
     }
 
     const sharedWithPartner = existingSpaces.find((s) => s.members.length >= 2);
-    return sharedWithPartner ? sharedWithPartner.id : null;
+    return sharedWithPartner ? sharedWithPartner.id : existingSpaces[0]?.id || null;
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'shared_finances');
+    console.warn('Falha ao resolver espaço compartilhado do casal:', err);
+    return null;
   }
+}
+
+export function subscribeCoupleSpaceForShopping(
+  uid: string,
+  partnerLink: PartnerLink | null,
+  isTestMode: boolean,
+  onCoupleId: (coupleId: string | null) => void
+): Unsubscribe {
+  if (isTestMode) {
+    onCoupleId('couple_sandbox_casal');
+    return () => {};
+  }
+  if (!canUseShoppingFirestore(uid, isTestMode, false)) return () => {};
+
+  const spacesQuery = query(
+    collection(db, 'shared_finances'),
+    where('members', 'array-contains', uid),
+    limit(10)
+  );
+
+  let ensuredDet = false;
+  return onSnapshot(
+    spacesQuery,
+    (snap) => {
+      const spaces = snap.docs.map((d) => ({
+        id: d.id,
+        members: Array.isArray(d.data()?.members) ? (d.data().members as string[]) : [],
+      }));
+
+      if (partnerLink?.partnerUid) {
+        const partnerUid = sanitizeFirestoreId(partnerLink.partnerUid, 'partner');
+        const matched = spaces.find((s) => s.members.includes(partnerUid));
+        if (matched) {
+          onCoupleId(matched.id);
+          return;
+        }
+        if (!ensuredDet) {
+          ensuredDet = true;
+          void resolveCoupleSpaceForShopping(uid, partnerLink, false).then((id) => {
+            if (id) onCoupleId(id);
+          });
+        }
+      }
+
+      const sharedWithPartner = spaces.find((s) => s.members.length >= 2);
+      onCoupleId(sharedWithPartner ? sharedWithPartner.id : spaces[0]?.id || null);
+    },
+    (err) => {
+      console.warn('Listener de espaço compartilhado (shared_finances) falhou:', err);
+    }
+  );
 }
 
 export function subscribePersonalShopping(
@@ -300,19 +351,20 @@ export function subscribePersonalShopping(
   const unsubs: Unsubscribe[] = [];
   const itemUnsubsByList = new Map<string, Unsubscribe>();
   const itemsByList = new Map<string, ShoppingItem[]>();
-  let legacyItems: ShoppingItem[] = [];
+  let flatItems: ShoppingItem[] = [];
   let disposed = false;
 
   const emitMergedItems = () => {
     if (disposed) return;
     const byId = new Map<string, ShoppingItem>();
-    for (const item of legacyItems) {
-      byId.set(item.id, item);
-    }
     for (const listItems of itemsByList.values()) {
       for (const item of listItems) {
         byId.set(item.id, item);
       }
+    }
+    // Canonical flat collection takes precedence over any legacy nested item doc
+    for (const item of flatItems) {
+      byId.set(item.id, item);
     }
     callbacks.onItems(Array.from(byId.values()));
   };
@@ -344,16 +396,18 @@ export function subscribePersonalShopping(
           itemsByList.set(listId, parsedList);
           emitMergedItems();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, itemsPath)
+        (err) => {
+          console.warn(`Listener ${itemsPath} falhou:`, err);
+        }
       );
       itemUnsubsByList.set(listId, unsub);
     }
   };
 
-  // Start default private list items listener immediately
   syncListItemListeners([]);
 
-  // Subscribe to legacy top-level personal items collection for backwards compatibility
+  // Canonical top-level personal items collection
+  const flatItemsPath = `users/${uid}/shopping_items`;
   unsubs.push(
     onSnapshot(
       query(
@@ -372,11 +426,11 @@ export function subscribePersonalShopping(
           );
           if (parsed) list.push(parsed);
         });
-        legacyItems = list;
+        flatItems = list;
         emitMergedItems();
       },
-      () => {
-        // Ignore if legacy path unused
+      (err) => {
+        console.warn(`Listener ${flatItemsPath} falhou:`, err);
       }
     )
   );
@@ -394,7 +448,9 @@ export function subscribePersonalShopping(
         callbacks.onLists(list);
         syncListItemListeners(list.map((l) => l.id));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, listsPath)
+      (err) => {
+        console.warn(`Listener ${listsPath} falhou:`, err);
+      }
     )
   );
 
@@ -410,7 +466,9 @@ export function subscribePersonalShopping(
         });
         callbacks.onCategories(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, catPath)
+      (err) => {
+        console.warn(`Listener ${catPath} falhou:`, err);
+      }
     )
   );
 
@@ -430,7 +488,9 @@ export function subscribePersonalShopping(
         });
         callbacks.onCatalog(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, catalogPath)
+      (err) => {
+        console.warn(`Listener ${catalogPath} falhou:`, err);
+      }
     )
   );
 
@@ -459,19 +519,20 @@ export function subscribeSharedShopping(
   const unsubs: Unsubscribe[] = [];
   const itemUnsubsByList = new Map<string, Unsubscribe>();
   const itemsByList = new Map<string, ShoppingItem[]>();
-  let legacyItems: ShoppingItem[] = [];
+  let flatItems: ShoppingItem[] = [];
   let disposed = false;
 
   const emitMergedItems = () => {
     if (disposed) return;
     const byId = new Map<string, ShoppingItem>();
-    for (const item of legacyItems) {
-      byId.set(item.id, item);
-    }
     for (const listItems of itemsByList.values()) {
       for (const item of listItems) {
         byId.set(item.id, item);
       }
+    }
+    // Canonical flat collection takes precedence over legacy nested item docs
+    for (const item of flatItems) {
+      byId.set(item.id, item);
     }
     callbacks.onItems(Array.from(byId.values()));
   };
@@ -502,7 +563,9 @@ export function subscribeSharedShopping(
           itemsByList.set(listId, parsedList);
           emitMergedItems();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, itemsPath)
+        (err) => {
+          console.warn(`Listener ${itemsPath} falhou:`, err);
+        }
       );
       itemUnsubsByList.set(listId, unsub);
     }
@@ -510,7 +573,8 @@ export function subscribeSharedShopping(
 
   syncListItemListeners([]);
 
-  // Legacy shared items backwards compatibility
+  // Canonical shared items collection
+  const flatItemsPath = `shared_finances/${coupleId}/shopping_items`;
   unsubs.push(
     onSnapshot(
       query(
@@ -528,11 +592,11 @@ export function subscribeSharedShopping(
           );
           if (parsed) list.push(parsed);
         });
-        legacyItems = list;
+        flatItems = list;
         emitMergedItems();
       },
-      () => {
-        // Ignore if legacy path unused
+      (err) => {
+        console.warn(`Listener ${flatItemsPath} falhou:`, err);
       }
     )
   );
@@ -550,7 +614,9 @@ export function subscribeSharedShopping(
         callbacks.onLists(list);
         syncListItemListeners(list.map((l) => l.id));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, listsPath)
+      (err) => {
+        console.warn(`Listener ${listsPath} falhou:`, err);
+      }
     )
   );
 
@@ -566,7 +632,9 @@ export function subscribeSharedShopping(
         });
         callbacks.onCategories(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, catPath)
+      (err) => {
+        console.warn(`Listener ${catPath} falhou:`, err);
+      }
     )
   );
 
@@ -585,7 +653,9 @@ export function subscribeSharedShopping(
         });
         callbacks.onCatalog(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, catalogPath)
+      (err) => {
+        console.warn(`Listener ${catalogPath} falhou:`, err);
+      }
     )
   );
 
@@ -742,7 +812,6 @@ export async function upsertShoppingItemCloud(
     if (!snap.exists()) {
       await setDoc(ref, {
         id: item.id,
-        listId,
         ownerUid: uid,
         coupleId: item.isShared ? coupleId : '',
         name: cleanDisplayShoppingName(item.name).slice(0, 160),
@@ -773,6 +842,13 @@ export async function upsertShoppingItemCloud(
         updatedAt: serverTimestamp(),
       });
     }
+    // Remove legacy nested list doc if migrating from an older shopping_lists/*/items item
+    if (listId) {
+      const legacyNestedRef = item.isShared
+        ? doc(db, 'shared_finances', coupleId, 'shopping_lists', listId, 'items', item.id)
+        : doc(db, 'users', uid, 'shopping_lists', listId, 'items', item.id);
+      await deleteDoc(legacyNestedRef).catch(() => {});
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -790,15 +866,15 @@ export async function deleteShoppingItemCloud(
   if (isShared && !coupleId) return;
   const resolvedListId = listId || (isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
   const path = itemDocPath(uid, resolvedListId, itemId, isShared, coupleId);
+  const flatRef = isShared
+    ? doc(db, 'shared_finances', coupleId, 'shopping_items', itemId)
+    : doc(db, 'users', uid, 'shopping_items', itemId);
   const nestedRef = isShared
     ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', itemId)
     : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', itemId);
-  const legacyRef = isShared
-    ? doc(db, 'shared_finances', coupleId, 'shopping_items', itemId)
-    : doc(db, 'users', uid, 'shopping_items', itemId);
   try {
-    await deleteDoc(nestedRef);
-    await deleteDoc(legacyRef).catch(() => {});
+    await deleteDoc(flatRef);
+    await deleteDoc(nestedRef).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -820,14 +896,14 @@ export async function deleteShoppingItemsBatchCloud(
     for (const item of chunk) {
       const resolvedListId =
         item.listId || (item.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
-      const ref = item.isShared
-        ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', item.id)
-        : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', item.id);
-      batch.delete(ref);
-      const legacyRef = item.isShared
+      const flatRef = item.isShared
         ? doc(db, 'shared_finances', coupleId, 'shopping_items', item.id)
         : doc(db, 'users', uid, 'shopping_items', item.id);
-      batch.delete(legacyRef);
+      batch.delete(flatRef);
+      const nestedRef = item.isShared
+        ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', item.id)
+        : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', item.id);
+      batch.delete(nestedRef);
     }
     try {
       await batch.commit();

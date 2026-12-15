@@ -49,6 +49,7 @@ import {
   extractFirstSafeUrl,
   extractUrlHostname,
   formatTaskPeriodBadge,
+  getNextPendingProjectTask,
   isHabitScheduledOnYmd,
   matchAutoRules,
   partitionRoutineItems,
@@ -1726,7 +1727,7 @@ export function HomeView() {
               {featuredProjects.length === 0 ? (
                 <p className="py-8 text-sm text-[var(--muted)]">
                   Nenhum projeto em destaque ainda. Crie um projeto em Projetos para acompanhar sua
-                  próxima ação aqui.
+                  próxima tarefa aqui.
                 </p>
               ) : (
                 <div className="mt-4 space-y-3">
@@ -1738,6 +1739,7 @@ export function HomeView() {
                         r.archivedAt === null
                     ).length;
                     const taskProg = computeProjectTaskProgress(proj.id, records);
+                    const nextTask = getNextPendingProjectTask(proj.id, records);
                     return (
                       <button
                         key={proj.id}
@@ -1759,9 +1761,9 @@ export function HomeView() {
                         <div className="mt-3 flex items-baseline justify-between gap-4 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
                           <span className="min-w-0 flex-1 truncate">
                             <strong className="font-medium text-[var(--foreground)]">
-                              Próxima ação:
+                              Próxima tarefa:
                             </strong>{' '}
-                            {proj.nextAction || 'Não definida'}
+                            {nextTask ? nextTask.title : 'Nenhuma tarefa pendente'}
                           </span>
                           <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
                             {taskProg.total > 0 ? `${taskProg.completed}/${taskProg.total} tarefas · ` : ''}

@@ -35,6 +35,9 @@ const SettingsView = lazy(() =>
 const ShoppingListView = lazy(() =>
   import('./components/views/ShoppingListView').then((m) => ({ default: m.ShoppingListView }))
 );
+const AlimentacaoView = lazy(() =>
+  import('../alimentacao/AlimentacaoView').then((m) => ({ default: m.AlimentacaoView }))
+);
 
 const TabFallback: React.FC = () => (
   <div className="flex min-h-[200px] items-center justify-center text-sm text-[var(--muted)]">
@@ -43,8 +46,8 @@ const TabFallback: React.FC = () => (
 );
 
 const FinanceiroRoutes: React.FC = () => {
-  const { ready, configs } = useFinance();
-  const [entryModalTab, setEntryModalTab] = useState<'ai' | 'file' | 'paste' | null>(null);
+  const { ready, configs, showToast } = useFinance();
+  const [entryModalTab, setEntryModalTab] = useState<'manual' | 'ai' | 'file' | 'paste' | null>(null);
   const [entryInitialDraft, setEntryInitialDraft] = useState<EntryModalInitialDraft | null>(null);
 
   useEffect(() => {
@@ -75,7 +78,7 @@ const FinanceiroRoutes: React.FC = () => {
           path="/financeiro"
           element={
             <Shell
-              onOpenEntryModal={(tab = 'ai') => {
+              onOpenEntryModal={(tab = 'manual') => {
                 setEntryInitialDraft(null);
                 setEntryModalTab(tab);
               }}
@@ -128,6 +131,14 @@ const FinanceiroRoutes: React.FC = () => {
             element={
               <Suspense fallback={<TabFallback />}>
                 <ShoppingListView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="alimentacao"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <AlimentacaoView onToast={showToast} embeddedInFinance />
               </Suspense>
             }
           />

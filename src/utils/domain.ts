@@ -500,6 +500,31 @@ export function computeProjectTaskProgress(
   };
 }
 
+export function getNextPendingProjectTask(
+  projectId: string,
+  records: KnowledgeRecord[]
+): KnowledgeRecord | null {
+  const pending = records
+    .filter(
+      (r) =>
+        r.projectId === projectId &&
+        isTaskRecordType(r.recordType) &&
+        r.status !== 'concluido' &&
+        r.status !== 'arquivado' &&
+        r.archivedAt === null
+    )
+    .sort((a, b) => {
+      const oa = a.order ?? Number.MAX_SAFE_INTEGER;
+      const ob = b.order ?? Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      const da = a.scheduledDate ?? '9999-12-31';
+      const db = b.scheduledDate ?? '9999-12-31';
+      if (da !== db) return da.localeCompare(db);
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  return pending[0] ?? null;
+}
+
 export function computeProjectMilestoneProgress(
   projectId: string,
   milestones: ProjectMilestone[]

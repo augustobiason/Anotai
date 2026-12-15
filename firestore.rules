@@ -1018,6 +1018,60 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMealRecipe(data, coupleId, recipeId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'coupleId', 'createdByName', 'title', 'category',
+          'prepTime', 'servings', 'ingredients', 'steps', 'notes',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'coupleId', 'createdByName', 'title', 'category',
+          'prepTime', 'servings', 'ingredients', 'steps', 'notes',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == recipeId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.coupleId == coupleId
+        && isValidId(data.coupleId)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.prepTime is string && data.prepTime.size() <= 60
+        && data.servings is string && data.servings.size() <= 60
+        && data.ingredients is list && data.ingredients.size() <= 80
+        && (data.ingredients.size() == 0 || data.ingredients[0] is map)
+        && data.steps is list && data.steps.size() <= 60
+        && (data.steps.size() == 0 || data.steps[0] is string)
+        && data.notes is string && data.notes.size() <= 2000
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMealPlan(data, coupleId, weekKey) {
+      return data.keys().hasAll([
+          'id', 'weekKey', 'ownerUid', 'coupleId', 'days',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'weekKey', 'ownerUid', 'coupleId', 'days',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == weekKey
+        && data.weekKey == weekKey
+        && data.weekKey is string && data.weekKey.size() == 10 && data.weekKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.ownerUid)
+        && data.coupleId == coupleId
+        && isValidId(data.coupleId)
+        && data.days is map && data.days.size() <= 7
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
 
     // Connection health probe
@@ -1756,7 +1810,7 @@ service cloud.firestore {
 
     // Shared Couple Finances (authorized members only)
     match /shared_finances/{coupleId} {
-      allow get: if isSignedIn() && isValidId(coupleId) && request.auth.uid in existing().members;
+      allow get: if isSignedIn() && isValidId(coupleId) && (resource == null || request.auth.uid in existing().members);
       allow list: if isSignedIn() && request.auth.uid in resource.data.members;
       allow create: if isVerified()
         && isValidId(coupleId)
@@ -1962,6 +2016,65 @@ service cloud.firestore {
             ]);
           allow delete: if isVerified() && isValidId(coupleId) && isValidId(listId) && isValidId(itemId) && isCoupleMember(coupleId);
         }
+      }
+
+      // Couple-Shared Planned Meal Recipes
+      match /recipes/{recipeId} {
+        allow get: if isValidId(coupleId) && isValidId(recipeId) && isCoupleMember(coupleId);
+        allow list: if isValidId(coupleId) && isCoupleMember(coupleId);
+        allow create: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(recipeId)
+          && isCoupleMember(coupleId)
+          && isValidMealRecipe(incoming(), coupleId, recipeId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(recipeId)
+          && isCoupleMember(coupleId)
+          && isValidMealRecipe(incoming(), coupleId, recipeId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().createdByName == existing().createdByName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'prepTime', 'servings', 'ingredients',
+            'steps', 'notes', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(coupleId) && isValidId(recipeId) && isCoupleMember(coupleId);
+      }
+
+      // Couple-Shared Weekly Meal Plans (Sunday to Saturday)
+      match /meal_plans/{weekKey} {
+        allow get: if isValidId(coupleId) && isValidId(weekKey) && isCoupleMember(coupleId);
+        allow list: if isValidId(coupleId) && isCoupleMember(coupleId);
+        allow create: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(weekKey)
+          && isCoupleMember(coupleId)
+          && isValidMealPlan(incoming(), coupleId, weekKey)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(weekKey)
+          && isCoupleMember(coupleId)
+          && isValidMealPlan(incoming(), coupleId, weekKey)
+          && incoming().id == existing().id
+          && incoming().weekKey == existing().weekKey
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'days', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(coupleId) && isValidId(weekKey) && isCoupleMember(coupleId);
       }
     }
   }

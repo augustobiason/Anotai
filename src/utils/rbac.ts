@@ -43,6 +43,7 @@ export const ALL_ANOTAI_MODULES: readonly ModuleId[] = [
   'radar',
   'revisoes',
   'financeiro',
+  'alimentacao',
   'configuracoes',
 ] as const;
 
@@ -60,6 +61,7 @@ export const MODULE_TO_PATH: Record<ModuleId, string> = {
   radar: '/radar',
   revisoes: '/revisoes',
   financeiro: '/financeiro',
+  alimentacao: '/alimentacao',
   configuracoes: '/configuracoes',
 };
 

@@ -140,3 +140,21 @@ test('parseStoredFeaturedEntries safely rejects invalid payloads and deduplicate
     ]
   );
 });
+
+test('module entries support financeiro and alimentacao in Em destaque', () => {
+  const stored = parseStoredFeaturedEntries(
+    JSON.stringify([
+      { kind: 'module', id: 'financeiro' },
+      { kind: 'module', id: 'alimentacao' },
+      { kind: 'module', id: 'desconhecido' },
+    ])
+  );
+  assert.deepEqual(stored, [
+    { kind: 'module', id: 'financeiro' },
+    { kind: 'module', id: 'alimentacao' },
+  ]);
+  const resolved = resolveFeaturedEntries(stored || [], projects, areas);
+  assert.equal(resolved.length, 2);
+  assert.equal(resolved[0].label, 'Painel Financeiro');
+  assert.equal(resolved[1].label, 'Alimentação Planejada');
+});

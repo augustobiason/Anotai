@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronRight,
   Compass,
   FolderKanban,
   ListChecks,
@@ -57,6 +59,7 @@ export function ObjectivesView() {
   const [oppStatusFilter, setOppStatusFilter] = useState<'todas' | 'aguardando' | 'ativo' | 'concluido'>('todas');
   const [quickTitleByObj, setQuickTitleByObj] = useState<Record<string, string>>({});
   const [quickDateByObj, setQuickDateByObj] = useState<Record<string, string>>({});
+  const [expandedTasksByObj, setExpandedTasksByObj] = useState<Record<string, boolean>>({});
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingObj, setEditingObj] = useState<Objective | null>(null);
@@ -203,7 +206,6 @@ export function ObjectivesView() {
       areaIds: opp.areaIds,
       mode: 'simples',
       status: 'em_desenvolvimento',
-      nextAction: opp.opportunityMeta?.nextStep ?? '',
       fronts: [],
       isFeatured: false,
       requiresEpistemicTag: false,
@@ -362,7 +364,7 @@ export function ObjectivesView() {
               </button>
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+            <div className="space-y-4">
               {visibleObjectives.map((obj) => {
                 const prog = computeObjectiveProgress(obj, projects, records);
                 const linkedProjects = projects.filter(
@@ -386,9 +388,16 @@ export function ObjectivesView() {
                   .map((id) => areaById.get(id))
                   .filter(Boolean)
                   .join(' · ');
+                const tasksExpanded = Boolean(expandedTasksByObj[obj.id]);
+                const completedDirectTasks = directTasks.filter(
+                  (t) => t.status === 'concluido'
+                ).length;
 
                 return (
-                  <article key={obj.id} className="p-5 sm:p-6">
+                  <article
+                    key={obj.id}
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 transition-colors hover:border-[var(--border-strong)] sm:p-6"
+                  >
                     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                       <div className="min-w-0 flex-1">
                         <p className="text-xs text-[var(--muted)]">
@@ -472,12 +481,36 @@ export function ObjectivesView() {
                       )}
                     </div>
 
-                    {/* Direct Objective Tasks */}
-                    <div className="mt-4 space-y-2.5 border-t border-[var(--border)] pt-3.5">
+                    {/* Direct Objective Tasks (collapsed by default) */}
+                    <div className="mt-4 border-t border-[var(--border)] pt-3.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-[var(--foreground)]">
-                          Tarefas diretas ({directTasks.filter((t) => t.status === 'concluido').length}/{directTasks.length})
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedTasksByObj((prev) => ({
+                              ...prev,
+                              [obj.id]: !prev[obj.id],
+                            }))
+                          }
+                          aria-expanded={tasksExpanded}
+                          aria-controls={`obj-tasks-${obj.id}`}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                        >
+                          {tasksExpanded ? (
+                            <ChevronDown
+                              className="h-3.5 w-3.5 text-[var(--muted)]"
+                              strokeWidth={1.75}
+                            />
+                          ) : (
+                            <ChevronRight
+                              className="h-3.5 w-3.5 text-[var(--muted)]"
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          <span>
+                            Tarefas diretas ({completedDirectTasks}/{directTasks.length})
+                          </span>
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -493,99 +526,115 @@ export function ObjectivesView() {
                         </button>
                       </div>
 
-                      {directTasks.length > 0 && (
-                        <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5">
-                          {directTasks.map((task) => {
-                            const done = task.status === 'concluido';
-                            return (
-                              <li
-                                key={task.id}
-                                className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
-                              >
-                                <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void updateRecord(
-                                        task.id,
-                                        { status: done ? 'ativo' : 'concluido' },
-                                        done ? 'Tarefa reaberta' : 'Tarefa concluída'
-                                      )
-                                    }
-                                    aria-label={
-                                      done ? `Reabrir "${task.title}"` : `Concluir "${task.title}"`
-                                    }
-                                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                      done
-                                        ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
-                                        : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
-                                    }`}
+                      {tasksExpanded && (
+                        <div id={`obj-tasks-${obj.id}`} className="mt-2.5 space-y-2.5">
+                          {directTasks.length === 0 ? (
+                            <p className="text-xs text-[var(--muted)]">
+                              Nenhuma tarefa direta vinculada a este objetivo ainda.
+                            </p>
+                          ) : (
+                            <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5">
+                              {directTasks.map((task) => {
+                                const done = task.status === 'concluido';
+                                return (
+                                  <li
+                                    key={task.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
                                   >
-                                    {done && <Check className="h-3 w-3" strokeWidth={2.5} />}
-                                  </button>
-                                  <div className="min-w-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => setOpenRecordId(task.id)}
-                                      className={`text-left text-sm font-medium hover:text-[var(--accent)] ${
-                                        done ? 'text-[var(--muted)] line-through' : 'text-[var(--foreground)]'
-                                      }`}
-                                    >
-                                      {task.title}
-                                    </button>
-                                    {task.tags.length > 0 && (
-                                      <p className="mt-0.5 flex flex-wrap gap-1.5 text-[11px] text-[var(--muted-soft)]">
-                                        {task.tags.map((t) => (
-                                          <span key={t.label}>#{t.label}</span>
-                                        ))}
-                                      </p>
+                                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void updateRecord(
+                                            task.id,
+                                            { status: done ? 'ativo' : 'concluido' },
+                                            done ? 'Tarefa reaberta' : 'Tarefa concluída'
+                                          )
+                                        }
+                                        aria-label={
+                                          done ? `Reabrir "${task.title}"` : `Concluir "${task.title}"`
+                                        }
+                                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                          done
+                                            ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
+                                            : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                                        }`}
+                                      >
+                                        {done && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                                      </button>
+                                      <div className="min-w-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => setOpenRecordId(task.id)}
+                                          className={`text-left text-sm font-medium hover:text-[var(--accent)] ${
+                                            done
+                                              ? 'text-[var(--muted)] line-through'
+                                              : 'text-[var(--foreground)]'
+                                          }`}
+                                        >
+                                          {task.title}
+                                        </button>
+                                        {task.tags.length > 0 && (
+                                          <p className="mt-0.5 flex flex-wrap gap-1.5 text-[11px] text-[var(--muted-soft)]">
+                                            {task.tags.map((t) => (
+                                              <span key={t.label}>#{t.label}</span>
+                                            ))}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {task.scheduledDate && (
+                                      <span className="font-mono-tabular shrink-0 text-[11px] text-[var(--muted-soft)]">
+                                        {formatShortDate(task.scheduledDate)}
+                                      </span>
                                     )}
-                                  </div>
-                                </div>
-                                {task.scheduledDate && (
-                                  <span className="font-mono-tabular shrink-0 text-[11px] text-[var(--muted-soft)]">
-                                    {formatShortDate(task.scheduledDate)}
-                                  </span>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
 
-                      <form
-                        onSubmit={(e) => void handleQuickAddObjectiveTask(e, obj)}
-                        className="flex flex-col gap-2 sm:flex-row sm:items-center"
-                      >
-                        <input
-                          type="text"
-                          value={quickTitleByObj[obj.id] ?? ''}
-                          onChange={(e) =>
-                            setQuickTitleByObj((prev) => ({ ...prev, [obj.id]: e.target.value }))
-                          }
-                          placeholder="Adicionar tarefa direta neste objetivo..."
-                          aria-label={`Nova tarefa direta para ${obj.title}`}
-                          className="min-h-[40px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-base sm:text-xs"
-                        />
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="date"
-                            value={quickDateByObj[obj.id] ?? ''}
-                            onChange={(e) =>
-                              setQuickDateByObj((prev) => ({ ...prev, [obj.id]: e.target.value }))
-                            }
-                            aria-label={`Data da tarefa para ${obj.title}`}
-                            className="min-h-[40px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-base sm:text-xs"
-                          />
-                          <button
-                            type="submit"
-                            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                          <form
+                            onSubmit={(e) => void handleQuickAddObjectiveTask(e, obj)}
+                            className="flex flex-col gap-2 sm:flex-row sm:items-center"
                           >
-                            <Plus className="h-3.5 w-3.5" />
-                            Tarefa
-                          </button>
+                            <input
+                              type="text"
+                              value={quickTitleByObj[obj.id] ?? ''}
+                              onChange={(e) =>
+                                setQuickTitleByObj((prev) => ({
+                                  ...prev,
+                                  [obj.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Adicionar tarefa direta neste objetivo..."
+                              aria-label={`Nova tarefa direta para ${obj.title}`}
+                              className="min-h-[40px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-base sm:text-xs"
+                            />
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="date"
+                                value={quickDateByObj[obj.id] ?? ''}
+                                onChange={(e) =>
+                                  setQuickDateByObj((prev) => ({
+                                    ...prev,
+                                    [obj.id]: e.target.value,
+                                  }))
+                                }
+                                aria-label={`Data da tarefa para ${obj.title}`}
+                                className="min-h-[40px] rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-base sm:text-xs"
+                              />
+                              <button
+                                type="submit"
+                                className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                Tarefa
+                              </button>
+                            </div>
+                          </form>
                         </div>
-                      </form>
+                      )}
                     </div>
 
                     {/* Linked projects */}

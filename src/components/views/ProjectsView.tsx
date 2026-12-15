@@ -12,8 +12,10 @@ import {
   Plus,
   Scale,
   Target,
+  Trash2,
   X,
 } from 'lucide-react';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { useAnotai } from '../../context/AnotaiContext';
 import type {
   EpistemicType,
@@ -41,7 +43,7 @@ import {
 import { formatShortDate } from '../../utils/format';
 import { sanitizeExternalUrl } from '../../utils/googleWorkspace';
 
-type WorkspaceSection = 'registros' | 'acoes';
+type WorkspaceSection = 'registros' | 'acoes' | 'notas' | 'referencias';
 
 export function ProjectsView() {
   const {
@@ -58,6 +60,7 @@ export function ProjectsView() {
     setOpenRecordId,
     createProject,
     updateProject,
+    deleteProject,
     createRecord,
     updateRecord,
     reorderRoutineTask,
@@ -68,6 +71,7 @@ export function ProjectsView() {
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('registros');
   const [activeFront, setActiveFront] = useState<string>('todas');
   const [epistemicFilter, setEpistemicFilter] = useState<EpistemicType | 'todos'>('todos');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Inline quick-add task form inside project
   const [taskTitle, setTaskTitle] = useState('');
@@ -84,7 +88,6 @@ export function ProjectsView() {
   const [objectiveId, setObjectiveId] = useState<string>('');
   const [mode, setMode] = useState<ProjectMode>('simples');
   const [status, setStatus] = useState<ProjectStatus>('em_desenvolvimento');
-  const [nextAction, setNextAction] = useState('');
   const [frontsText, setFrontsText] = useState('');
   const [requiresEpistemicTag, setRequiresEpistemicTag] = useState(false);
   const [isFeatured, setIsFeatured] = useState(false);
@@ -116,6 +119,11 @@ export function ProjectsView() {
       });
   }, [projects, statusFilter]);
 
+  const confirmDeleteProj = useMemo(
+    () => (confirmDeleteId ? projects.find((p) => p.id === confirmDeleteId) ?? null : null),
+    [confirmDeleteId, projects]
+  );
+
   const openWorkspace = (id: string) => {
     setActiveFront('todas');
     setEpistemicFilter('todos');
@@ -132,7 +140,6 @@ export function ProjectsView() {
     setObjectiveId('');
     setMode('simples');
     setStatus('em_desenvolvimento');
-    setNextAction('');
     setFrontsText('');
     setRequiresEpistemicTag(false);
     setIsFeatured(false);
@@ -148,7 +155,6 @@ export function ProjectsView() {
     setObjectiveId(proj.objectiveId ?? '');
     setMode(proj.mode);
     setStatus(proj.status);
-    setNextAction(proj.nextAction);
     setFrontsText(proj.fronts.join(', '));
     setRequiresEpistemicTag(proj.requiresEpistemicTag);
     setIsFeatured(proj.isFeatured);
@@ -175,7 +181,6 @@ export function ProjectsView() {
       objectiveId: objectiveId || null,
       mode,
       status,
-      nextAction,
       fronts,
       requiresEpistemicTag,
       isFeatured,
@@ -233,6 +238,10 @@ export function ProjectsView() {
       ? objectiveById.get(selectedProject.objectiveId) ?? null
       : null;
 
+    const projectNotesAll = projectRecordsAll.filter((r) => r.recordType === 'nota');
+    const projectReferencesAll = projectRecordsAll.filter((r) => r.recordType === 'referencia');
+    const projectRefs = externalRefs.filter((r) => r.projectId === selectedProject.id);
+
     const filtered = filterRecords(records, {
       query: '',
       areaId: 'todas',
@@ -244,11 +253,37 @@ export function ProjectsView() {
       tag: 'todas',
       includeArchived: false,
     });
+    const filteredNotes = projectNotesAll.filter(
+      (r) => activeFront === 'todas' || r.frontName === activeFront
+    );
+    const filteredReferences = projectReferencesAll.filter(
+      (r) => activeFront === 'todas' || r.frontName === activeFront
+    );
     const breakdown = computeEpistemicBreakdown(projectRecordsAll);
     const areaNames = selectedProject.areaIds
       .map((id) => areaById.get(id))
       .filter(Boolean)
       .join(' · ');
+
+    const quickAddLabel =
+      workspaceSection === 'acoes'
+        ? 'Nova tarefa'
+        : workspaceSection === 'notas'
+          ? 'Nova nota'
+          : workspaceSection === 'referencias'
+            ? 'Nova referência'
+            : 'Adicionar registro';
+
+    const quickAddRecordType =
+      workspaceSection === 'acoes'
+        ? 'tarefa'
+        : workspaceSection === 'notas'
+          ? 'nota'
+          : workspaceSection === 'referencias'
+            ? 'referencia'
+            : selectedProject.requiresEpistemicTag
+              ? 'referencia'
+              : 'nota';
 
     return (
       <div className="space-y-8">
@@ -282,14 +317,8 @@ export function ProjectsView() {
                   {selectedProject.purpose}
                 </p>
               )}
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
-                {selectedProject.nextAction && (
-                  <p className="text-[var(--foreground)]">
-                    <strong className="font-semibold">Próxima ação:</strong>{' '}
-                    <span className="text-[var(--muted)]">{selectedProject.nextAction}</span>
-                  </p>
-                )}
-                {linkedObjective && (
+              {linkedObjective && (
+                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setActiveModule('objetivos')}
@@ -298,8 +327,8 @@ export function ProjectsView() {
                     <Target className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span>Objetivo: {linkedObjective.title}</span>
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
@@ -313,14 +342,18 @@ export function ProjectsView() {
               </button>
               <button
                 type="button"
+                onClick={() => setConfirmDeleteId(selectedProject.id)}
+                aria-label={`Excluir projeto "${selectedProject.name}"`}
+                className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--muted)] hover:border-[var(--status-alert)] hover:bg-[var(--status-alert-soft)] hover:text-[var(--status-alert)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Excluir
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   openQuickCapture({
-                    recordType:
-                      workspaceSection === 'acoes'
-                        ? 'tarefa'
-                        : selectedProject.requiresEpistemicTag
-                          ? 'referencia'
-                          : 'nota',
+                    recordType: quickAddRecordType,
                     areaIds: selectedProject.areaIds.slice(0, 1),
                     projectId: selectedProject.id,
                     frontName:
@@ -333,7 +366,7 @@ export function ProjectsView() {
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {workspaceSection === 'acoes' ? 'Nova tarefa' : 'Adicionar registro'}
+                {quickAddLabel}
               </button>
             </div>
           </div>
@@ -341,37 +374,65 @@ export function ProjectsView() {
 
         {/* Workspace primary section switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Seções do projeto"
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspaceSection === 'registros'}
-              onClick={() => setWorkspaceSection('registros')}
-              className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                workspaceSection === 'registros'
-                  ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                  : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-              }`}
+          <div className="max-w-full overflow-x-auto pb-1">
+            <div
+              role="tablist"
+              aria-label="Seções do projeto"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1"
             >
-              Registros ({projectRecordsAll.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspaceSection === 'acoes'}
-              onClick={() => setWorkspaceSection('acoes')}
-              className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                workspaceSection === 'acoes'
-                  ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                  : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              Tarefas ({projectActions.filter((a) => a.status !== 'concluido').length})
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceSection === 'registros'}
+                onClick={() => setWorkspaceSection('registros')}
+                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  workspaceSection === 'registros'
+                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                Registros ({projectRecordsAll.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceSection === 'acoes'}
+                onClick={() => setWorkspaceSection('acoes')}
+                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  workspaceSection === 'acoes'
+                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                Tarefas ({projectActions.filter((a) => a.status !== 'concluido').length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceSection === 'notas'}
+                onClick={() => setWorkspaceSection('notas')}
+                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  workspaceSection === 'notas'
+                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                Notas ({projectNotesAll.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceSection === 'referencias'}
+                onClick={() => setWorkspaceSection('referencias')}
+                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  workspaceSection === 'referencias'
+                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                Referências ({projectReferencesAll.length + projectRefs.length})
+              </button>
+            </div>
           </div>
 
           {taskProg.total > 0 && (
@@ -790,10 +851,262 @@ export function ProjectsView() {
           </div>
         )}
 
-        {/* Linked Google external references (Drive, Gmail, Calendar) */}
-        {(() => {
-          const projectRefs = externalRefs.filter((r) => r.projectId === selectedProject.id);
-          return (
+        {/* SECTION: NOTAS DO PROJETO */}
+        {workspaceSection === 'notas' && (
+          <div className="space-y-6">
+            {selectedProject.fronts.length > 0 && (
+              <div className="overflow-x-auto pb-1">
+                <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveFront('todas')}
+                    className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      activeFront === 'todas'
+                        ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    Todas as frentes ({projectNotesAll.length})
+                  </button>
+                  {selectedProject.fronts.map((front) => {
+                    const count = projectNotesAll.filter((r) => r.frontName === front).length;
+                    const active = activeFront === front;
+                    return (
+                      <button
+                        key={front}
+                        type="button"
+                        onClick={() => setActiveFront(front)}
+                        className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                          active
+                            ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                            : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                        }`}
+                      >
+                        {front} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <section>
+              <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
+                <h2 className="text-sm font-semibold">
+                  {activeFront === 'todas' ? 'Notas do projeto' : `Notas · ${activeFront}`}
+                </h2>
+                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                  {filteredNotes.length} {filteredNotes.length === 1 ? 'nota' : 'notas'}
+                </span>
+              </div>
+
+              {filteredNotes.length === 0 ? (
+                <div className="py-12 text-center">
+                  <p className="text-sm text-[var(--muted)]">
+                    Nenhuma nota vinculada a este projeto nesta frente.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openQuickCapture({
+                        recordType: 'nota',
+                        areaIds: selectedProject.areaIds.slice(0, 1),
+                        projectId: selectedProject.id,
+                        frontName: activeFront !== 'todas' ? activeFront : null,
+                      })
+                    }
+                    className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
+                  >
+                    Criar primeira nota aqui
+                  </button>
+                </div>
+              ) : (
+                <ul className="divide-y divide-[var(--border)]">
+                  {filteredNotes.map((rec) => (
+                    <li key={rec.id} className="py-4">
+                      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                        <button
+                          type="button"
+                          onClick={() => setOpenRecordId(rec.id)}
+                          className="group min-w-0 flex-1 text-left"
+                        >
+                          <h3 className="font-display text-lg font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                            {rec.title}
+                          </h3>
+                          <p className="mt-1 text-xs text-[var(--muted)]">
+                            <strong className="font-medium text-[var(--foreground)]">
+                              {rec.epistemicType !== 'nao_definido'
+                                ? EPISTEMIC_LABELS[rec.epistemicType]
+                                : RECORD_TYPE_LABELS[rec.recordType]}
+                            </strong>
+                            {rec.frontName ? ` · ${rec.frontName}` : ''}
+                            {rec.privacyLevel !== 'pessoal'
+                              ? ` · ${PRIVACY_LABELS[rec.privacyLevel]}`
+                              : ''}
+                          </p>
+                          {rec.content && rec.content !== rec.title && (
+                            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
+                              {rec.content}
+                            </p>
+                          )}
+                          {rec.tags.length > 0 && (
+                            <p className="mt-2 text-xs text-[var(--muted-soft)]">
+                              {rec.tags.map((t) => t.label).join(' · ')}
+                            </p>
+                          )}
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-3 text-xs text-[var(--muted-soft)]">
+                          <span className="font-mono-tabular">
+                            v{rec.version} · {formatShortDate(rec.updatedAt)}
+                          </span>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* SECTION: REFERÊNCIAS DO PROJETO */}
+        {workspaceSection === 'referencias' && (
+          <div className="space-y-8">
+            <div className="space-y-6">
+              {selectedProject.fronts.length > 0 && (
+                <div className="overflow-x-auto pb-1">
+                  <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveFront('todas')}
+                      className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                        activeFront === 'todas'
+                          ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                          : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                      }`}
+                    >
+                      Todas as frentes ({projectReferencesAll.length})
+                    </button>
+                    {selectedProject.fronts.map((front) => {
+                      const count = projectReferencesAll.filter(
+                        (r) => r.frontName === front
+                      ).length;
+                      const active = activeFront === front;
+                      return (
+                        <button
+                          key={front}
+                          type="button"
+                          onClick={() => setActiveFront(front)}
+                          className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                              : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                          }`}
+                        >
+                          {front} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <section>
+                <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
+                  <h2 className="text-sm font-semibold">
+                    {activeFront === 'todas'
+                      ? 'Referências do projeto'
+                      : `Referências · ${activeFront}`}
+                  </h2>
+                  <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                    {filteredReferences.length}{' '}
+                    {filteredReferences.length === 1 ? 'referência' : 'referências'}
+                  </span>
+                </div>
+
+                {filteredReferences.length === 0 ? (
+                  <div className="py-10 text-center">
+                    <p className="text-sm text-[var(--muted)]">
+                      Nenhuma referência registrada neste projeto nesta frente.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openQuickCapture({
+                          recordType: 'referencia',
+                          areaIds: selectedProject.areaIds.slice(0, 1),
+                          projectId: selectedProject.id,
+                          frontName: activeFront !== 'todas' ? activeFront : null,
+                        })
+                      }
+                      className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
+                    >
+                      Criar primeira referência aqui
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-[var(--border)]">
+                    {filteredReferences.map((rec) => (
+                      <li key={rec.id} className="py-4">
+                        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                          <button
+                            type="button"
+                            onClick={() => setOpenRecordId(rec.id)}
+                            className="group min-w-0 flex-1 text-left"
+                          >
+                            <h3 className="font-display text-lg font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                              {rec.title}
+                            </h3>
+                            <p className="mt-1 text-xs text-[var(--muted)]">
+                              <strong className="font-medium text-[var(--foreground)]">
+                                {rec.epistemicType !== 'nao_definido'
+                                  ? EPISTEMIC_LABELS[rec.epistemicType]
+                                  : RECORD_TYPE_LABELS[rec.recordType]}
+                              </strong>
+                              {rec.frontName ? ` · ${rec.frontName}` : ''}
+                              {rec.privacyLevel !== 'pessoal'
+                                ? ` · ${PRIVACY_LABELS[rec.privacyLevel]}`
+                                : ''}
+                              {rec.sourceLabel ? ` · Fonte: ${rec.sourceLabel}` : ''}
+                            </p>
+                            {rec.content && rec.content !== rec.title && (
+                              <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
+                                {rec.content}
+                              </p>
+                            )}
+                            {rec.tags.length > 0 && (
+                              <p className="mt-2 text-xs text-[var(--muted-soft)]">
+                                {rec.tags.map((t) => t.label).join(' · ')}
+                              </p>
+                            )}
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-3 text-xs text-[var(--muted-soft)]">
+                            {rec.sourceUrl && isSafeUrl(rec.sourceUrl) && (
+                              <a
+                                href={rec.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`Abrir fonte de "${rec.title}"`}
+                                className="text-[var(--muted)] hover:text-[var(--accent)]"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            <span className="font-mono-tabular">
+                              v{rec.version} · {formatShortDate(rec.updatedAt)}
+                            </span>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </div>
+
+            {/* Linked Google external references (Drive, Gmail, Calendar) */}
             <section className="space-y-3 border-t border-[var(--border)] pt-6">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -884,8 +1197,8 @@ export function ProjectsView() {
                 </ul>
               )}
             </section>
-          );
-        })()}
+          </div>
+        )}
 
         {formOpen && (
           <ProjectFormModal
@@ -898,7 +1211,6 @@ export function ProjectsView() {
             objectiveId={objectiveId}
             mode={mode}
             status={status}
-            nextAction={nextAction}
             frontsText={frontsText}
             requiresEpistemicTag={requiresEpistemicTag}
             isFeatured={isFeatured}
@@ -914,7 +1226,6 @@ export function ProjectsView() {
             onObjectiveIdChange={setObjectiveId}
             onModeChange={setMode}
             onStatusChange={setStatus}
-            onNextActionChange={setNextAction}
             onFrontsTextChange={setFrontsText}
             onRequiresEpistemicChange={setRequiresEpistemicTag}
             onIsFeaturedChange={setIsFeatured}
@@ -922,6 +1233,25 @@ export function ProjectsView() {
             onClose={() => setFormOpen(false)}
           />
         )}
+
+        <ConfirmDialog
+          open={Boolean(confirmDeleteProj)}
+          title="Excluir projeto?"
+          description={
+            confirmDeleteProj
+              ? `Tem certeza que deseja excluir o projeto "${confirmDeleteProj.name}"? Os registros e tarefas vinculados serão preservados sem vínculo com este projeto.`
+              : ''
+          }
+          confirmLabel="Excluir projeto"
+          destructive
+          onConfirm={() => {
+            if (confirmDeleteProj) {
+              void deleteProject(confirmDeleteProj.id);
+            }
+            setConfirmDeleteId(null);
+          }}
+          onCancel={() => setConfirmDeleteId(null)}
+        />
       </div>
     );
   }
@@ -1010,14 +1340,24 @@ export function ProjectsView() {
                         {proj.name}
                       </h2>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(proj)}
-                      aria-label={`Editar projeto "${proj.name}"`}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(proj)}
+                        aria-label={`Editar projeto "${proj.name}"`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(proj.id)}
+                        aria-label={`Excluir projeto "${proj.name}"`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--status-alert-soft)] hover:text-[var(--status-alert)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{proj.purpose}</p>
@@ -1072,7 +1412,6 @@ export function ProjectsView() {
           objectiveId={objectiveId}
           mode={mode}
           status={status}
-          nextAction={nextAction}
           frontsText={frontsText}
           requiresEpistemicTag={requiresEpistemicTag}
           isFeatured={isFeatured}
@@ -1088,7 +1427,6 @@ export function ProjectsView() {
           onObjectiveIdChange={setObjectiveId}
           onModeChange={setMode}
           onStatusChange={setStatus}
-          onNextActionChange={setNextAction}
           onFrontsTextChange={setFrontsText}
           onRequiresEpistemicChange={setRequiresEpistemicTag}
           onIsFeaturedChange={setIsFeatured}
@@ -1096,6 +1434,25 @@ export function ProjectsView() {
           onClose={() => setFormOpen(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteProj)}
+        title="Excluir projeto?"
+        description={
+          confirmDeleteProj
+            ? `Tem certeza que deseja excluir o projeto "${confirmDeleteProj.name}"? Os registros e tarefas vinculados serão preservados sem vínculo com este projeto.`
+            : ''
+        }
+        confirmLabel="Excluir projeto"
+        destructive
+        onConfirm={() => {
+          if (confirmDeleteProj) {
+            void deleteProject(confirmDeleteProj.id);
+          }
+          setConfirmDeleteId(null);
+        }}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
     </div>
   );
 }
@@ -1110,7 +1467,6 @@ interface ProjectFormModalProps {
   objectiveId: string;
   mode: ProjectMode;
   status: ProjectStatus;
-  nextAction: string;
   frontsText: string;
   requiresEpistemicTag: boolean;
   isFeatured: boolean;
@@ -1121,7 +1477,6 @@ interface ProjectFormModalProps {
   onObjectiveIdChange: (v: string) => void;
   onModeChange: (v: ProjectMode) => void;
   onStatusChange: (v: ProjectStatus) => void;
-  onNextActionChange: (v: string) => void;
   onFrontsTextChange: (v: string) => void;
   onRequiresEpistemicChange: (v: boolean) => void;
   onIsFeaturedChange: (v: boolean) => void;
@@ -1139,7 +1494,6 @@ function ProjectFormModal({
   objectiveId,
   mode,
   status,
-  nextAction,
   frontsText,
   requiresEpistemicTag,
   isFeatured,
@@ -1150,7 +1504,6 @@ function ProjectFormModal({
   onObjectiveIdChange,
   onModeChange,
   onStatusChange,
-  onNextActionChange,
   onFrontsTextChange,
   onRequiresEpistemicChange,
   onIsFeaturedChange,
@@ -1274,19 +1627,6 @@ function ProjectFormModal({
             </select>
           </div>
 
-          <div>
-            <label htmlFor="proj-next" className="mb-1 block text-xs text-[var(--muted)]">
-              Próxima ação concreta
-            </label>
-            <input
-              id="proj-next"
-              type="text"
-              value={nextAction}
-              onChange={(e) => onNextActionChange(e.target.value)}
-              placeholder="O que destrava o próximo avanço?"
-              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
-            />
-          </div>
 
           {mode !== 'simples' && (
             <div>

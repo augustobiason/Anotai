@@ -408,21 +408,7 @@ export function buildSandboxShoppingSeed(uid: string): {
     new Date(now.getTime() - minutesAgo * 60_000).toISOString();
   const safeUid = sanitizeFirestoreId(uid, 'sandbox_test_user');
   const coupleId = 'couple_sandbox_casal';
-  const defaultLists = createDefaultShoppingLists(safeUid, coupleId, iso(300));
-  const extraList: ShoppingList = {
-    id: 'lst_casal_fds_demo',
-    ownerUid: safeUid,
-    coupleId,
-    name: 'Fim de semana / Churrasco',
-    isShared: true,
-    isDefault: false,
-    sortOrder: 30,
-    archived: false,
-    clientCreatedAt: iso(250),
-    clientUpdatedAt: iso(250),
-  };
-  const lists = [...defaultLists, extraList];
-  const listMap = new Map(lists.map((l) => [l.id, l]));
+  const lists = createDefaultShoppingLists(safeUid, coupleId, iso(300));
   const categories = createDefaultShoppingCategories(safeUid, coupleId, iso(300));
   const catMap = new Map(categories.map((c) => [c.id, c]));
 
@@ -431,22 +417,20 @@ export function buildSandboxShoppingSeed(uid: string): {
     name: string,
     categoryId: string,
     checked: boolean,
-    minutesAgo: number,
-    listId?: string
+    minutesAgo: number
   ): ShoppingItem => {
     const cat = catMap.get(categoryId)!;
-    const resolvedListId = listId || (cat.isShared ? extraList.id : DEFAULT_PRIVATE_LIST_ID);
-    const parentList = listMap.get(resolvedListId) || defaultLists[0];
+    const resolvedListId = cat.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID;
     return {
       id,
-      listId: parentList.id,
+      listId: resolvedListId,
       ownerUid: safeUid,
-      coupleId: parentList.isShared ? coupleId : '',
+      coupleId: cat.isShared ? coupleId : '',
       name,
       normalizedName: normalizeShoppingName(name),
       categoryId: cat.id,
       categoryName: cat.name,
-      isShared: parentList.isShared,
+      isShared: cat.isShared,
       checked,
       checkedByUid: checked ? safeUid : '',
       checkedAt: checked ? iso(Math.max(1, minutesAgo - 5)) : '',
@@ -458,16 +442,16 @@ export function buildSandboxShoppingSeed(uid: string): {
   };
 
   const items: ShoppingItem[] = [
-    mkItem('shp_demo_1', 'Café em grãos', 'cat_mercado', false, 50, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_2', 'Leite integral', 'cat_mercado', false, 45, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_3', 'Bananas prata', 'cat_feira', false, 35, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_4', 'Tomate italiano', 'cat_feira', false, 30, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_5', 'Detergente neutro', 'cat_casa', false, 25, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_6', 'Protetor solar facial', 'cat_farmacia', false, 20, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_7', 'Pão de fermentação natural', 'cat_mercado', true, 120, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_8', 'Papel toalha', 'cat_casa', true, 90, DEFAULT_PRIVATE_LIST_ID),
-    mkItem('shp_demo_9', 'Carvão vegetal', 'cat_casa', false, 15, extraList.id),
-    mkItem('shp_demo_10', 'Limão tahiti', 'cat_feira', false, 12, extraList.id),
+    mkItem('shp_demo_1', 'Café em grãos', 'cat_mercado', false, 50),
+    mkItem('shp_demo_2', 'Leite integral', 'cat_mercado', false, 45),
+    mkItem('shp_demo_3', 'Bananas prata', 'cat_feira', false, 35),
+    mkItem('shp_demo_4', 'Tomate italiano', 'cat_feira', false, 30),
+    mkItem('shp_demo_5', 'Detergente neutro', 'cat_casa', false, 25),
+    mkItem('shp_demo_6', 'Protetor solar facial', 'cat_farmacia', false, 20),
+    mkItem('shp_demo_7', 'Pão de fermentação natural', 'cat_mercado', true, 120),
+    mkItem('shp_demo_8', 'Papel toalha', 'cat_casa', true, 90),
+    mkItem('shp_demo_9', 'Carvão vegetal', 'cat_casa', false, 15),
+    mkItem('shp_demo_10', 'Limão tahiti', 'cat_feira', false, 12),
   ];
 
   const mkCatalog = (

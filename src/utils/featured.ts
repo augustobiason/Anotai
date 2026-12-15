@@ -53,7 +53,11 @@ export function parseStoredFeaturedEntries(raw: string | null): FeaturedEntryRef
       const id = (item as { id?: unknown }).id;
       if (typeof id !== 'string' || !id.trim()) continue;
       const trimmedId = id.trim();
-      if (kind !== 'project' && kind !== 'area' && !(kind === 'module' && trimmedId === 'financeiro')) {
+      if (
+        kind !== 'project' &&
+        kind !== 'area' &&
+        !(kind === 'module' && (trimmedId === 'financeiro' || trimmedId === 'alimentacao'))
+      ) {
         continue;
       }
       const ref: FeaturedEntryRef = { kind, id: trimmedId };
@@ -83,13 +87,13 @@ export function resolveFeaturedEntries(
     const k = featuredKey(entry);
     if (seen.has(k)) continue;
     if (entry.kind === 'module') {
-      if (entry.id !== 'financeiro') continue;
+      if (entry.id !== 'financeiro' && entry.id !== 'alimentacao') continue;
       seen.add(k);
       result.push({
         key: k,
         kind: 'module',
-        id: 'financeiro',
-        label: 'Painel Financeiro',
+        id: entry.id,
+        label: entry.id === 'alimentacao' ? 'Alimentação Planejada' : 'Painel Financeiro',
         meta: 'Módulo',
       });
     } else if (entry.kind === 'project') {

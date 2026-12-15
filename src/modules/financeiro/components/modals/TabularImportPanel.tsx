@@ -660,24 +660,6 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
                 </>
               )}
             </div>
-
-            <button
-              type="button"
-              disabled={!canSubmit}
-              onClick={() => void handleConfirmImport()}
-              className="btn btn-primary"
-            >
-              {importing ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <Check size={14} />
-              )}
-              <span>
-                {importing
-                  ? 'Importando lote...'
-                  : `Importar ${buildResult.newCount.toLocaleString('pt-BR')} novo(s)`}
-              </span>
-            </button>
           </div>
 
           {/* Batch Progress Bar (IDB single-tx + Firestore <=400 writeBatch) */}
@@ -754,6 +736,36 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
               </div>
             </div>
           )}
+
+          {/* Final CTA Button after column definition & preview */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+            <span className="text-xs text-[var(--muted)]">
+              {bankAnalysis.hasBankColumn && unresolvedUnknownBanks.length > 0
+                ? 'Resolva os bancos desconhecidos acima para liberar a inclusão.'
+                : buildResult.newCount === 0
+                  ? 'Nenhum lançamento novo para incluir.'
+                  : `${buildResult.newCount.toLocaleString('pt-BR')} lançamento(s) pronto(s) para inclusão.`}
+            </span>
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={() => void handleConfirmImport()}
+              className="btn btn-primary min-h-[44px]"
+            >
+              {importing ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Check size={14} />
+              )}
+              <span>
+                {importing
+                  ? 'Incluir lançamentos...'
+                  : buildResult.newCount > 0
+                    ? `Incluir lançamentos (${buildResult.newCount.toLocaleString('pt-BR')})`
+                    : 'Incluir lançamentos'}
+              </span>
+            </button>
+          </div>
         </div>
       )}
     </div>

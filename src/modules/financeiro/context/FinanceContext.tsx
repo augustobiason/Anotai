@@ -51,6 +51,7 @@ import {
 } from '../services/firestoreSync';
 import { dupId, nowHM } from '../utils/format';
 import { migrateRow } from '../utils/financeRules';
+import { resolveCoupleSpaceForShopping } from '../services/shoppingSync';
 
 export interface BatchImportProgress {
   phase: 'preparing' | 'indexeddb' | 'firestore' | 'done';
@@ -854,6 +855,9 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
       updateConfig('partner', { partnerLink: resolved });
+      if (!isTestMode) {
+        void resolveCoupleSpaceForShopping(effectiveUser.uid, resolved, false).catch(() => {});
+      }
       showToast(`Casal vinculado: ${resolved.partnerName}`);
     },
     [effectiveUser.uid, isTestMode, updateConfig, showToast]

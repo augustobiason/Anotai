@@ -7,6 +7,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  UtensilsCrossed,
   Wallet,
   X,
 } from 'lucide-react';
@@ -144,7 +145,12 @@ export function FeaturedEditorModal({
                       className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        {item.kind === 'module' ? (
+                        {item.kind === 'module' && item.id === 'alimentacao' ? (
+                          <UtensilsCrossed
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                            strokeWidth={1.75}
+                          />
+                        ) : item.kind === 'module' ? (
                           <Wallet
                             className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
                             strokeWidth={1.75}
@@ -221,50 +227,58 @@ export function FeaturedEditorModal({
           </div>
 
           {/* Modules catalog */}
-          {(!q || normalize('painel financeiro').includes(q)) && (
+          {(!q ||
+            normalize('painel financeiro').includes(q) ||
+            normalize('alimentacao planejada').includes(q)) && (
             <section className="space-y-2">
               <h3 className="text-xs font-medium text-[var(--muted)]">Módulos</h3>
               <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
-                {(() => {
-                  const ref: FeaturedEntryRef = { kind: 'module', id: 'financeiro' };
-                  const isPinned = pinnedSet.has(featuredKey(ref));
-                  return (
-                    <li className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Wallet
-                          className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]"
-                          strokeWidth={1.75}
-                        />
-                        <span className="truncate font-medium text-[var(--foreground)]">
-                          Painel Financeiro
+                {[
+                  { id: 'financeiro', label: 'Painel Financeiro', icon: Wallet },
+                  { id: 'alimentacao', label: 'Alimentação Planejada', icon: UtensilsCrossed },
+                ]
+                  .filter((mod) => !q || normalize(mod.label).includes(q))
+                  .map((mod) => {
+                    const ModIcon = mod.icon;
+                    const ref: FeaturedEntryRef = { kind: 'module', id: mod.id };
+                    const isPinned = pinnedSet.has(featuredKey(ref));
+                    return (
+                      <li key={mod.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <ModIcon
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]"
+                            strokeWidth={1.75}
+                          />
+                          <span className="truncate font-medium text-[var(--foreground)]">
+                            {mod.label}
+                          </span>
                         </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => (isPinned ? onRemove(ref) : onAdd(ref))}
-                        aria-label={
-                          isPinned
-                            ? 'Remover "Painel Financeiro" dos destaques'
-                            : 'Adicionar "Painel Financeiro" aos destaques'
-                        }
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          isPinned
-                            ? 'border-[var(--border)] text-[var(--muted)] hover:border-[var(--status-alert)]/40 hover:text-[var(--status-alert)]'
-                            : 'border-[var(--border)] text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]'
-                        }`}
-                      >
-                        {isPinned ? (
-                          'Remover'
-                        ) : (
-                          <>
-                            <Plus className="h-3 w-3" strokeWidth={2} />
-                            Adicionar
-                          </>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })()}
+                        <button
+                          type="button"
+                          onClick={() => (isPinned ? onRemove(ref) : onAdd(ref))}
+                          aria-label={
+                            isPinned
+                              ? `Remover "${mod.label}" dos destaques`
+                              : `Adicionar "${mod.label}" aos destaques`
+                          }
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            isPinned
+                              ? 'border-[var(--border)] text-[var(--muted)] hover:border-[var(--status-alert)]/40 hover:text-[var(--status-alert)]'
+                              : 'border-[var(--border)] text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]'
+                          }`}
+                        >
+                          {isPinned ? (
+                            'Remover'
+                          ) : (
+                            <>
+                              <Plus className="h-3 w-3" strokeWidth={2} />
+                              Adicionar
+                            </>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
               </ul>
             </section>
           )}

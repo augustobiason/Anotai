@@ -22,6 +22,7 @@ import {
   Sparkles,
   Sun,
   Target,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
@@ -33,7 +34,7 @@ import { FinanceTipsPopup } from './FinanceTipCard';
 export interface FinanceOutletContext {
   ap: AnalysisPeriod;
   setAp: (next: AnalysisPeriod) => void;
-  openEntryModal: (defaultTab?: 'ai' | 'file' | 'paste') => void;
+  openEntryModal: (defaultTab?: 'manual' | 'ai' | 'file' | 'paste') => void;
   openSearch: () => void;
 }
 
@@ -45,11 +46,12 @@ const ROUTE_TITLES: Record<string, string> = {
   '/financeiro/insights': 'Insights e assinaturas',
   '/financeiro/ia': 'Assistente de IA',
   '/financeiro/compras': 'Lista de Compras',
+  '/financeiro/alimentacao': 'Alimentação Planejada',
   '/financeiro/configuracoes': 'Configurações',
 };
 
 interface ShellProps {
-  onOpenEntryModal: (defaultTab?: 'ai' | 'file' | 'paste') => void;
+  onOpenEntryModal: (defaultTab?: 'manual' | 'ai' | 'file' | 'paste') => void;
 }
 
 export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
@@ -109,8 +111,12 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
   const currentPath = location.pathname.replace(/\/+$/, '') || '/financeiro';
   const pageTitle = ROUTE_TITLES[currentPath] || 'Painel Financeiro';
   const isOverviewOrShopping =
-    currentPath === '/financeiro' || currentPath === '/financeiro/compras';
-  const isShoppingRoute = currentPath === '/financeiro/compras';
+    currentPath === '/financeiro' ||
+    currentPath === '/financeiro/compras' ||
+    currentPath === '/financeiro/alimentacao';
+  const isNonLedgerSubroute =
+    currentPath === '/financeiro/compras' ||
+    currentPath === '/financeiro/alimentacao';
 
   const openSearch = () => {
     navigate('/financeiro/lancamentos?focus=search');
@@ -119,6 +125,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
   const navItems = [
     { to: '/financeiro', label: 'Visão geral', icon: LayoutDashboard, end: true },
     { to: '/financeiro/compras', label: 'Lista de compras', icon: ShoppingCart },
+    { to: '/financeiro/alimentacao', label: 'Alimentação', icon: UtensilsCrossed },
     {
       to: '/financeiro/lancamentos',
       label: 'Lançamentos',
@@ -185,7 +192,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
 
           <button
             type="button"
-            onClick={() => onOpenEntryModal('ai')}
+            onClick={() => onOpenEntryModal('manual')}
             className="btn btn-primary w-full justify-center"
           >
             <Plus size={15} />
@@ -334,7 +341,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               <Lightbulb size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>Dicas</span>
             </button>
-            {!isShoppingRoute && (
+            {!isNonLedgerSubroute && (
               <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
             )}
           </div>
@@ -400,7 +407,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
         </header>
 
         {/* Mobile Period Strip */}
-        {!isShoppingRoute && (
+        {!isNonLedgerSubroute && (
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 lg:hidden">
             <span className="text-[11px] font-medium text-[var(--muted)] truncate">
               Período de análise
@@ -415,7 +422,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             <div className="mb-4 flex items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
               <nav
                 aria-label="Subnavegação do painel financeiro"
-                className="seg"
+                className="seg max-w-full overflow-x-auto"
               >
                 <NavLink
                   to="/financeiro"
@@ -444,10 +451,23 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
                   <ShoppingCart size={14} />
                   <span>Lista de Compras</span>
                 </NavLink>
+                <NavLink
+                  to="/financeiro/alimentacao"
+                  className={({ isActive }) =>
+                    `inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'bg-[var(--surface)] font-semibold text-[var(--foreground)] shadow-[var(--sh)]'
+                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                    }`
+                  }
+                >
+                  <UtensilsCrossed size={14} />
+                  <span>Alimentação</span>
+                </NavLink>
               </nav>
             </div>
           )}
-          {!isShoppingRoute && <AnalysisPeriodNotice ap={ap} />}
+          {!isNonLedgerSubroute && <AnalysisPeriodNotice ap={ap} />}
           <Outlet
             context={
               {
@@ -492,7 +512,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
           <div className="flex items-center justify-center">
             <button
               type="button"
-              onClick={() => onOpenEntryModal('ai')}
+              onClick={() => onOpenEntryModal('manual')}
               className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent)] text-[var(--accent-foreground)] shadow-[var(--shadow-popover)] hover:bg-[var(--accent-hover)]"
               aria-label="Novo lançamento"
             >

@@ -331,7 +331,7 @@ export interface CreateProjectInput {
   objectiveId?: string | null;
   mode: ProjectMode;
   status: ProjectStatus;
-  nextAction: string;
+  nextAction?: string;
   fronts: string[];
   isFeatured?: boolean;
   requiresEpistemicTag?: boolean;
@@ -536,6 +536,7 @@ interface AnotaiContextValue {
   deleteObjective: (id: string) => Promise<void>;
   createProject: (input: CreateProjectInput) => Promise<Project>;
   updateProject: (id: string, patch: Partial<CreateProjectInput>) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
   createMilestone: (input: CreateMilestoneInput) => Promise<ProjectMilestone>;
   updateMilestone: (
     id: string,
@@ -2273,7 +2274,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         objectiveId: input.objectiveId ?? null,
         mode: input.mode,
         status: input.status,
-        nextAction: input.nextAction.trim(),
+        nextAction: (input.nextAction ?? '').trim(),
         fronts: input.fronts.map((f) => f.trim()).filter(Boolean),
         isFeatured: Boolean(input.isFeatured),
         requiresEpistemicTag: Boolean(input.requiresEpistemicTag),
@@ -2328,6 +2329,73 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       notify('Projeto atualizado.', 'ok');
     },
     [projects, notify]
+  );
+
+  const deleteProject = useCallback(
+    async (id: string): Promise<void> => {
+      const existing = projects.find((p) => p.id === id);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const dek = vaultDekRef.current;
+
+      const projectQueueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'project',
+        entityId: id,
+        operation: 'delete',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+      };
+
+      const affectedUnlocked = records.filter((r) => r.projectId === id && !r.isLocked);
+      const updatedInMemory: KnowledgeRecord[] = affectedUnlocked.map((rec) => ({
+        ...rec,
+        projectId: null,
+        frontName: null,
+        deviceId,
+        version: rec.version + 1,
+        updatedAt: now,
+      }));
+      const recordQueueItems: SyncQueueItem[] = affectedUnlocked.map((rec) => ({
+        id: createId('sq'),
+        entityType: 'record',
+        entityId: rec.id,
+        operation: 'update',
+        baseVersion: rec.version,
+        queuedAt: now,
+        deviceId,
+        summary: `Vínculo com projeto removido: ${rec.title.slice(0, 34)}`,
+      }));
+      const updatedMap = new Map(updatedInMemory.map((r) => [r.id, r]));
+
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      setSelectedProjectId((prev) => (prev === id ? null : prev));
+      setRecords((prev) =>
+        prev.map((r) => {
+          const unlinked = updatedMap.get(r.id);
+          if (unlinked) return unlinked;
+          return r.projectId === id ? { ...r, projectId: null, frontName: null } : r;
+        })
+      );
+      setExternalRefs((prev) =>
+        prev.map((ref) => (ref.projectId === id ? { ...ref, projectId: null } : ref))
+      );
+      setRadarItems((prev) =>
+        prev.map((item) => (item.projectId === id ? { ...item, projectId: null } : item))
+      );
+      setSyncQueue((prev) => [...recordQueueItems, projectQueueItem, ...prev]);
+
+      await localRepo.deleteProject(id, projectQueueItem);
+      if (updatedInMemory.length > 0) {
+        const sealedForDisk = await Promise.all(
+          updatedInMemory.map((r) => sealRecordForStorage(r, dek))
+        );
+        await localRepo.saveRecordsBatch(sealedForDisk, recordQueueItems);
+      }
+      notify('Projeto excluído.', 'neutral');
+    },
+    [projects, records, deviceId, notify]
   );
 
   const createMilestone = useCallback(
@@ -4346,6 +4414,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       deleteObjective,
       createProject,
       updateProject,
+      deleteProject,
       createMilestone,
       updateMilestone,
       reorderMilestone,
@@ -4502,6 +4571,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       deleteObjective,
       createProject,
       updateProject,
+      deleteProject,
       createMilestone,
       updateMilestone,
       reorderMilestone,

@@ -39,7 +39,7 @@ import {
   SANDBOX_TEST_UID,
 } from '../utils/rbac';
 
-const DB_VERSION = 11;
+const DB_VERSION = 12;
 const META_SEEDED_V1_KEY = 'anotai_seeded_v1';
 const META_DASHBOARD_KEY = 'anotai_dashboard_config';
 const META_DASHBOARD_UPDATED_AT_KEY = 'anotai_dashboard_updated_at';
@@ -76,6 +76,8 @@ type StoreName =
   | 'shopping_categories'
   | 'shopping_items'
   | 'shopping_catalog'
+  | 'recipes'
+  | 'meal_plans'
   | 'sync_queue'
   | 'conflicts'
   | 'meta';
@@ -102,6 +104,8 @@ const STORES: StoreName[] = [
   'shopping_categories',
   'shopping_items',
   'shopping_catalog',
+  'recipes',
+  'meal_plans',
   'sync_queue',
   'conflicts',
   'meta',
@@ -776,6 +780,18 @@ export const localRepo = {
     }
   },
 
+  async deleteProject(projectId: string, queueItem: SyncQueueItem): Promise<void> {
+    try {
+      const db = await getDb();
+      await Promise.all([
+        deleteOneFromStore(db, 'projects', projectId),
+        putOneInStore(db, 'sync_queue', queueItem),
+      ]);
+    } catch {
+      // ignore
+    }
+  },
+
   async saveMilestone(milestone: ProjectMilestone, queueItem: SyncQueueItem): Promise<void> {
     try {
       const db = await getDb();
@@ -1347,6 +1363,8 @@ export const localRepo = {
         replaceStore(db, 'shopping_categories', []),
         replaceStore(db, 'shopping_items', []),
         replaceStore(db, 'shopping_catalog', []),
+        replaceStore(db, 'recipes', []),
+        replaceStore(db, 'meal_plans', []),
         replaceStore(db, 'sync_queue', []),
         replaceStore(db, 'conflicts', []),
         putOneInStore(db, 'meta', { key: META_FIN_SYNC_STATE_KEY, value: null }),
@@ -1412,6 +1430,8 @@ export const localRepo = {
         replaceStore(db, 'shopping_categories', []),
         replaceStore(db, 'shopping_items', []),
         replaceStore(db, 'shopping_catalog', []),
+        replaceStore(db, 'recipes', []),
+        replaceStore(db, 'meal_plans', []),
         replaceStore(db, 'sync_queue', []),
         replaceStore(db, 'conflicts', []),
         putOneInStore(db, 'meta', { key: META_FIN_SYNC_STATE_KEY, value: null }),
