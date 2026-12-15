@@ -20,7 +20,10 @@ import {
   isGeminiKeyConfigError,
   isInvalidGeminiKeyError,
   isMissingGeminiKeyError,
+  isServerAiConfigured,
+  isStaticHostedApp,
   MissingGeminiKeyError,
+  probeServerAiStatus,
 } from './geminiKey';
 
 export {
@@ -306,11 +309,54 @@ function mapGeminiClientError(err: unknown): Error {
   );
 }
 
+async function shouldUseServerProxy(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function' || isStaticHostedApp()) {
+    return false;
+  }
+  if (getResolvedGeminiApiKey().apiKey) {
+    return false;
+  }
+  if (isServerAiConfigured()) {
+    return true;
+  }
+  return probeServerAiStatus();
+}
+
+async function postServerAi<T>(endpoint: string, body: unknown): Promise<T> {
+  ensureOnline();
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    const message =
+      typeof data?.error === 'string' && data.error.trim()
+        ? data.error.trim()
+        : 'A camada de IA não pôde concluir a análise agora.';
+    if (res.status === 503 && /GEMINI_API_KEY/i.test(message)) {
+      throw new MissingGeminiKeyError(message);
+    }
+    throw new Error(message);
+  }
+  return data;
+}
+
 export async function fetchAiStatus(): Promise<AiServerStatus> {
   const { apiKey, source } = getResolvedGeminiApiKey();
+  if (apiKey) {
+    return {
+      configured: true,
+      source,
+      textModel: TEXT_MODEL,
+      embeddingModel: EMBEDDING_MODEL,
+    };
+  }
+  const serverOk = await probeServerAiStatus();
   return {
-    configured: Boolean(apiKey),
-    source,
+    configured: serverOk,
+    source: serverOk ? 'env' : 'none',
     textModel: TEXT_MODEL,
     embeddingModel: EMBEDDING_MODEL,
   };
@@ -322,6 +368,14 @@ export async function requestAiTriage(payload: {
   projects: Array<Pick<Project, 'id' | 'name' | 'fronts' | 'requiresEpistemicTag'>>;
 }): Promise<AiTriageSuggestion> {
   assertNoBlockedRecords([payload.record]);
+
+  if (await shouldUseServerProxy()) {
+    const data = await postServerAi<AiTriageSuggestion>('/api/ai/classify', payload);
+    return {
+      ...data,
+      recordType: normalizeRecordType(data.recordType) as AiTriageSuggestion['recordType'],
+    };
+  }
 
   const ai = getClientOrThrow();
   ensureOnline();
@@ -478,6 +532,10 @@ export async function requestAiSemanticSearch(payload: {
     throw new Error('Digite ao menos 2 caracteres para a busca contextual.');
   }
 
+  if (await shouldUseServerProxy()) {
+    return postServerAi<{ matches: AiSearchMatch[] }>('/api/ai/search', payload);
+  }
+
   const ai = getClientOrThrow();
   ensureOnline();
 
@@ -572,6 +630,19 @@ export async function requestAiAssist(payload: {
   const question = cleanStr(payload.question, 1200);
   if (!question) {
     throw new Error('Escreva uma pergunta ou pedido para o assistente.');
+  }
+
+  if (await shouldUseServerProxy()) {
+    const data = await postServerAi<AiAssistStructuredResponse>('/api/ai/assist', payload);
+    return {
+      ...data,
+      draftActions: Array.isArray(data.draftActions)
+        ? data.draftActions.map((d) => ({
+            ...d,
+            kind: normalizeRecordType(d.kind) as AiAssistStructuredResponse['draftActions'][number]['kind'],
+          }))
+        : [],
+    };
   }
 
   const ai = getClientOrThrow();
@@ -814,6 +885,20 @@ export async function requestAiRadarSuggestions(payload: {
     'Bloqueio de privacidade: registros marcados como Sensível ou trancados não podem ser analisados pelo Radar de IA.'
   );
 
+  if (await shouldUseServerProxy()) {
+    const data = await postServerAi<{ items: AiRadarCandidate[] }>('/api/ai/radar', payload);
+    return {
+      items: Array.isArray(data.items)
+        ? data.items.map((it) => ({
+            ...it,
+            suggestedRecordType: normalizeRecordType(
+              it.suggestedRecordType
+            ) as AiRadarCandidate['suggestedRecordType'],
+          }))
+        : [],
+    };
+  }
+
   const ai = getClientOrThrow();
   ensureOnline();
 
@@ -977,6 +1062,10 @@ export async function requestAiReviewDraft(payload: {
 }): Promise<AiReviewDraftResponse> {
   assertNoBlockedRecords(payload.records);
 
+  if (await shouldUseServerProxy()) {
+    return postServerAi<AiReviewDraftResponse>('/api/ai/review-draft', payload);
+  }
+
   const ai = getClientOrThrow();
   ensureOnline();
 
@@ -1079,6 +1168,10 @@ export async function requestFinanceQuickEntryAi(payload: {
   const text = cleanStr(payload.text, 4000);
   if (!text) {
     throw new Error('Informe um texto descrevendo os lançamentos.');
+  }
+
+  if (await shouldUseServerProxy()) {
+    return postServerAi<{ items: FinanceQuickEntryItem[] }>('/api/gemini/quick-entry', payload);
   }
 
   const ai = getClientOrThrow();
@@ -1195,6 +1288,13 @@ export async function requestFinanceChatAi(payload: {
 
   if (history.length === 0) {
     throw new Error('Envie uma pergunta válida.');
+  }
+
+  if (await shouldUseServerProxy()) {
+    return postServerAi<{ text: string }>('/api/gemini/chat', {
+      financialContext: payload.financialContext,
+      history,
+    });
   }
 
   const ai = getClientOrThrow();

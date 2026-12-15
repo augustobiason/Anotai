@@ -12,8 +12,11 @@ import {
   pullCloudWorkspace,
   pullConfigMainVaultAndGemini,
   pushCloudWorkspace,
+  pushConfigMainDashboard,
   pushConfigMainVaultAndGemini,
 } from '../services/firestoreSync';
+import type { DashboardBlockConfig } from '../types/anotai';
+import { compareIsoTimestamps } from '../utils/conflicts';
 import { isSandboxSessionActive } from '../utils/rbac';
 
 const AUTO_SYNC_KEY = 'anotai_auto_cloud_sync';
@@ -96,6 +99,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     isVaultUnlocked,
     encryptedGeminiKey,
     dashboardConfig,
+    dashboardConfigUpdatedAt,
     alertPreferences,
     financeHookConfig,
     lockVault,
@@ -123,12 +127,14 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
   const syncInFlightRef = useRef(false);
   const initialSyncedUidRef = useRef<string | null>(null);
   const financeOnlyPulledUidRef = useRef<string | null>(null);
+  const lastPushedDashAtRef = useRef<string | null>(null);
   const lastErrorAtRef = useRef<number>(0);
 
   useEffect(() => {
     setLastSyncedAt(readLastSynced(user?.uid ?? null));
     setSyncError('');
     setLastSyncSummary(null);
+    lastPushedDashAtRef.current = null;
     if (!user) {
       initialSyncedUidRef.current = null;
       financeOnlyPulledUidRef.current = null;
@@ -199,6 +205,8 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
         );
         const blockedEntityIds = new Set<string>();
 
+        let resolvedDashboardConfig: DashboardBlockConfig[] | undefined;
+
         if (pull.exists && pull.payload) {
           const mergeRes = await mergeBackupPayload(
             pull.payload,
@@ -206,12 +214,14 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
             {
               lastSyncedAt,
               isCloudSync: true,
+              configClientUpdatedAt: pull.configClientUpdatedAt,
             }
           );
           pulledRecordsAdded = mergeRes.addedRecords;
           pulledRecordsUpdated = mergeRes.updatedRecords;
           pulledOtherAdded = mergeRes.addedOther;
           conflictCount = mergeRes.conflictCount;
+          resolvedDashboardConfig = mergeRes.resolvedDashboardConfig;
           mergeRes.conflictRecordIds.forEach((id) => blockedRecordIds.add(id));
           mergeRes.blockedEntityIds.forEach((id) => blockedEntityIds.add(id));
         }
@@ -224,12 +234,15 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
 
         // 2. Build sealed local payload (sensitive records ALWAYS stay AES-256-GCM ciphertext)
         const rawLocalPayload = await buildBackupPayload({ includeDecryptedSensitive: false });
-        const localPayload =
+        let localPayload =
           vaultMetadataToPush &&
           (!rawLocalPayload.vaultMetadata ||
             vaultMetadataToPush.updatedAt > rawLocalPayload.vaultMetadata.updatedAt)
             ? { ...rawLocalPayload, vaultMetadata: vaultMetadataToPush }
             : rawLocalPayload;
+        if (resolvedDashboardConfig) {
+          localPayload = { ...localPayload, dashboardConfig: resolvedDashboardConfig };
+        }
 
         // 3. Push diffed newer/new items and pending deletions to Firestore (NEVER overwriting conflicted records/entities)
         const pendingDeletes = syncQueue
@@ -253,6 +266,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
           blockedEntityIds,
           pendingDeletes,
         });
+        lastPushedDashAtRef.current = dashboardConfigUpdatedAt ?? push.syncedAt;
 
         // 4. Clear synced local queue items while keeping unresolved conflicts for safety
         const keepQueueIds = new Set<string>([...blockedRecordIds, ...blockedEntityIds]);
@@ -371,6 +385,81 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     }, 4000);
     return () => window.clearTimeout(timer);
   }, [authReady, autoSyncEnabled, isLoading, isOnline, isTestMode, profileReady, syncNow, syncQueueCount, user, userProfile?.role]);
+
+  // Debounced push of Início customization (dashboardConfig) to users/{uid}/config/main
+  useEffect(() => {
+    if (isTestMode || isSandboxSessionActive()) return;
+    if (
+      !authReady ||
+      !profileReady ||
+      !user ||
+      !user.emailVerified ||
+      userProfile?.role !== 'admin' ||
+      !isOnline ||
+      isLoading ||
+      !autoSyncEnabled ||
+      initialSyncedUidRef.current !== user.uid
+    ) {
+      return;
+    }
+    if (!dashboardConfigUpdatedAt) return;
+    if (
+      lastPushedDashAtRef.current &&
+      compareIsoTimestamps(dashboardConfigUpdatedAt, lastPushedDashAtRef.current) <= 0
+    ) {
+      return;
+    }
+    if (lastSyncedAt && compareIsoTimestamps(dashboardConfigUpdatedAt, lastSyncedAt) <= 0) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void pushConfigMainDashboard({
+        uid: user.uid,
+        displayName: user.displayName || 'Usuário Anotaí',
+        email: user.email || '',
+        role: userProfile.role,
+        modules: userProfile.modules,
+        deviceId,
+        deviceLabel,
+        aiAutonomyLevel,
+        vaultMetadata,
+        encryptedGeminiKey,
+        dashboardConfig,
+        alertPreferences,
+        financeHookConfig,
+        clientUpdatedAt: dashboardConfigUpdatedAt,
+      })
+        .then(() => {
+          lastPushedDashAtRef.current = dashboardConfigUpdatedAt;
+        })
+        .catch(() => {
+          // Will retry on next syncNow or config change
+        });
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    aiAutonomyLevel,
+    alertPreferences,
+    authReady,
+    autoSyncEnabled,
+    dashboardConfig,
+    dashboardConfigUpdatedAt,
+    deviceId,
+    deviceLabel,
+    encryptedGeminiKey,
+    financeHookConfig,
+    isLoading,
+    isOnline,
+    isTestMode,
+    lastSyncedAt,
+    profileReady,
+    user,
+    userProfile?.modules,
+    userProfile?.role,
+    vaultMetadata,
+  ]);
 
   // Initial pull of Vault metadata & encrypted Gemini API key for finance_only accounts
   useEffect(() => {

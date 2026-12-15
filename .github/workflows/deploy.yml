@@ -61,3 +61,28 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Checkout repository for Firebase rules
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20 for Firebase CLI
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Deploy Firestore security rules
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT not configured; skipping firestore.rules deployment."
+            exit 0
+          fi
+          SA_FILE="$(mktemp)"
+          trap 'rm -f "$SA_FILE"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$SA_FILE"
+          export GOOGLE_APPLICATION_CREDENTIALS="$SA_FILE"
+          npx --yes firebase-tools deploy \
+            --only firestore:rules \
+            --project sheets-calendar-jogos-spfc \
+            --non-interactive

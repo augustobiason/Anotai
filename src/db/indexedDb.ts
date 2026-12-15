@@ -30,6 +30,7 @@ import {
   DEFAULT_FINANCE_HOOK_CONFIG,
 } from '../types/anotai';
 import { loadSandboxSeedData } from '../data/seed';
+import { normalizeDashboardConfig } from '../utils/cloudSync';
 import { normalizeRecordType } from '../utils/domain';
 import { createId } from '../utils/format';
 import {
@@ -41,6 +42,7 @@ import {
 const DB_VERSION = 11;
 const META_SEEDED_V1_KEY = 'anotai_seeded_v1';
 const META_DASHBOARD_KEY = 'anotai_dashboard_config';
+const META_DASHBOARD_UPDATED_AT_KEY = 'anotai_dashboard_updated_at';
 const META_ALERTS_KEY = 'anotai_alert_prefs';
 const META_DISMISSED_ALERTS_KEY = 'anotai_dismissed_alerts';
 const META_VAULT_KEY = 'anotai_vault_metadata';
@@ -220,18 +222,7 @@ async function getMeta<T = unknown>(
 function mergeDashboardConfig(
   stored: DashboardBlockConfig[] | undefined
 ): DashboardBlockConfig[] {
-  if (!Array.isArray(stored) || stored.length === 0) {
-    return DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b }));
-  }
-  const knownIds = new Set(DEFAULT_DASHBOARD_CONFIG.map((b) => b.id));
-  const cleaned = stored.filter((b) => knownIds.has(b.id));
-  const present = new Set(cleaned.map((b) => b.id));
-  for (const def of DEFAULT_DASHBOARD_CONFIG) {
-    if (!present.has(def.id)) {
-      cleaned.push({ ...def });
-    }
-  }
-  return cleaned;
+  return normalizeDashboardConfig(stored);
 }
 
 function detectDefaultDeviceLabel(): string {
@@ -264,6 +255,7 @@ export interface LoadedDatabaseState {
   syncQueue: SyncQueueItem[];
   conflicts: SyncConflict[];
   dashboardConfig: DashboardBlockConfig[];
+  dashboardConfigUpdatedAt: string | null;
   alertPreferences: AlertPreferences;
   dismissedAlertIds: string[];
   vaultMetadata: VaultMetadata | null;
@@ -346,6 +338,7 @@ function buildEmptyDatabaseState(
     syncQueue: [],
     conflicts: [],
     dashboardConfig: DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b })),
+    dashboardConfigUpdatedAt: null,
     alertPreferences: { ...DEFAULT_ALERT_PREFERENCES },
     dismissedAlertIds: [],
     vaultMetadata: null,
@@ -484,6 +477,7 @@ export const localRepo = {
         syncQueue,
         conflicts,
         dashMeta,
+        dashUpdatedMeta,
         alertMeta,
         dismissedMeta,
         vaultMeta,
@@ -508,6 +502,7 @@ export const localRepo = {
         getAllFromStore<SyncQueueItem>(db, 'sync_queue'),
         getAllFromStore<SyncConflict>(db, 'conflicts'),
         getMeta<DashboardBlockConfig[]>(db, META_DASHBOARD_KEY),
+        getMeta<string | null>(db, META_DASHBOARD_UPDATED_AT_KEY),
         getMeta<Partial<AlertPreferences>>(db, META_ALERTS_KEY),
         getMeta<string[]>(db, META_DISMISSED_ALERTS_KEY),
         getMeta<VaultMetadata | null>(db, META_VAULT_KEY),
@@ -567,6 +562,10 @@ export const localRepo = {
         syncQueue: syncQueue.sort((a, b) => b.queuedAt.localeCompare(a.queuedAt)),
         conflicts: conflicts.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt)),
         dashboardConfig: mergeDashboardConfig(dashMeta?.value),
+        dashboardConfigUpdatedAt:
+          typeof dashUpdatedMeta?.value === 'string' && dashUpdatedMeta.value
+            ? dashUpdatedMeta.value
+            : null,
         alertPreferences: {
           ...DEFAULT_ALERT_PREFERENCES,
           ...(alertMeta?.value ?? {}),
@@ -602,6 +601,7 @@ export const localRepo = {
           syncQueue: [],
           conflicts: [],
           dashboardConfig: DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b })),
+          dashboardConfigUpdatedAt: null,
           alertPreferences: { ...DEFAULT_ALERT_PREFERENCES },
           dismissedAlertIds: [],
           vaultMetadata: null,
@@ -1082,6 +1082,15 @@ export const localRepo = {
     }
   },
 
+  async saveDashboardConfigUpdatedAt(iso: string | null): Promise<void> {
+    try {
+      const db = await getDb();
+      await putOneInStore(db, 'meta', { key: META_DASHBOARD_UPDATED_AT_KEY, value: iso });
+    } catch {
+      // ignore
+    }
+  },
+
   async saveAlertPreferences(prefs: AlertPreferences): Promise<void> {
     try {
       const db = await getDb();
@@ -1342,6 +1351,7 @@ export const localRepo = {
         replaceStore(db, 'conflicts', []),
         putOneInStore(db, 'meta', { key: META_FIN_SYNC_STATE_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_DASHBOARD_KEY, value: defaultDash }),
+        putOneInStore(db, 'meta', { key: META_DASHBOARD_UPDATED_AT_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_ALERTS_KEY, value: defaultAlerts }),
         putOneInStore(db, 'meta', { key: META_DISMISSED_ALERTS_KEY, value: [] }),
         putOneInStore(db, 'meta', { key: META_VAULT_KEY, value: null }),
@@ -1406,6 +1416,7 @@ export const localRepo = {
         replaceStore(db, 'conflicts', []),
         putOneInStore(db, 'meta', { key: META_FIN_SYNC_STATE_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_DASHBOARD_KEY, value: defaultDash }),
+        putOneInStore(db, 'meta', { key: META_DASHBOARD_UPDATED_AT_KEY, value: null }),
         putOneInStore(db, 'meta', { key: META_ALERTS_KEY, value: defaultAlerts }),
         putOneInStore(db, 'meta', { key: META_DISMISSED_ALERTS_KEY, value: [] }),
         putOneInStore(db, 'meta', { key: META_VAULT_KEY, value: null }),
@@ -1442,6 +1453,7 @@ export const localRepo = {
       syncQueue: [],
       conflicts: [],
       dashboardConfig: defaultDash,
+      dashboardConfigUpdatedAt: null,
       alertPreferences: defaultAlerts,
       dismissedAlertIds: [],
       vaultMetadata: null,

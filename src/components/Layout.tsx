@@ -64,15 +64,29 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'inicio', label: 'Início', icon: Home },
   { id: 'entrada', label: 'Entrada', icon: Inbox },
   { id: 'financeiro', label: 'Painel Financeiro', icon: Wallet },
-  { id: 'areas', label: 'Áreas da vida', icon: Compass },
+  { id: 'rotina', label: 'Tarefas e hábitos', icon: CalendarCheck2 },
   { id: 'objetivos', label: 'Objetivos', icon: Target },
   { id: 'projetos', label: 'Projetos', icon: FolderKanban },
-  { id: 'rotina', label: 'Tarefas e hábitos', icon: CalendarCheck2 },
+  { id: 'areas', label: 'Áreas da vida', icon: Compass },
   { id: 'biblioteca', label: 'Biblioteca', icon: BookMarked },
-  { id: 'integracoes', label: 'Integrações', icon: Plug },
   { id: 'radar', label: 'Radar', icon: Radar },
   { id: 'revisoes', label: 'Revisões', icon: ClipboardList },
+  { id: 'integracoes', label: 'Integrações', icon: Plug },
   { id: 'configuracoes', label: 'Configurações', icon: Settings },
+];
+
+const MOBILE_MENU_MODULE_IDS: ModuleId[] = [
+  'inicio',
+  'entrada',
+  'financeiro',
+  'rotina',
+  'objetivos',
+  'projetos',
+  'biblioteca',
+  'radar',
+  'revisoes',
+  'integracoes',
+  'configuracoes',
 ];
 
 const MODULE_TITLES: Record<ModuleId, string> = {
@@ -202,7 +216,12 @@ export function Layout({ children }: LayoutProps) {
     ? projects.find((p) => p.id === selectedProjectId)
     : null;
 
-  const coreNav = NAV_ITEMS.filter((i) => !i.stage && i.id !== 'configuracoes');
+  const coreNav = NAV_ITEMS.filter(
+    (i) => !i.stage && i.id !== 'integracoes' && i.id !== 'configuracoes'
+  );
+  const mobileNav = MOBILE_MENU_MODULE_IDS.map((id) => NAV_ITEMS.find((i) => i.id === id)).filter(
+    (item): item is NavItem => Boolean(item)
+  );
   const plannedNav = NAV_ITEMS.filter((i) => Boolean(i.stage));
   const pinnedProjectIds = new Set(
     resolvedFeatured.filter((f) => f.kind === 'project').map((f) => f.id)
@@ -677,6 +696,26 @@ export function Layout({ children }: LayoutProps) {
               strokeWidth={1.75}
             />
             <span className="truncate">Assistente IA</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveModule('integracoes')}
+            aria-current={activeModule === 'integracoes' ? 'page' : undefined}
+            className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
+              activeModule === 'integracoes'
+                ? 'bg-[var(--surface)] font-semibold text-[var(--accent)]'
+                : 'font-medium text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 truncate">
+              <Plug className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span>Integrações</span>
+            </span>
+            {externalRefs.length > 0 && (
+              <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                {externalRefs.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -1166,9 +1205,7 @@ export function Layout({ children }: LayoutProps) {
                   <span className="text-xs text-[var(--muted)]">Abrir</span>
                 </button>
               </li>
-              {NAV_ITEMS.filter(
-                (i) => i.id !== 'inicio' && i.id !== 'entrada' && i.id !== 'projetos'
-              ).map((item) => {
+              {mobileNav.map((item) => {
                 const Icon = item.icon;
                 const isActive = !item.disabled && activeModule === item.id;
                 return (
@@ -1192,12 +1229,20 @@ export function Layout({ children }: LayoutProps) {
                       }`}
                     >
                       <span className="flex items-center gap-3">
-                        <Icon className="h-4 w-4 text-[var(--muted)]" strokeWidth={1.75} />
+                        <Icon
+                          className={`h-4 w-4 ${isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}
+                          strokeWidth={1.75}
+                        />
                         <span>{item.label}</span>
                       </span>
                       {item.badge && (
                         <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-soft)]">
                           {item.badge}
+                        </span>
+                      )}
+                      {item.id === 'entrada' && inboxCount > 0 && (
+                        <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                          {inboxCount}
                         </span>
                       )}
                       {item.id === 'integracoes' && externalRefs.length > 0 && (
@@ -1208,6 +1253,11 @@ export function Layout({ children }: LayoutProps) {
                       {item.id === 'radar' && pendingRadarCount > 0 && (
                         <span className="font-mono-tabular text-xs text-[var(--muted)]">
                           {pendingRadarCount}
+                        </span>
+                      )}
+                      {item.id === 'configuracoes' && pendingConflictsCount > 0 && (
+                        <span className="font-mono-tabular text-xs font-medium text-[var(--status-warn)]">
+                          {pendingConflictsCount}
                         </span>
                       )}
                       {item.stage && (

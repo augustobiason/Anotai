@@ -3,6 +3,7 @@ import type {
   AlertPreferences,
   AutoRule,
   DashboardBlockConfig,
+  DashboardBlockId,
   EncryptedEnvelope,
   ExternalRef,
   FinanceHookConfig,
@@ -188,6 +189,68 @@ export function cleanVaultMetadata(meta: VaultMetadata | null | undefined): Vaul
   };
 }
 
+const VALID_DASHBOARD_BLOCK_IDS = new Set<DashboardBlockId>(
+  DEFAULT_DASHBOARD_CONFIG.map((b) => b.id)
+);
+
+export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b }));
+  }
+
+  const seen = new Set<DashboardBlockId>();
+  const cleaned: DashboardBlockConfig[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rawId = (item as { id?: unknown }).id;
+    if (typeof rawId !== 'string' || !VALID_DASHBOARD_BLOCK_IDS.has(rawId as DashboardBlockId)) {
+      continue;
+    }
+    const id = rawId as DashboardBlockId;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    cleaned.push({
+      id,
+      visible: Boolean((item as { visible?: unknown }).visible),
+    });
+  }
+
+  if (cleaned.length === 0) {
+    return DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b }));
+  }
+
+  for (const def of DEFAULT_DASHBOARD_CONFIG) {
+    if (seen.has(def.id)) continue;
+    if (def.id === 'calendario_semana') {
+      const captureIdx = cleaned.findIndex((b) => b.id === 'captura');
+      if (captureIdx !== -1) {
+        cleaned.splice(captureIdx + 1, 0, { ...def });
+      } else {
+        cleaned.unshift({ ...def });
+      }
+    } else {
+      cleaned.push({ ...def });
+    }
+    seen.add(def.id);
+  }
+
+  return cleaned;
+}
+
+export function areDashboardConfigsEqual(
+  a: DashboardBlockConfig[],
+  b: DashboardBlockConfig[]
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].visible !== b[i].visible) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function serializeWorkspaceConfigForCloud(input: {
   ownerUid: string;
   aiAutonomyLevel: AiAutonomyLevel;
@@ -202,13 +265,14 @@ export function serializeWorkspaceConfigForCloud(input: {
   const cleanedEncryptedGeminiKey = cleanEncryptedEnvelope(input.encryptedGeminiKey);
   const alerts = { ...DEFAULT_ALERT_PREFERENCES, ...input.alertPreferences };
   const fin = { ...DEFAULT_FINANCE_HOOK_CONFIG, ...input.financeHookConfig };
+  const normalizedDashboard = normalizeDashboardConfig(input.dashboardConfig);
   return {
     ownerUid: input.ownerUid,
     aiAutonomyLevel: clampInt(input.aiAutonomyLevel, 1, 4, 2),
     hasVault: cleanedVault !== null,
     vaultMetadata: cleanedVault,
     encryptedGeminiKey: cleanedEncryptedGeminiKey,
-    dashboardConfig: (input.dashboardConfig ?? DEFAULT_DASHBOARD_CONFIG)
+    dashboardConfig: normalizedDashboard
       .slice(0, 20)
       .map((b) => ({ id: clampStr(b.id, 40), visible: Boolean(b.visible) })),
     alertPreferences: {

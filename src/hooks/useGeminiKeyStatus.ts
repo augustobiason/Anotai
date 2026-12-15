@@ -4,7 +4,9 @@ import {
   GEMINI_KEY_CHANGED_EVENT,
   getResolvedGeminiApiKey,
   getStoredGeminiApiKey,
+  isServerAiConfigured,
   maskGeminiApiKey,
+  probeServerAiStatus,
   saveGeminiApiKey,
 } from '../services/geminiKey';
 
@@ -21,11 +23,27 @@ export function useGeminiKeyStatus(uid?: string | null): GeminiKeyStatus {
   const readSnapshot = useCallback(() => {
     const deviceKey = getStoredGeminiApiKey(uid);
     const resolved = getResolvedGeminiApiKey(uid);
+    if (resolved.apiKey) {
+      return {
+        configured: true,
+        source: resolved.source,
+        deviceKey,
+        maskedKey: maskGeminiApiKey(resolved.apiKey),
+      };
+    }
+    if (isServerAiConfigured()) {
+      return {
+        configured: true,
+        source: 'env' as const,
+        deviceKey,
+        maskedKey: '',
+      };
+    }
     return {
-      configured: Boolean(resolved.apiKey),
-      source: resolved.source,
+      configured: false,
+      source: 'none' as const,
       deviceKey,
-      maskedKey: resolved.apiKey ? maskGeminiApiKey(resolved.apiKey) : '',
+      maskedKey: '',
     };
   }, [uid]);
 
@@ -33,6 +51,7 @@ export function useGeminiKeyStatus(uid?: string | null): GeminiKeyStatus {
 
   useEffect(() => {
     setState(readSnapshot());
+    void probeServerAiStatus();
   }, [readSnapshot]);
 
   useEffect(() => {

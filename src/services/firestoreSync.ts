@@ -41,6 +41,7 @@ import {
   deserializeReviewFromCloud,
   deserializeRuleFromCloud,
   deserializeVersionFromCloud,
+  normalizeDashboardConfig,
   serializeAreaForCloud,
   serializeExternalRefForCloud,
   serializeFinanceSnapshotForCloud,
@@ -83,6 +84,7 @@ export interface PullCloudResult {
   exists: boolean;
   lastSyncedClientAt: string | null;
   lastDeviceLabel: string | null;
+  configClientUpdatedAt: string | null;
   aiAutonomyLevel: AiAutonomyLevel | null;
   encryptedGeminiKey: EncryptedEnvelope | null;
   payload: AnotaiBackupPayload | null;
@@ -175,6 +177,7 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
       exists: false,
       lastSyncedClientAt: null,
       lastDeviceLabel: null,
+      configClientUpdatedAt: null,
       aiAutonomyLevel: null,
       encryptedGeminiKey: null,
       payload: null,
@@ -194,6 +197,7 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
       exists: false,
       lastSyncedClientAt: null,
       lastDeviceLabel: null,
+      configClientUpdatedAt: null,
       aiAutonomyLevel: null,
       encryptedGeminiKey: null,
       payload: null,
@@ -286,7 +290,7 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
     radarItems: radarRaw.map((d) => deserializeRadarItemFromCloud(d.data)),
     externalRefs: extRefsRaw.map((d) => deserializeExternalRefFromCloud(d.data)),
     dashboardConfig: Array.isArray(configData?.dashboardConfig)
-      ? (configData.dashboardConfig as DashboardBlockConfig[])
+      ? normalizeDashboardConfig(configData.dashboardConfig)
       : undefined,
     alertPreferences:
       configData?.alertPreferences && typeof configData.alertPreferences === 'object'
@@ -309,6 +313,8 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
       typeof rootData.lastSyncedClientAt === 'string' ? rootData.lastSyncedClientAt : null,
     lastDeviceLabel:
       typeof rootData.lastDeviceLabel === 'string' ? rootData.lastDeviceLabel : null,
+    configClientUpdatedAt:
+      typeof configData?.clientUpdatedAt === 'string' ? configData.clientUpdatedAt : null,
     aiAutonomyLevel,
     encryptedGeminiKey,
     payload,
@@ -462,6 +468,33 @@ export async function pushCloudWorkspace(params: {
     financeHookConfig: payload.financeHookConfig as FinanceHookConfig,
     clientUpdatedAt: syncedAt,
   });
+  const canonicalConfigValue = (val: unknown): string => {
+    if (val === null || val === undefined) return 'null';
+    if (typeof val !== 'object') return JSON.stringify(val);
+    if (Array.isArray(val)) {
+      return `[${val.map((v) => canonicalConfigValue(v)).join(',')}]`;
+    }
+    const obj = val as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys
+      .map((k) => `${JSON.stringify(k)}:${canonicalConfigValue(obj[k])}`)
+      .join(',')}}`;
+  };
+  const isWorkspaceConfigUnchanged = (existing: Record<string, unknown>): boolean => {
+    const keys: Array<keyof typeof configBody> = [
+      'aiAutonomyLevel',
+      'hasVault',
+      'vaultMetadata',
+      'encryptedGeminiKey',
+      'dashboardConfig',
+      'alertPreferences',
+      'financeHookConfig',
+    ];
+    return keys.every(
+      (k) => canonicalConfigValue(existing[k]) === canonicalConfigValue(configBody[k])
+    );
+  };
+
   try {
     const cfgSnap = await getDoc(configRef);
     if (!cfgSnap.exists()) {
@@ -470,7 +503,7 @@ export async function pushCloudWorkspace(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } else if (!isWorkspaceConfigUnchanged(cfgSnap.data() as Record<string, unknown>)) {
       await updateDoc(configRef, {
         ...omitImmutableKeys(configBody, ['ownerUid']),
         updatedAt: serverTimestamp(),
@@ -811,3 +844,80 @@ export async function pushConfigMainVaultAndGemini(params: {
   }
 }
 
+export async function pushConfigMainDashboard(params: {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: 'admin' | 'finance_only';
+  modules: string[];
+  deviceId: string;
+  deviceLabel: string;
+  aiAutonomyLevel: AiAutonomyLevel;
+  vaultMetadata: VaultMetadata | null;
+  encryptedGeminiKey: EncryptedEnvelope | null;
+  dashboardConfig: DashboardBlockConfig[];
+  alertPreferences: AlertPreferences;
+  financeHookConfig: FinanceHookConfig;
+  clientUpdatedAt?: string;
+}): Promise<string> {
+  const { uid } = params;
+  const syncedAt = params.clientUpdatedAt || new Date().toISOString();
+  if (isSandboxSessionActive() || uid === SANDBOX_TEST_UID) {
+    return syncedAt;
+  }
+
+  const rootRef = doc(db, 'users', uid);
+  try {
+    const rootSnap = await getDoc(rootRef);
+    if (!rootSnap.exists()) {
+      await setDoc(rootRef, {
+        ownerUid: uid,
+        email: (params.email || '').trim().slice(0, 254),
+        displayName: (params.displayName || 'Usuário Anotaí').slice(0, 120),
+        role: params.role,
+        modules: params.modules,
+        lastDeviceId: toFirestoreSafeId(params.deviceId, 'dev'),
+        lastDeviceLabel: (params.deviceLabel || 'Este dispositivo').slice(0, 120),
+        schemaVersion: 7,
+        lastSyncedClientAt: syncedAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+  }
+
+  const configPath = `users/${uid}/config/main`;
+  const configRef = doc(db, 'users', uid, 'config', 'main');
+  const configBody = serializeWorkspaceConfigForCloud({
+    ownerUid: uid,
+    aiAutonomyLevel: params.aiAutonomyLevel,
+    vaultMetadata: params.vaultMetadata,
+    encryptedGeminiKey: params.encryptedGeminiKey,
+    dashboardConfig: params.dashboardConfig,
+    alertPreferences: params.alertPreferences,
+    financeHookConfig: params.financeHookConfig,
+    clientUpdatedAt: syncedAt,
+  });
+
+  try {
+    const cfgSnap = await getDoc(configRef);
+    if (!cfgSnap.exists()) {
+      await setDoc(configRef, {
+        ...configBody,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(configRef, {
+        dashboardConfig: configBody.dashboardConfig,
+        clientUpdatedAt: syncedAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, configPath);
+  }
+  return syncedAt;
+}

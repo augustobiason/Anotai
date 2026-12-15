@@ -157,11 +157,68 @@ export function getResolvedGeminiApiKey(
   return { apiKey: '', source: 'none' };
 }
 
+let serverAiConfigured = false;
+let serverProbePromise: Promise<boolean> | null = null;
+
+export function isStaticHostedApp(): boolean {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host.endsWith('.github.io') || host === 'github.io') {
+      return true;
+    }
+  }
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, unknown> }).env;
+    const base = typeof env?.BASE_URL === 'string' ? env.BASE_URL.trim() : '/';
+    if (base && base !== '/') {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function isServerAiConfigured(): boolean {
+  return serverAiConfigured;
+}
+
+export async function probeServerAiStatus(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function' || isStaticHostedApp()) {
+    return false;
+  }
+  if (serverProbePromise) {
+    return serverProbePromise;
+  }
+  serverProbePromise = (async () => {
+    try {
+      const res = await fetch('/api/ai/status', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { configured?: unknown };
+      const next = Boolean(data?.configured);
+      if (next !== serverAiConfigured) {
+        serverAiConfigured = next;
+        notifyGeminiKeyChanged();
+      }
+      return next;
+    } catch {
+      return false;
+    } finally {
+      serverProbePromise = null;
+    }
+  })();
+  return serverProbePromise;
+}
+
 export function hasGeminiApiKey(
   uid?: string | null,
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
 ): boolean {
-  return Boolean(getResolvedGeminiApiKey(uid, storage).apiKey);
+  if (getResolvedGeminiApiKey(uid, storage).apiKey) return true;
+  return !storage && serverAiConfigured;
 }
 
 export function maskGeminiApiKey(key: string): string {

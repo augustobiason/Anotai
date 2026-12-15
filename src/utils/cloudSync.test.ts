@@ -7,9 +7,11 @@ import type {
   PeriodicReview,
 } from '../types/anotai';
 import {
+  areDashboardConfigsEqual,
   canUploadRecordToCloud,
   deserializeAreaFromCloud,
   deserializeRecordFromCloud,
+  normalizeDashboardConfig,
   serializeAreaForCloud,
   serializeFinanceSnapshotForCloud,
   serializeRecordForCloud,
@@ -233,4 +235,35 @@ test('serializeRecordForCloud and deserializeRecordFromCloud preserve startDate/
   assert.equal(restored.startDate, '2026-12-10');
   assert.equal(restored.endDate, '2026-12-14');
 });
+
+test('normalizeDashboardConfig inserts calendario_semana right after captura and preserves custom order', () => {
+  const legacy = [
+    { id: 'captura', visible: true },
+    { id: 'hoje', visible: true },
+    { id: 'resumo', visible: false },
+    { id: 'financas', visible: true },
+  ];
+  const normalized = normalizeDashboardConfig(legacy);
+  assert.equal(normalized[0].id, 'captura');
+  assert.equal(normalized[1].id, 'calendario_semana');
+  assert.equal(normalized[1].visible, true);
+  assert.equal(normalized[2].id, 'hoje');
+  assert.equal(normalized[3].id, 'resumo');
+  assert.equal(normalized[3].visible, false);
+  assert.equal(normalized[4].id, 'financas');
+
+  const custom = [
+    { id: 'hoje' as const, visible: true },
+    { id: 'captura' as const, visible: true },
+    { id: 'calendario_semana' as const, visible: false },
+  ];
+  const normalizedCustom = normalizeDashboardConfig(custom);
+  assert.equal(normalizedCustom[0].id, 'hoje');
+  assert.equal(normalizedCustom[1].id, 'captura');
+  assert.equal(normalizedCustom[2].id, 'calendario_semana');
+  assert.equal(normalizedCustom[2].visible, false);
+  assert.equal(areDashboardConfigsEqual(normalizedCustom, normalizedCustom), true);
+  assert.equal(areDashboardConfigsEqual(normalizedCustom, normalized), false);
+});
+
 

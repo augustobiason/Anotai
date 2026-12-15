@@ -5,7 +5,10 @@ import {
   ArrowUp,
   Bell,
   CalendarCheck2,
+  CalendarDays,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Eye,
   EyeOff,
@@ -51,7 +54,22 @@ import {
   partitionRoutineItems,
   validateCaptureInput,
 } from '../../utils/domain';
-import { createId, formatBytes, formatShortDate, formatTodayLong, toYmd } from '../../utils/format';
+import {
+  createId,
+  formatBytes,
+  formatShortDate,
+  formatTodayLong,
+  getWeekdayShort,
+  toYmd,
+} from '../../utils/format';
+import {
+  buildDaySummaryIndex,
+  buildWeekRangeDays,
+  formatCalendarRangeTitle,
+  formatSelectedDayHeading,
+  isWeekendYmd,
+  shiftCalendarAnchor,
+} from '../../utils/routineCalendar';
 import { AreaIcon } from '../AreaIcon';
 
 const MAX_CAPTURE_ATTACHMENT_BYTES = 4_000_000;
@@ -157,6 +175,8 @@ export function HomeView() {
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [weekAnchorYmd, setWeekAnchorYmd] = useState<string>(todayYmd);
+  const [selectedCalendarYmd, setSelectedCalendarYmd] = useState<string>(todayYmd);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -274,6 +294,28 @@ export function HomeView() {
   const routine = useMemo(
     () => partitionRoutineItems(records, todayYmd),
     [records, todayYmd]
+  );
+
+  const weekDays = useMemo(() => buildWeekRangeDays(weekAnchorYmd, 7), [weekAnchorYmd]);
+  const weekSummaryByYmd = useMemo(
+    () => buildDaySummaryIndex(weekDays, records, habits, habitLogs, 'all'),
+    [weekDays, records, habits, habitLogs]
+  );
+  const selectedCalendarSummary = useMemo(() => {
+    const existing = weekSummaryByYmd.get(selectedCalendarYmd);
+    if (existing) return existing;
+    return buildDaySummaryIndex([selectedCalendarYmd], records, habits, habitLogs, 'all').get(
+      selectedCalendarYmd
+    )!;
+  }, [weekSummaryByYmd, selectedCalendarYmd, records, habits, habitLogs]);
+  const selectedCalendarHabits = useMemo(
+    () =>
+      activeHabits.filter(
+        (h) =>
+          isHabitScheduledOnYmd(h, selectedCalendarYmd) ||
+          habitLogs.some((l) => l.habitId === h.id && l.date === selectedCalendarYmd)
+      ),
+    [activeHabits, selectedCalendarYmd, habitLogs]
   );
 
   const moderateAlerts = useMemo(
@@ -1082,177 +1124,522 @@ export function HomeView() {
         );
       }
 
-      case 'hoje': {
-        const todayItems = [...routine.fixedToday, ...routine.flexibleToday];
+      case 'calendario_semana': {
+        const rangeTitle = formatCalendarRangeTitle(weekAnchorYmd, '7d');
+        const selectedTasks = [
+          ...selectedCalendarSummary.fixedCommitments,
+          ...selectedCalendarSummary.flexibleActions,
+          ...selectedCalendarSummary.completedActions,
+        ];
+        const doneHabitsForSelected = selectedCalendarSummary.habitsDoneIds.length;
+        const totalHabitsForSelected = selectedCalendarSummary.habitsTotalCount;
+
         return (
-          <section key={id} className="grid grid-cols-1 gap-10 lg:grid-cols-12">
-            <div
-              {...getCardNavProps(
-                () => setActiveModule('rotina'),
-                'Tarefas de hoje — abrir Tarefas e hábitos'
-              )}
-              className={`lg:col-span-7 ${CLICKABLE_SECTION_CLASS}`}
-            >
-              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-                <h2 className="font-display text-xl font-semibold">Tarefas de hoje</h2>
+          <section
+            key={id}
+            aria-label="Calendário de 7 dias"
+            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <div className="flex items-center gap-2">
+                  <CalendarDays
+                    className="h-4 w-4 text-[var(--accent)]"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <h2 className="font-display text-lg font-semibold text-[var(--foreground)]">
+                    Calendário de 7 dias
+                  </h2>
+                </div>
+                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                  {rangeTitle}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setWeekAnchorYmd((prev) => shiftCalendarAnchor(prev, '7d', -1))}
+                    aria-label="Semana anterior"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                  >
+                    <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeekAnchorYmd(todayYmd);
+                      setSelectedCalendarYmd(todayYmd);
+                    }}
+                    className="min-h-[32px] rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
+                  >
+                    Hoje
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWeekAnchorYmd((prev) => shiftCalendarAnchor(prev, '7d', 1))}
+                    aria-label="Próxima semana"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                  >
+                    <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setActiveModule('rotina')}
-                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+                  className="inline-flex items-center gap-1 whitespace-nowrap pl-1 text-xs font-medium text-[var(--accent)] hover:underline"
                 >
-                  Abrir tarefas
+                  Ver rotina
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
-              {todayItems.length === 0 ? (
-                <p className="py-6 text-sm text-[var(--muted)]">
-                  Sem tarefas planejadas para hoje.
-                </p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)]">
-                  {todayItems.slice(0, 5).map((rec) => {
-                    const isFixed =
-                      !rec.isFlexible &&
-                      (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
-                    const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
-                    const taskAreas = rec.areaIds
-                      .map((id) => areaById.get(id)?.name)
-                      .filter(Boolean)
-                      .join(', ');
-                    const taskProject = rec.projectId ? projectById.get(rec.projectId)?.name : null;
-                    return (
-                      <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
-                        <div className="flex min-w-0 items-start gap-3">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void updateRecord(
-                                rec.id,
-                                { status: 'concluido' },
-                                'Concluído pelo painel Início'
-                              ).then(() => notify('Concluído.', 'ok'))
-                            }
-                            aria-label={`Concluir "${rec.title}"`}
-                            className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
-                          />
-                          <div className="min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => setOpenRecordId(rec.id)}
-                              className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
-                            >
-                              {rec.title}
-                            </button>
-                            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                              <span>
-                                {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
-                                {taskAreas ? ` · ${taskAreas}` : ''}
-                                {taskProject ? ` · ${taskProject}` : ''}
-                              </span>
-                              {periodBadge && (
-                                <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
-                                  {periodBadge}
-                                </span>
-                              )}
-                              {rec.tags.map((t) => (
-                                <span
-                                  key={t.label}
-                                  className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
-                                >
-                                  #{t.label}
-                                </span>
-                              ))}
-                            </p>
-                          </div>
-                        </div>
-                        {rec.scheduledTime && (
-                          <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-xs text-[var(--accent)]">
-                            <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                            {rec.scheduledTime}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {routine.carryoverFlexible.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveModule('rotina')}
-                  className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
-                >
-                  <span>
-                    <strong className="font-mono-tabular font-medium text-[var(--foreground)]">
-                      {routine.carryoverFlexible.length}
-                    </strong>{' '}
-                    {routine.carryoverFlexible.length === 1
-                      ? 'tarefa em aberto de dias anteriores (sem atraso)'
-                      : 'tarefas em aberto de dias anteriores (sem atraso)'}
-                  </span>
-                  <ArrowRight className="h-3 w-3" />
-                </button>
-              )}
             </div>
 
-            <div
-              {...getCardNavProps(
-                () => setActiveModule('rotina'),
-                'Hábitos e rotina — abrir Tarefas e hábitos'
-              )}
-              className={`lg:col-span-5 ${CLICKABLE_SECTION_CLASS}`}
-            >
-              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-                <h2 className="font-display text-xl font-semibold">Hábitos e rotina</h2>
+            <div className="mt-3.5 grid grid-cols-7 gap-1.5 sm:gap-2">
+              {weekDays.map((ymd) => {
+                const s = weekSummaryByYmd.get(ymd)!;
+                const isToday = ymd === todayYmd;
+                const isSelected = ymd === selectedCalendarYmd;
+                const isWeekend = isWeekendYmd(ymd);
+                const combined = [
+                  ...s.fixedCommitments,
+                  ...s.flexibleActions,
+                  ...s.completedActions,
+                ];
+                const dayNum = formatShortDate(ymd).slice(0, 2);
+                const habitPct =
+                  s.habitsTotalCount > 0 && s.habitsDoneIds.length > 0
+                    ? Math.min(100, Math.round((s.habitsDoneIds.length / s.habitsTotalCount) * 100))
+                    : 0;
+
+                return (
+                  <button
+                    key={ymd}
+                    type="button"
+                    onClick={() => setSelectedCalendarYmd(ymd)}
+                    aria-pressed={isSelected}
+                    data-weekend={isWeekend ? 'true' : undefined}
+                    aria-label={`${getWeekdayShort(ymd)}, ${formatShortDate(ymd)}: ${s.totalActionsCount} tarefas e ${s.habitsDoneIds.length} de ${s.habitsTotalCount} hábitos`}
+                    className={`flex min-h-[76px] flex-col rounded-lg border p-2 text-left transition-colors md:min-h-[144px] md:p-2.5 ${
+                      isSelected
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50'
+                        : isToday
+                          ? `border-[var(--accent)]/60 ${
+                              isWeekend
+                                ? 'bg-[var(--weekend-surface)] hover:bg-[var(--surface-hover)]'
+                                : 'bg-[var(--background)] hover:bg-[var(--surface-subtle)]'
+                            }`
+                          : isWeekend
+                            ? 'border-[var(--border)] bg-[var(--weekend-surface)] hover:bg-[var(--surface-hover)]'
+                            : 'border-[var(--border)] bg-[var(--background)] hover:bg-[var(--surface-subtle)]'
+                    }`}
+                  >
+                    <div className="flex w-full items-baseline justify-between gap-1">
+                      <span
+                        className={`text-[10px] uppercase tracking-wide ${
+                          isWeekend
+                            ? 'font-semibold text-[var(--foreground)]'
+                            : 'font-medium text-[var(--muted)]'
+                        }`}
+                      >
+                        {getWeekdayShort(ymd).slice(0, 3)}
+                      </span>
+                      <span
+                        className={`font-mono-tabular text-xs font-semibold sm:text-sm ${
+                          isToday ? 'text-[var(--accent)]' : 'text-[var(--foreground)]'
+                        }`}
+                      >
+                        {dayNum}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 flex flex-col gap-0.5 md:hidden">
+                      {s.totalActionsCount > 0 && (
+                        <span className="font-mono-tabular text-[10px] text-[var(--accent)]">
+                          {s.totalActionsCount}t
+                        </span>
+                      )}
+                      {s.habitsTotalCount > 0 && s.habitsDoneIds.length > 0 && (
+                        <span className="font-mono-tabular text-[10px] text-[var(--status-ok)]">
+                          {s.habitsDoneIds.length}/{s.habitsTotalCount}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-2 hidden w-full flex-1 space-y-1 overflow-hidden md:block">
+                      {combined.slice(0, 3).map((rec) => {
+                        const isFixed =
+                          !rec.isFlexible &&
+                          (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
+                        const done = rec.status === 'concluido';
+                        return (
+                          <div
+                            key={rec.id}
+                            className={`truncate rounded px-1.5 py-0.5 text-[11px] leading-tight ${
+                              done
+                                ? 'bg-[var(--surface-subtle)] text-[var(--muted-soft)] line-through'
+                                : isFixed
+                                  ? 'border-l-2 border-[var(--accent)] bg-[var(--surface)] text-[var(--foreground)]'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                            }`}
+                          >
+                            {rec.scheduledTime ? `${rec.scheduledTime} ` : ''}
+                            {rec.title}
+                          </div>
+                        );
+                      })}
+                      {combined.length > 3 && (
+                        <p className="px-1 text-[10px] text-[var(--muted)]">
+                          +{combined.length - 3} mais
+                        </p>
+                      )}
+                    </div>
+
+                    {s.habitsTotalCount > 0 && (
+                      <div className="mt-auto w-full space-y-1 pt-1.5">
+                        <p className="font-mono-tabular hidden text-[10px] text-[var(--muted)] md:block">
+                          {s.habitsDoneIds.length}/{s.habitsTotalCount} háb.
+                        </p>
+                        {habitPct > 0 && (
+                          <div
+                            className="h-1 w-full overflow-hidden rounded-full bg-[var(--border)]"
+                            aria-hidden="true"
+                          >
+                            <div
+                              className="h-full rounded-full bg-[var(--status-ok)] transition-[width] duration-200 ease-out"
+                              style={{ width: `${habitPct}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 border-t border-[var(--border)] pt-3.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                    {formatSelectedDayHeading(selectedCalendarYmd)}
+                  </h3>
+                  {selectedCalendarYmd === todayYmd && (
+                    <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                      Hoje
+                    </span>
+                  )}
+                </div>
                 <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                  {doneHabitsToday}/{scheduledHabitsToday.length} hoje
+                  {selectedTasks.length} {selectedTasks.length === 1 ? 'tarefa' : 'tarefas'} ·{' '}
+                  {doneHabitsForSelected}/{totalHabitsForSelected} hábitos
                 </span>
               </div>
-              {scheduledHabitsToday.length === 0 ? (
-                <p className="py-6 text-sm text-[var(--muted)]">
-                  {activeHabits.length > 0
-                    ? 'Nenhum hábito programado para hoje.'
-                    : 'Nenhum hábito ativo.'}
-                </p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)]">
-                  {scheduledHabitsToday.slice(0, 5).map((habit) => {
-                    const stats = computeHabitStats(habit, habitLogs, todayYmd);
-                    return (
-                      <li key={habit.id} className="flex items-center justify-between gap-3 py-3">
-                        <button
-                          type="button"
-                          onClick={() => void toggleHabitLog(habit.id, todayYmd)}
-                          aria-pressed={stats.doneToday}
-                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                        >
-                          <span
-                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                              stats.doneToday
-                                ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
-                                : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
-                            }`}
+
+              <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-12">
+                <div className="md:col-span-7">
+                  {selectedTasks.length === 0 ? (
+                    <p className="text-xs text-[var(--muted)]">
+                      Nenhuma tarefa agendada para este dia.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[var(--border)]">
+                      {selectedTasks.slice(0, 4).map((rec) => {
+                        const isDone = rec.status === 'concluido';
+                        return (
+                          <li
+                            key={rec.id}
+                            className="flex items-center justify-between gap-3 py-2 text-xs"
                           >
-                            {stats.doneToday && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
-                          </span>
-                          <span
-                            className={`truncate text-sm ${
-                              stats.doneToday
-                                ? 'text-[var(--muted)]'
-                                : 'font-medium text-[var(--foreground)]'
-                            }`}
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void updateRecord(
+                                    rec.id,
+                                    { status: isDone ? 'ativo' : 'concluido' },
+                                    'Atualizado pelo calendário de 7 dias'
+                                  )
+                                }
+                                aria-pressed={isDone}
+                                aria-label={
+                                  isDone ? `Reabrir "${rec.title}"` : `Concluir "${rec.title}"`
+                                }
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                  isDone
+                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
+                                    : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                                }`}
+                              >
+                                {isDone && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setOpenRecordId(rec.id)}
+                                className={`truncate text-left text-xs font-medium hover:text-[var(--accent)] ${
+                                  isDone
+                                    ? 'text-[var(--muted)] line-through'
+                                    : 'text-[var(--foreground)]'
+                                }`}
+                              >
+                                {rec.title}
+                              </button>
+                            </div>
+                            {rec.scheduledTime && (
+                              <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-[11px] text-[var(--accent)]">
+                                <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                                {rec.scheduledTime}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="md:col-span-5 md:border-l md:border-[var(--border)] md:pl-4">
+                  {selectedCalendarHabits.length === 0 ? (
+                    <p className="text-xs text-[var(--muted)]">
+                      Nenhum hábito programado para este dia.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-[var(--border)]">
+                      {selectedCalendarHabits.slice(0, 4).map((habit) => {
+                        const isDone = selectedCalendarSummary.habitsDoneIds.includes(habit.id);
+                        return (
+                          <li key={habit.id} className="py-2">
+                            <button
+                              type="button"
+                              onClick={() => void toggleHabitLog(habit.id, selectedCalendarYmd)}
+                              aria-pressed={isDone}
+                              className="flex w-full items-center gap-2.5 text-left"
+                            >
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                  isDone
+                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
+                                    : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                                }`}
+                              >
+                                {isDone && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                              </span>
+                              <span
+                                className={`truncate text-xs ${
+                                  isDone
+                                    ? 'text-[var(--muted)]'
+                                    : 'font-medium text-[var(--foreground)]'
+                                }`}
+                              >
+                                {habit.name}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+      }
+
+      case 'hoje': {
+        const todayItems = [...routine.fixedToday, ...routine.flexibleToday];
+        return (
+          <section
+            key={id}
+            aria-label="O seu dia hoje"
+            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--border)] pb-3">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <div className="flex items-center gap-2">
+                  <CalendarCheck2
+                    className="h-4 w-4 text-[var(--accent)]"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <h2 className="font-display text-xl font-semibold text-[var(--foreground)]">
+                    O seu dia hoje
+                  </h2>
+                </div>
+                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                  {todayItems.length} {todayItems.length === 1 ? 'tarefa' : 'tarefas'} ·{' '}
+                  {doneHabitsToday}/{scheduledHabitsToday.length} hábitos
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModule('rotina')}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Abrir Tarefas e hábitos
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <div className="lg:col-span-7">
+                <div className="flex items-baseline justify-between gap-2 pb-1">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                    Tarefas e compromissos
+                  </h3>
+                  <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                    {todayItems.length}
+                  </span>
+                </div>
+                {todayItems.length === 0 ? (
+                  <p className="py-4 text-sm text-[var(--muted)]">
+                    Sem tarefas planejadas para hoje.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[var(--border)]">
+                    {todayItems.slice(0, 6).map((rec) => {
+                      const isFixed =
+                        !rec.isFlexible &&
+                        (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
+                      const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                      const taskAreas = rec.areaIds
+                        .map((areaId) => areaById.get(areaId)?.name)
+                        .filter(Boolean)
+                        .join(', ');
+                      const taskProject = rec.projectId ? projectById.get(rec.projectId)?.name : null;
+                      return (
+                        <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void updateRecord(
+                                  rec.id,
+                                  { status: 'concluido' },
+                                  'Concluído pelo painel Início'
+                                ).then(() => notify('Concluído.', 'ok'))
+                              }
+                              aria-label={`Concluir "${rec.title}"`}
+                              className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
+                            />
+                            <div className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => setOpenRecordId(rec.id)}
+                                className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                              >
+                                {rec.title}
+                              </button>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                                <span>
+                                  {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
+                                  {taskAreas ? ` · ${taskAreas}` : ''}
+                                  {taskProject ? ` · ${taskProject}` : ''}
+                                </span>
+                                {periodBadge && (
+                                  <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
+                                    {periodBadge}
+                                  </span>
+                                )}
+                                {rec.tags.map((t) => (
+                                  <span
+                                    key={t.label}
+                                    className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                                  >
+                                    #{t.label}
+                                  </span>
+                                ))}
+                              </p>
+                            </div>
+                          </div>
+                          {rec.scheduledTime && (
+                            <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-xs text-[var(--accent)]">
+                              <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                              {rec.scheduledTime}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {routine.carryoverFlexible.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveModule('rotina')}
+                    className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                  >
+                    <span>
+                      <strong className="font-mono-tabular font-medium text-[var(--foreground)]">
+                        {routine.carryoverFlexible.length}
+                      </strong>{' '}
+                      {routine.carryoverFlexible.length === 1
+                        ? 'tarefa em aberto de dias anteriores (sem atraso)'
+                        : 'tarefas em aberto de dias anteriores (sem atraso)'}
+                    </span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="lg:col-span-5 lg:border-l lg:border-[var(--border)] lg:pl-6">
+                <div className="flex items-baseline justify-between gap-2 pb-1">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                    Hábitos do dia
+                  </h3>
+                  <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                    {doneHabitsToday}/{scheduledHabitsToday.length}
+                  </span>
+                </div>
+                {scheduledHabitsToday.length === 0 ? (
+                  <p className="py-4 text-sm text-[var(--muted)]">
+                    {activeHabits.length > 0
+                      ? 'Nenhum hábito programado para hoje.'
+                      : 'Nenhum hábito ativo.'}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[var(--border)]">
+                    {scheduledHabitsToday.slice(0, 6).map((habit) => {
+                      const stats = computeHabitStats(habit, habitLogs, todayYmd);
+                      return (
+                        <li key={habit.id} className="flex items-center justify-between gap-3 py-3">
+                          <button
+                            type="button"
+                            onClick={() => void toggleHabitLog(habit.id, todayYmd)}
+                            aria-pressed={stats.doneToday}
+                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                           >
-                            {habit.name}
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                                stats.doneToday
+                                  ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
+                                  : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                              }`}
+                            >
+                              {stats.doneToday && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
+                            </span>
+                            <span
+                              className={`truncate text-sm ${
+                                stats.doneToday
+                                  ? 'text-[var(--muted)]'
+                                  : 'font-medium text-[var(--foreground)]'
+                              }`}
+                            >
+                              {habit.name}
+                            </span>
+                          </button>
+                          <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                            {stats.last7Count}/{stats.last7Target} sem
                           </span>
-                        </button>
-                        <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                          {stats.last7Count}/{stats.last7Target} sem
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             </div>
           </section>
         );

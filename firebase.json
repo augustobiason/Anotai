@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "database": "ai-studio-anotafinanceiro-2266cac6-8996-47db-ada2-c2863bebaf8b",
+    "rules": "firestore.rules"
+  }
+}

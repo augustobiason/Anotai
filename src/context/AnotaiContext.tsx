@@ -92,10 +92,12 @@ import {
 } from '../services/geminiKey';
 import {
   buildMergedRecord,
+  compareIsoTimestamps,
   detectRecordConflicts,
   planTimestampEntityMerge,
   type CustomMergeInput,
 } from '../utils/conflicts';
+import { areDashboardConfigsEqual, normalizeDashboardConfig } from '../utils/cloudSync';
 import { createId } from '../utils/format';
 import { type GoogleWorkspaceUserInfo } from '../services/googleAuth';
 import { useGoogleWorkspace } from './GoogleWorkspaceContext';
@@ -133,6 +135,7 @@ export interface MergeBackupSummary {
   conflictRecordIds: string[];
   blockedEntityIds: string[];
   addedOther: number;
+  resolvedDashboardConfig?: DashboardBlockConfig[];
 }
 
 async function sealSnapshotForStorage<T extends RecordVersionSnapshot>(
@@ -474,6 +477,7 @@ interface AnotaiContextValue {
   disconnectGoogleWorkspace: () => Promise<void>;
   handleGoogleAuthExpired: () => void;
   dashboardConfig: DashboardBlockConfig[];
+  dashboardConfigUpdatedAt: string | null;
   alertPreferences: AlertPreferences;
   dismissedAlertIds: string[];
   syncQueue: SyncQueueItem[];
@@ -563,7 +567,11 @@ interface AnotaiContextValue {
   mergeBackupPayload: (
     payload: AnotaiBackupPayload,
     sourceLabelOverride?: string,
-    cloudContext?: { lastSyncedAt?: string | null; isCloudSync?: boolean }
+    cloudContext?: {
+      lastSyncedAt?: string | null;
+      isCloudSync?: boolean;
+      configClientUpdatedAt?: string | null;
+    }
   ) => Promise<MergeBackupSummary>;
   resolveConflict: (
     conflictId: string,
@@ -687,6 +695,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [dashboardConfig, setDashboardConfig] = useState<DashboardBlockConfig[]>(
     DEFAULT_DASHBOARD_CONFIG
   );
+  const [dashboardConfigUpdatedAt, setDashboardConfigUpdatedAt] = useState<string | null>(null);
   const [alertPreferences, setAlertPreferences] = useState<AlertPreferences>(
     DEFAULT_ALERT_PREFERENCES
   );
@@ -846,6 +855,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setConflicts([]);
     setActiveConflictId(null);
     setDashboardConfig(DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b })));
+    setDashboardConfigUpdatedAt(null);
     setAlertPreferences({ ...DEFAULT_ALERT_PREFERENCES });
     setDismissedAlertIds([]);
     setOpenRecordId(null);
@@ -990,6 +1000,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setSyncQueue(finalSyncQueue);
       setConflicts(hydratedConflicts);
       setDashboardConfig(data.dashboardConfig);
+      setDashboardConfigUpdatedAt(data.dashboardConfigUpdatedAt);
       setAlertPreferences(data.alertPreferences);
       setDismissedAlertIds(data.dismissedAlertIds);
       setVaultMetadata(data.vaultMetadata);
@@ -3180,8 +3191,13 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const next = dashboardConfig.map((b) =>
         b.id === id ? { ...b, visible: !b.visible } : b
       );
+      const nowIso = new Date().toISOString();
       setDashboardConfig(next);
-      await localRepo.saveDashboardConfig(next);
+      setDashboardConfigUpdatedAt(nowIso);
+      await Promise.all([
+        localRepo.saveDashboardConfig(next),
+        localRepo.saveDashboardConfigUpdatedAt(nowIso),
+      ]);
     },
     [dashboardConfig]
   );
@@ -3195,16 +3211,26 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const temp = next[idx];
       next[idx] = next[swapIdx];
       next[swapIdx] = temp;
+      const nowIso = new Date().toISOString();
       setDashboardConfig(next);
-      await localRepo.saveDashboardConfig(next);
+      setDashboardConfigUpdatedAt(nowIso);
+      await Promise.all([
+        localRepo.saveDashboardConfig(next),
+        localRepo.saveDashboardConfigUpdatedAt(nowIso),
+      ]);
     },
     [dashboardConfig]
   );
 
   const resetDashboardConfig = useCallback(async (): Promise<void> => {
     const fresh = DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b }));
+    const nowIso = new Date().toISOString();
     setDashboardConfig(fresh);
-    await localRepo.saveDashboardConfig(fresh);
+    setDashboardConfigUpdatedAt(nowIso);
+    await Promise.all([
+      localRepo.saveDashboardConfig(fresh),
+      localRepo.saveDashboardConfigUpdatedAt(nowIso),
+    ]);
     notify('Ordem padrão do painel restaurada.', 'ok');
   }, [notify]);
 
@@ -3418,7 +3444,16 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }
       setConflicts([]);
       setActiveConflictId(null);
-      if (Array.isArray(payload.dashboardConfig)) setDashboardConfig(payload.dashboardConfig);
+      if (Array.isArray(payload.dashboardConfig)) {
+        const normalizedDash = normalizeDashboardConfig(payload.dashboardConfig);
+        const stamp = payload.exportedAt || new Date().toISOString();
+        setDashboardConfig(normalizedDash);
+        setDashboardConfigUpdatedAt(stamp);
+        await Promise.all([
+          localRepo.saveDashboardConfig(normalizedDash),
+          localRepo.saveDashboardConfigUpdatedAt(stamp),
+        ]);
+      }
       if (payload.alertPreferences) {
         setAlertPreferences({ ...DEFAULT_ALERT_PREFERENCES, ...payload.alertPreferences });
       }
@@ -3437,7 +3472,11 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     async (
       payload: AnotaiBackupPayload,
       sourceLabelOverride?: string,
-      cloudContext?: { lastSyncedAt?: string | null; isCloudSync?: boolean }
+      cloudContext?: {
+        lastSyncedAt?: string | null;
+        isCloudSync?: boolean;
+        configClientUpdatedAt?: string | null;
+      }
     ): Promise<MergeBackupSummary> => {
       const nowIso = new Date().toISOString();
       const sourceLabel =
@@ -3938,6 +3977,35 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
+      let resolvedDashboardConfig: DashboardBlockConfig[] | undefined;
+      if (Array.isArray(payload.dashboardConfig) && payload.dashboardConfig.length > 0) {
+        const normalizedRemote = normalizeDashboardConfig(payload.dashboardConfig);
+        const remoteStamp = cloudContext?.configClientUpdatedAt ?? payload.exportedAt ?? '';
+        const localDirty =
+          Boolean(dashboardConfigUpdatedAt) &&
+          (!cloudContext?.lastSyncedAt ||
+            compareIsoTimestamps(dashboardConfigUpdatedAt!, cloudContext.lastSyncedAt) > 0);
+        const shouldApplyRemote =
+          isCloudSync &&
+          (!localDirty ||
+            (Boolean(remoteStamp) &&
+              Boolean(dashboardConfigUpdatedAt) &&
+              compareIsoTimestamps(remoteStamp, dashboardConfigUpdatedAt!) > 0));
+
+        if (shouldApplyRemote) {
+          if (!areDashboardConfigsEqual(dashboardConfig, normalizedRemote)) {
+            setDashboardConfig(normalizedRemote);
+            await localRepo.saveDashboardConfig(normalizedRemote);
+            addedOther += 1;
+          }
+          if (remoteStamp) {
+            setDashboardConfigUpdatedAt(remoteStamp);
+            await localRepo.saveDashboardConfigUpdatedAt(remoteStamp);
+          }
+          resolvedDashboardConfig = normalizedRemote;
+        }
+      }
+
       return {
         sourceLabel,
         addedRecords: report.toAdd.length,
@@ -3947,6 +4015,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         conflictRecordIds,
         blockedEntityIds: Array.from(blockedEntityIds),
         addedOther,
+        resolvedDashboardConfig,
       };
     },
     [
@@ -3965,6 +4034,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       conflicts,
       syncQueue,
       deviceId,
+      dashboardConfig,
+      dashboardConfigUpdatedAt,
       notify,
     ]
   );
@@ -4101,6 +4172,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setConflicts(fresh.conflicts);
     setActiveConflictId(null);
     setDashboardConfig(fresh.dashboardConfig);
+    setDashboardConfigUpdatedAt(fresh.dashboardConfigUpdatedAt);
     setAlertPreferences(fresh.alertPreferences);
     setDismissedAlertIds(fresh.dismissedAlertIds);
     setVaultMetadata(fresh.vaultMetadata);
@@ -4225,6 +4297,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       disconnectGoogleWorkspace,
       handleGoogleAuthExpired,
       dashboardConfig,
+      dashboardConfigUpdatedAt,
       alertPreferences,
       dismissedAlertIds,
       syncQueue,
@@ -4383,6 +4456,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       disconnectGoogleWorkspace,
       handleGoogleAuthExpired,
       dashboardConfig,
+      dashboardConfigUpdatedAt,
       alertPreferences,
       dismissedAlertIds,
       syncQueue,

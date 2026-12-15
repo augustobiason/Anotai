@@ -415,10 +415,11 @@ export interface AutoRule {
 
 export type DashboardBlockId =
   | 'captura'
+  | 'calendario_semana'
+  | 'hoje'
   | 'resumo'
   | 'alertas'
   | 'financas'
-  | 'hoje'
   | 'entrada_projetos'
   | 'objetivos'
   | 'oportunidades'
@@ -843,6 +844,14 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     title: 'Captura rápida',
     description: 'Campo direto para enviar anotações à Entrada.',
   },
+  calendario_semana: {
+    title: 'Calendário de 7 dias',
+    description: 'Visão semanal com compromissos, tarefas e hábitos por dia.',
+  },
+  hoje: {
+    title: 'O seu dia hoje',
+    description: 'Visão unificada de tarefas e hábitos programados para hoje.',
+  },
   resumo: {
     title: 'Resumo numérico',
     description: 'Faixa compacta com pendências, projetos, objetivos e hábitos.',
@@ -854,10 +863,6 @@ export const DASHBOARD_BLOCK_LABELS: Record<
   financas: {
     title: 'Resumo financeiro',
     description: 'Indicador consolidado do mês vindo do Painel Financeiro.',
-  },
-  hoje: {
-    title: 'Tarefas de hoje e hábitos',
-    description: 'Tarefas de hoje, períodos contínuos e hábitos e rotina.',
   },
   entrada_projetos: {
     title: 'Entrada e projetos em destaque',
@@ -883,10 +888,11 @@ export const DASHBOARD_BLOCK_LABELS: Record<
 
 export const DEFAULT_DASHBOARD_CONFIG: DashboardBlockConfig[] = [
   { id: 'captura', visible: true },
+  { id: 'calendario_semana', visible: true },
+  { id: 'hoje', visible: true },
   { id: 'resumo', visible: true },
   { id: 'alertas', visible: true },
   { id: 'financas', visible: true },
-  { id: 'hoje', visible: true },
   { id: 'entrada_projetos', visible: true },
   { id: 'objetivos', visible: true },
   { id: 'oportunidades', visible: false },

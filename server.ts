@@ -202,6 +202,7 @@ function cacheEmbedding(key: string, vector: number[]): void {
 }
 
 const VALID_TRIAGE_TYPES = new Set([
+  'tarefa',
   'acao',
   'ideia',
   'nota',
@@ -228,8 +229,8 @@ const VALID_RADAR_CATEGORIES = new Set([
 ]);
 const VALID_RADAR_PRIORITIES = new Set(['alta', 'media', 'baixa']);
 const VALID_RADAR_EPISTEMIC = new Set(['fato', 'interpretacao', 'hipotese', 'proposta']);
-const VALID_DRAFT_KINDS = new Set(['nota', 'acao', 'decisao', 'oportunidade', 'ideia']);
-const VALID_CONVERT_TYPES = new Set(['acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade']);
+const VALID_DRAFT_KINDS = new Set(['nota', 'tarefa', 'referencia', 'acao', 'decisao', 'oportunidade', 'ideia']);
+const VALID_CONVERT_TYPES = new Set(['tarefa', 'acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade']);
 
 async function startServer(): Promise<void> {
   const app = express();
@@ -1283,6 +1284,7 @@ async function startServer(): Promise<void> {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        allowedHosts: true,
         // HMR WebSocket is disabled inside the AI Studio preview proxy
         hmr: false,
         watch: process.env.DISABLE_HMR === 'true' ? null : {},
