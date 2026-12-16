@@ -250,22 +250,34 @@ test('serializeRecordForCloud and deserializeRecordFromCloud preserve startDate/
   assert.equal(restored.endDate, '2026-12-14');
 });
 
-test('normalizeDashboardConfig resolves colSpan defaults, migrates legacy calendario_semana, and detects colSpan diffs', () => {
+test('normalizeDashboardConfig resolves colSpan defaults, splits entrada_projetos, persists maxItems, and strips oportunidades', () => {
   const defaults = normalizeDashboardConfig([]);
   assert.deepEqual(
-    defaults.slice(0, 5).map((b) => ({ id: b.id, colSpan: b.colSpan, visible: b.visible })),
+    defaults.map((b) => ({
+      id: b.id,
+      colSpan: b.colSpan,
+      visible: b.visible,
+      maxItems: b.maxItems,
+    })),
     [
-      { id: 'captura', colSpan: 1, visible: true },
-      { id: 'resumo', colSpan: 1, visible: true },
-      { id: 'hoje', colSpan: 2, visible: true },
-      { id: 'financas', colSpan: 1, visible: true },
-      { id: 'alertas', colSpan: 1, visible: true },
+      { id: 'captura', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'resumo', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'hoje', colSpan: 2, visible: true, maxItems: undefined },
+      { id: 'financas', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'alertas', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'entrada', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'projetos_destaque', colSpan: 1, visible: true, maxItems: 4 },
+      { id: 'objetivos', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'biblioteca', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'areas', colSpan: 2, visible: true, maxItems: undefined },
     ]
   );
 
   const legacyOnlyCalendar = [
     { id: 'captura', visible: true },
     { id: 'calendario_semana', visible: false },
+    { id: 'entrada_projetos', visible: false, colSpan: 2 },
+    { id: 'oportunidades', visible: true, colSpan: 1 },
     { id: 'resumo', visible: true },
   ];
   const migrated = normalizeDashboardConfig(legacyOnlyCalendar);
@@ -274,12 +286,22 @@ test('normalizeDashboardConfig resolves colSpan defaults, migrates legacy calend
   assert.equal(migrated[1].id, 'hoje');
   assert.equal(migrated[1].visible, false);
   assert.equal(migrated[1].colSpan, 2);
+  assert.equal(migrated[2].id, 'entrada');
+  assert.equal(migrated[2].visible, false);
+  assert.equal(migrated[2].colSpan, 1);
+  assert.equal(migrated[3].id, 'projetos_destaque');
+  assert.equal(migrated[3].visible, false);
+  assert.equal(migrated[3].colSpan, 1);
+  assert.equal(migrated[3].maxItems, 4);
   assert.equal(migrated.some((b) => (b.id as string) === 'calendario_semana'), false);
+  assert.equal(migrated.some((b) => (b.id as string) === 'entrada_projetos'), false);
+  assert.equal(migrated.some((b) => (b.id as string) === 'oportunidades'), false);
 
   const legacyWithBoth = [
     { id: 'captura', visible: true, colSpan: 2 },
     { id: 'calendario_semana', visible: false },
     { id: 'hoje', visible: true, colSpan: 1 },
+    { id: 'projetos_destaque', visible: true, colSpan: 2, maxItems: 6 },
   ];
   const deduped = normalizeDashboardConfig(legacyWithBoth);
   assert.equal(deduped.filter((b) => b.id === 'hoje').length, 1);
@@ -287,12 +309,19 @@ test('normalizeDashboardConfig resolves colSpan defaults, migrates legacy calend
   assert.equal(deduped[1].id, 'hoje');
   assert.equal(deduped[1].visible, true);
   assert.equal(deduped[1].colSpan, 1);
+  const featBlock = deduped.find((b) => b.id === 'projetos_destaque')!;
+  assert.equal(featBlock.colSpan, 2);
+  assert.equal(featBlock.maxItems, 6);
 
   const toggledSpan = deduped.map((b) =>
     b.id === 'captura' ? { ...b, colSpan: 1 as const } : b
   );
+  const changedCount = deduped.map((b) =>
+    b.id === 'projetos_destaque' ? { ...b, maxItems: 2 as const } : b
+  );
   assert.equal(areDashboardConfigsEqual(deduped, deduped), true);
   assert.equal(areDashboardConfigsEqual(deduped, toggledSpan), false);
+  assert.equal(areDashboardConfigsEqual(deduped, changedCount), false);
 
   const cloudPayload = serializeWorkspaceConfigForCloud({
     ownerUid: 'uid-1',
@@ -307,6 +336,8 @@ test('normalizeDashboardConfig resolves colSpan defaults, migrates legacy calend
   assert.equal(cloudPayload.dashboardConfig[0].colSpan, 2);
   assert.equal(cloudPayload.dashboardConfig[1].id, 'hoje');
   assert.equal(cloudPayload.dashboardConfig[1].colSpan, 1);
+  const cloudFeat = cloudPayload.dashboardConfig.find((b) => b.id === 'projetos_destaque')!;
+  assert.equal(cloudFeat.maxItems, 6);
 });
 
 test('serializeProjectForCloud preserves objective unification fields, favorites/order, and guards enums/empty names', () => {

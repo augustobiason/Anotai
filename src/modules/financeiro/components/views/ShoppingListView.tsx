@@ -258,33 +258,36 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5 overflow-x-hidden pb-8">
-      <header className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--accent)]">
-            <ShoppingBag className="h-4 w-4" strokeWidth={1.75} />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-lg font-semibold tracking-tight text-[var(--foreground)] sm:text-xl">
-              Lista de Compras
-            </h1>
-            <p className="text-xs text-[var(--muted)]">
-              Checklist por categorias do casal e individuais, sem impacto no saldo financeiro.
-            </p>
-          </div>
-        </div>
-
-        <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--muted)] sm:self-auto">
-          <Users className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-          <span>
+      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--foreground)]">
+            Lista de Compras
+          </h1>
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+            Checklist por categorias do casal e individuais, sem impacto no saldo financeiro{' '}
+            <span aria-hidden="true">·</span>{' '}
             {isTestMode
               ? 'Modo Sandbox local'
               : hasCoupleSpace
                 ? partnerName
                   ? `Sincronizado com ${partnerName}`
                   : 'Sincronizado com o casal'
-                : 'Salvo neste dispositivo'}
-          </span>
-        </span>
+                : 'Salvo neste dispositivo'}.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setNewCatOpen((open) => !open);
+            setEditingCatId(null);
+            setConfirmDeleteCatId(null);
+          }}
+          className="inline-flex min-h-[40px] self-start shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] sm:self-auto"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          <span>Nova categoria</span>
+        </button>
       </header>
 
       {/* Horizontal Scrollable Categories Bar */}
@@ -322,19 +325,78 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
           {categories.map((cat) => {
             const active = selectedCategoryId === cat.id;
             const count = pendingCountsByCategory.get(cat.id) || 0;
+            if (active) {
+              return (
+                <div
+                  key={cat.id}
+                  className="inline-flex min-h-[44px] sm:min-h-[38px] shrink-0 items-center overflow-hidden rounded-[var(--radius-md)] border border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)] transition-colors"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={true}
+                    onClick={() => setSelectedCategoryId(cat.id)}
+                    title={cat.isShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
+                    className="inline-flex min-h-[44px] sm:min-h-[38px] max-w-[180px] items-center gap-1.5 py-1.5 pl-3 pr-2 text-xs font-semibold text-current"
+                  >
+                    {cat.isShared ? (
+                      <Users size={13} className="shrink-0 opacity-90" aria-hidden="true" />
+                    ) : (
+                      <Lock size={12} className="shrink-0 opacity-90" aria-hidden="true" />
+                    )}
+                    <span className="truncate">{cat.name}</span>
+                    {count > 0 && (
+                      <span className="shrink-0 rounded-[var(--radius-sm)] bg-black/15 px-1.5 py-0.5 font-mono-tabular text-[11px] text-current tabular-nums">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex shrink-0 items-center border-l border-current/20 pl-0.5 pr-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCatId(cat.id);
+                        setEditCatName(cat.name);
+                        setEditCatShared(cat.isShared);
+                        setNewCatOpen(false);
+                        setConfirmDeleteCatId(null);
+                      }}
+                      aria-label={`Editar categoria ${cat.name}`}
+                      title="Editar categoria"
+                      className="inline-flex min-h-[36px] min-w-[32px] items-center justify-center rounded-[var(--radius-sm)] text-current/90 transition-colors hover:bg-black/15 hover:text-current"
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteCatId((prev) => (prev === cat.id ? null : cat.id));
+                        setEditingCatId(null);
+                        setNewCatOpen(false);
+                      }}
+                      aria-label={`Excluir categoria ${cat.name}`}
+                      title="Excluir categoria"
+                      className="inline-flex min-h-[36px] min-w-[32px] items-center justify-center rounded-[var(--radius-sm)] text-current/90 transition-colors hover:bg-black/15 hover:text-current"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
             return (
               <button
                 key={cat.id}
                 type="button"
                 role="tab"
-                aria-selected={active}
-                onClick={() => setSelectedCategoryId(cat.id)}
+                aria-selected={false}
+                onClick={() => {
+                  setSelectedCategoryId(cat.id);
+                  setConfirmDeleteCatId(null);
+                }}
                 title={cat.isShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
-                className={`inline-flex min-h-[44px] sm:min-h-[38px] max-w-[200px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold'
-                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
-                }`}
+                className="inline-flex min-h-[44px] sm:min-h-[38px] max-w-[200px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
               >
                 {cat.isShared ? (
                   <Users size={13} className="shrink-0 opacity-85" aria-hidden="true" />
@@ -343,13 +405,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                 )}
                 <span className="truncate">{cat.name}</span>
                 {count > 0 && (
-                  <span
-                    className={`shrink-0 rounded-[var(--radius-sm)] px-1.5 py-0.5 font-mono-tabular text-[11px] tabular-nums ${
-                      active
-                        ? 'bg-black/15 text-current'
-                        : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
-                    }`}
-                  >
+                  <span className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
                     {count}
                   </span>
                 )}
@@ -371,77 +427,31 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
           </button>
         </div>
 
-        {/* Selected Category Quick Edit / Delete Bar */}
-        {activeCategory && editingCatId !== activeCategory.id && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)]/70 px-3 py-2 text-xs">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="truncate font-semibold text-[var(--foreground)]">
-                {activeCategory.name}
-              </span>
-              <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[11px] font-medium ${
-                  activeCategory.isShared
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'bg-[var(--surface)] text-[var(--muted)]'
-                }`}
-              >
-                {activeCategory.isShared ? <Users size={11} /> : <Lock size={11} />}
-                <span>
-                  {activeCategory.isShared ? 'Compartilhada' : 'Privada'}
-                </span>
-              </span>
-            </div>
-
+        {/* Confirm delete banner (shown only after clicking Trash inside the active category pill) */}
+        {activeCategory && confirmDeleteCatId === activeCategory.id && editingCatId !== activeCategory.id && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--status-alert)]/40 bg-[var(--status-alert-soft)]/50 px-3 py-2 text-xs">
+            <span className="min-w-0 font-medium text-[var(--foreground)]">
+              Excluir a categoria &ldquo;{activeCategory.name}&rdquo;?
+            </span>
             <div className="flex shrink-0 items-center gap-1.5">
-              {confirmDeleteCatId === activeCategory.id ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void deleteCategory(activeCategory.id);
-                      setConfirmDeleteCatId(null);
-                      setSelectedCategoryId('all');
-                    }}
-                    className="inline-flex min-h-[40px] items-center rounded-[var(--radius-sm)] bg-[var(--status-alert)] px-2.5 py-1 text-xs font-medium text-white"
-                  >
-                    Confirmar exclusão
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteCatId(null)}
-                    className="btn btn-secondary btn--sm min-h-[40px]"
-                  >
-                    Cancelar
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingCatId(activeCategory.id);
-                      setEditCatName(activeCategory.name);
-                      setEditCatShared(activeCategory.isShared);
-                      setNewCatOpen(false);
-                      setConfirmDeleteCatId(null);
-                    }}
-                    aria-label={`Editar categoria ${activeCategory.name}`}
-                    className="inline-flex min-h-[40px] items-center gap-1 rounded-[var(--radius-sm)] px-2.5 py-1 text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--foreground)]"
-                  >
-                    <Pencil size={13} />
-                    <span>Editar</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteCatId(activeCategory.id)}
-                    aria-label={`Excluir categoria ${activeCategory.name}`}
-                    className="inline-flex min-h-[40px] items-center gap-1 rounded-[var(--radius-sm)] px-2.5 py-1 text-[var(--muted)] hover:bg-[var(--status-alert-soft)] hover:text-[var(--status-alert)]"
-                  >
-                    <Trash2 size={13} />
-                    <span>Excluir</span>
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void deleteCategory(activeCategory.id);
+                  setConfirmDeleteCatId(null);
+                  setSelectedCategoryId('all');
+                }}
+                className="inline-flex min-h-[36px] items-center rounded-[var(--radius-sm)] bg-[var(--status-alert)] px-2.5 py-1 text-xs font-medium text-white"
+              >
+                Confirmar exclusão
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteCatId(null)}
+                className="btn btn-secondary btn--sm min-h-[36px]"
+              >
+                Cancelar
+              </button>
             </div>
           </div>
         )}

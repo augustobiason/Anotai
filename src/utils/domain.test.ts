@@ -23,6 +23,8 @@ import {
   isTaskActiveOnDate,
   isTaskRecordType,
   matchAutoRules,
+  migrateLegacyOpportunityRecord,
+  migrateLegacyOpportunityRecords,
   normalizeRecordType,
   partitionRoutineItems,
   validateAreaInput,
@@ -662,7 +664,6 @@ test('computeModerateAlerts respects enabled flag, thresholds, dismissedIds, and
     now,
   });
   assert.equal(afterDismiss.some((a) => a.kind === 'inbox'), false);
-  assert.equal(afterDismiss.some((a) => a.kind === 'opportunity'), true);
   assert.equal(afterDismiss.some((a) => a.kind === 'stalled'), true);
 });
 
@@ -945,4 +946,57 @@ test('getNextPendingProjectTask returns the first non-completed project task sor
 
   assert.equal(getNextPendingProjectTask('p1', recs)?.id, 't-first');
   assert.equal(getNextPendingProjectTask('p-none', recs), null);
+});
+
+test('migrateLegacyOpportunityRecord converts legacy opportunity to nota with #oportunidade tag and preserves metadata idempotently', () => {
+  const legacy: KnowledgeRecord = {
+    ...baseRecord,
+    id: 'rec-opp-legacy',
+    recordType: 'oportunidade',
+    title: 'Convite editorial',
+    content: 'Participar da edição especial.',
+    tags: [{ label: 'Editorial', dimension: 'assunto' }],
+    dueDate: null,
+    opportunityMeta: {
+      benefits: 'Alcance regional',
+      conditions: 'Entrega até sexta',
+      risks: 'Pouco tempo de revisão',
+      decision: 'Aceitar se houver pauta livre',
+      nextStep: 'Confirmar por e-mail',
+      deadline: '2027-02-10',
+    },
+  };
+
+  const first = migrateLegacyOpportunityRecord(legacy);
+  assert.equal(first.changed, true);
+  assert.equal(first.record.recordType, 'nota');
+  assert.equal(first.record.opportunityMeta, undefined);
+  assert.equal(first.record.dueDate, '2027-02-10');
+  assert.ok(first.record.tags.some((t) => t.label === 'oportunidade'));
+  assert.ok(first.record.content.includes('Participar da edição especial.'));
+  assert.ok(first.record.content.includes('Benefícios: Alcance regional'));
+  assert.ok(first.record.content.includes('Condições: Entrega até sexta'));
+  assert.ok(first.record.content.includes('Riscos: Pouco tempo de revisão'));
+  assert.ok(first.record.content.includes('Decisão: Aceitar se houver pauta livre'));
+  assert.ok(first.record.content.includes('Próximo passo: Confirmar por e-mail'));
+  assert.ok(first.record.content.includes('Prazo: 2027-02-10'));
+
+  const second = migrateLegacyOpportunityRecord(first.record);
+  assert.equal(second.changed, false);
+  assert.equal(second.record.tags.filter((t) => t.label === 'oportunidade').length, 1);
+
+  const lockedEncrypted: KnowledgeRecord = {
+    ...baseRecord,
+    id: 'rec-opp-locked',
+    recordType: 'oportunidade',
+    isLocked: true,
+    isEncrypted: true,
+    content: '',
+  };
+  const batch = migrateLegacyOpportunityRecords([legacy, lockedEncrypted]);
+  assert.equal(batch.changed, true);
+  assert.equal(batch.updatedRecords.length, 2);
+  assert.equal(batch.records[1].recordType, 'nota');
+  assert.ok(batch.records[1].tags.some((t) => t.label === 'oportunidade'));
+  assert.equal(batch.records[1].content, '');
 });

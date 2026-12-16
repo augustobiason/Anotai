@@ -18,7 +18,6 @@ import {
   ShoppingCart,
   Trash2,
   Users,
-  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -263,35 +262,30 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5 overflow-x-hidden pb-8">
       {/* Header */}
-      <header className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--accent)]">
-              <UtensilsCrossed className="h-4 w-4" strokeWidth={1.75} />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-lg font-semibold tracking-tight text-[var(--foreground)] sm:text-xl">
-                Alimentação Planejada
-              </h1>
-              <p className="text-xs text-[var(--muted)]">
-                Cardápio semanal flexível, caderno de receitas e envio direto para a Lista de Compras.
-              </p>
-            </div>
-          </div>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--foreground)]">
+            Alimentação Planejada
+          </h1>
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+            Cardápio semanal flexível, caderno de receitas e envio direto para a Lista de Compras{' '}
+            <span aria-hidden="true">·</span>{' '}
+            {isTestMode
+              ? 'Modo Sandbox local'
+              : isLinkedCouple
+                ? 'Sincronizado com o casal'
+                : 'Salvo neste dispositivo'}.
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--muted)]">
-            <Users className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-            <span>
-              {isTestMode
-                ? 'Modo Sandbox local'
-                : isLinkedCouple
-                  ? 'Sincronizado com o casal'
-                  : 'Salvo neste dispositivo'}
-            </span>
-          </span>
-        </div>
+        <button
+          type="button"
+          onClick={() => openNewRecipeEditor(false)}
+          className="inline-flex min-h-[40px] self-start shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] sm:self-auto"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          <span>Nova receita</span>
+        </button>
       </header>
 
       {/* Primary View Switcher */}
@@ -327,18 +321,10 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
           <button
             type="button"
             onClick={() => openNewRecipeEditor(true)}
-            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)] sm:flex-initial"
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] sm:flex-initial"
           >
             <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
             <span>Colar receita/texto</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openNewRecipeEditor(false)}
-            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] sm:flex-initial"
-          >
-            <Plus className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-            <span>Nova receita</span>
           </button>
         </div>
       </div>

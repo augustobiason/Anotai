@@ -117,7 +117,7 @@ export function LibraryView({ embedded = false }: { embedded?: boolean } = {}) {
           <div>
             <h1 className="font-display text-3xl font-semibold tracking-tight">Biblioteca</h1>
             <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-              Base centralizada de notas, ideias, referências, fontes, decisões e oportunidades com
+              Base centralizada de notas, ideias, referências, fontes e decisões com
               histórico de versões e busca textual.
             </p>
           </div>

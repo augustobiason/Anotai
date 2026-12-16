@@ -80,6 +80,96 @@ export function normalizeRecordType(rawType: RecordType | string | null | undefi
   }
 }
 
+export function migrateLegacyOpportunityRecord(record: KnowledgeRecord): {
+  record: KnowledgeRecord;
+  changed: boolean;
+} {
+  const isLegacyOppType = record.recordType === 'oportunidade';
+  const meta = record.opportunityMeta;
+  const hasMetaObject = meta !== undefined && meta !== null;
+  if (!isLegacyOppType && !hasMetaObject) {
+    return { record, changed: false };
+  }
+
+  let nextTags = Array.isArray(record.tags) ? [...record.tags] : [];
+  const hasOppTag = nextTags.some(
+    (t) => normalizeText(t.label) === 'oportunidade'
+  );
+  if (!hasOppTag) {
+    nextTags = [...nextTags, { label: 'oportunidade', dimension: 'assunto' }];
+  }
+
+  // If record is encrypted/locked, convert type + tag only and preserve encrypted payload until unlocked
+  if (record.isLocked || record.isEncrypted) {
+    const changed = isLegacyOppType || !hasOppTag;
+    return {
+      record: changed
+        ? {
+            ...record,
+            recordType: 'nota',
+            tags: nextTags,
+          }
+        : record,
+      changed,
+    };
+  }
+
+  const metaLines: string[] = [];
+  if (meta && typeof meta === 'object') {
+    if (meta.benefits?.trim()) metaLines.push(`Benefícios: ${meta.benefits.trim()}`);
+    if (meta.conditions?.trim()) metaLines.push(`Condições: ${meta.conditions.trim()}`);
+    if (meta.risks?.trim()) metaLines.push(`Riscos: ${meta.risks.trim()}`);
+    if (meta.decision?.trim()) metaLines.push(`Decisão: ${meta.decision.trim()}`);
+    if (meta.nextStep?.trim()) metaLines.push(`Próximo passo: ${meta.nextStep.trim()}`);
+    if (meta.deadline?.trim()) metaLines.push(`Prazo: ${meta.deadline.trim()}`);
+  }
+
+  let nextContent = record.content ?? '';
+  if (metaLines.length > 0) {
+    const missingLines = metaLines.filter((line) => !nextContent.includes(line));
+    if (missingLines.length > 0) {
+      nextContent = nextContent.trim()
+        ? `${nextContent.trim()}\n\n${missingLines.join('\n')}`
+        : missingLines.join('\n');
+    }
+  }
+
+  const nextDueDate = record.dueDate ?? (meta?.deadline?.trim() || null);
+  const { opportunityMeta: _dropped, ...rest } = record;
+  return {
+    record: {
+      ...rest,
+      recordType: 'nota',
+      content: nextContent,
+      tags: nextTags,
+      dueDate: nextDueDate,
+      opportunityMeta: undefined,
+    },
+    changed: true,
+  };
+}
+
+export function migrateLegacyOpportunityRecords(records: KnowledgeRecord[]): {
+  records: KnowledgeRecord[];
+  updatedRecords: KnowledgeRecord[];
+  changed: boolean;
+} {
+  const nextRecords: KnowledgeRecord[] = [];
+  const updatedRecords: KnowledgeRecord[] = [];
+  let changed = false;
+
+  for (const rec of records) {
+    const res = migrateLegacyOpportunityRecord(rec);
+    nextRecords.push(res.record);
+    if (res.changed) {
+      changed = true;
+      updatedRecords.push(res.record);
+    }
+  }
+
+  return { records: nextRecords, updatedRecords, changed };
+}
+
 export function isTaskRecordType(rawType: RecordType | string | null | undefined): boolean {
   return rawType === 'tarefa' || rawType === 'acao' || rawType === 'compromisso';
 }
@@ -1090,7 +1180,7 @@ export function computeHabitStats(
 
 export interface ModerateAlert {
   id: string;
-  kind: 'inbox' | 'upcoming' | 'stalled' | 'opportunity';
+  kind: 'inbox' | 'upcoming' | 'stalled';
   title: string;
   detail: string;
   actionLabel: string;
@@ -1204,34 +1294,7 @@ export function computeModerateAlerts(params: {
     }
   }
 
-  // 3. Opportunities awaiting review
-  if (prefs.showOpportunityAlert) {
-    const cutoffMs = now.getTime() - prefs.opportunityReviewDays * 24 * 60 * 60 * 1000;
-    const waitingOpps = records.filter(
-      (r) =>
-        (r.recordType === 'oportunidade' || Boolean(r.opportunityMeta)) &&
-        r.status === 'aguardando' &&
-        r.archivedAt === null &&
-        (parseFlexibleDate(r.updatedAt)?.getTime() ?? now.getTime()) <= cutoffMs
-    );
-    if (waitingOpps.length > 0) {
-      const opp = waitingOpps[0];
-      const id = `alert-opp-${opp.id}`;
-      if (!dismissed.has(id)) {
-        alerts.push({
-          id,
-          kind: 'opportunity',
-          title: `Oportunidade aguardando decisão`,
-          detail: `"${opp.title}" — última revisão em ${formatShortDate(opp.updatedAt, now)}.`,
-          actionLabel: 'Analisar',
-          targetModule: 'projetos',
-          targetId: opp.id,
-        });
-      }
-    }
-  }
-
-  // 4. Stalled active projects
+  // 3. Stalled active projects
   if (prefs.showStalledAlert) {
     const cutoffMs = now.getTime() - prefs.stalledProjectDays * 24 * 60 * 60 * 1000;
     const stalled = projects.filter((p) => {

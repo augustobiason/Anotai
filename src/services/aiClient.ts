@@ -114,7 +114,6 @@ const VALID_TRIAGE_TYPES = new Set<AiTriageSuggestion['recordType']>([
   'nota',
   'referencia',
   'decisao',
-  'oportunidade',
   'compromisso',
 ]);
 const VALID_EPISTEMIC = new Set([
@@ -129,7 +128,6 @@ const VALID_RADAR_CATEGORIES = new Set<RadarCategory>([
   'conexao',
   'lacuna',
   'pauta',
-  'oportunidade',
   'manutencao',
   'proximo_passo',
 ]);
@@ -140,7 +138,7 @@ const VALID_RADAR_EPISTEMIC = new Set<AiRadarCandidate['epistemicType']>([
   'hipotese',
   'proposta',
 ]);
-const VALID_DRAFT_KINDS = new Set(['nota', 'tarefa', 'referencia', 'acao', 'decisao', 'oportunidade', 'ideia']);
+const VALID_DRAFT_KINDS = new Set(['nota', 'tarefa', 'referencia', 'acao', 'decisao', 'ideia']);
 const VALID_CONVERT_TYPES = new Set<AiRadarCandidate['suggestedRecordType']>([
   'tarefa',
   'acao',
@@ -148,7 +146,6 @@ const VALID_CONVERT_TYPES = new Set<AiRadarCandidate['suggestedRecordType']>([
   'nota',
   'referencia',
   'decisao',
-  'oportunidade',
 ]);
 
 const embeddingCache = new Map<string, number[]>();
@@ -964,7 +961,7 @@ export async function requestAiRadarSuggestions(payload: {
                     justification: { type: Type.STRING },
                     category: {
                       type: Type.STRING,
-                      description: 'Um de: conexao, lacuna, pauta, oportunidade, manutencao, proximo_passo',
+                      description: 'Um de: conexao, lacuna, pauta, manutencao, proximo_passo',
                     },
                     priority: {
                       type: Type.STRING,

@@ -15,7 +15,7 @@ export function ReviewsRadarView() {
             Revisões e Radar
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Fechamentos semanais e mensais, indicadores macro e curadoria de sinais, conexões e oportunidades da base.
+            Fechamentos semanais e mensais, indicadores macro e curadoria de sinais e conexões da base.
           </p>
         </div>
       </header>

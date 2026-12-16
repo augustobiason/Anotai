@@ -1032,37 +1032,6 @@ export function SettingsView() {
               </span>
             </label>
 
-            <label className="flex items-center justify-between gap-3">
-              <span className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  disabled={!alertPreferences.enabled}
-                  checked={alertPreferences.showOpportunityAlert}
-                  onChange={(e) =>
-                    void updateAlertPreferences({ showOpportunityAlert: e.target.checked })
-                  }
-                  className="accent-[var(--accent)]"
-                />
-                <span>Oportunidade aguardando há</span>
-              </span>
-              <span className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  min={1}
-                  max={90}
-                  disabled={!alertPreferences.enabled}
-                  value={alertPreferences.opportunityReviewDays}
-                  onChange={(e) =>
-                    void updateAlertPreferences({
-                      opportunityReviewDays: Math.max(1, Number(e.target.value) || 10),
-                    })
-                  }
-                  aria-label="Dias para lembrar de oportunidade aguardando decisão"
-                  className="font-mono-tabular w-16 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-right text-xs"
-                />
-                <span className="text-[var(--muted)]">dias</span>
-              </span>
-            </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3 text-xs">

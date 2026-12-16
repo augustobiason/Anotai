@@ -1,18 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   Calendar,
   Check,
-  Compass,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   FolderKanban,
   HardDrive,
-  ListChecks,
   Mail,
   Pencil,
   Plus,
+  RotateCcw,
   Scale,
   Star,
   Trash2,
@@ -22,7 +23,6 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { useAnotai } from '../../context/AnotaiContext';
 import type {
   EpistemicType,
-  KnowledgeRecord,
   ObjectiveHorizon,
   Project,
   ProjectMode,
@@ -47,7 +47,7 @@ import {
   sortWithFavoritesAndOrder,
   validateProjectInput,
 } from '../../utils/domain';
-import { formatShortDate, toYmd } from '../../utils/format';
+import { formatShortDate } from '../../utils/format';
 import { sanitizeExternalUrl } from '../../utils/googleWorkspace';
 
 type WorkspaceSection = 'registros' | 'acoes' | 'notas' | 'referencias';
@@ -60,9 +60,6 @@ export function ProjectsView() {
     externalRefs,
     selectedProjectId,
     setSelectedProjectId,
-    projectsInitialTab,
-    setProjectsInitialTab,
-    openProjectWorkspace,
     openIntegrations,
     openQuickCapture,
     setOpenRecordId,
@@ -78,21 +75,14 @@ export function ProjectsView() {
     notify,
   } = useAnotai();
 
-  const [tab, setTab] = useState<'projetos' | 'oportunidades'>(projectsInitialTab);
   const [horizonFilter, setHorizonFilter] = useState<ObjectiveHorizon | 'todos'>('todos');
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'todos'>('todos');
   const [areaFilter, setAreaFilter] = useState<string>('todas');
-  const [oppStatusFilter, setOppStatusFilter] = useState<
-    'todas' | 'aguardando' | 'ativo' | 'concluido'
-  >('todas');
   const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('registros');
   const [activeFront, setActiveFront] = useState<string>('todas');
   const [epistemicFilter, setEpistemicFilter] = useState<EpistemicType | 'todos'>('todos');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  useEffect(() => {
-    setTab(projectsInitialTab);
-  }, [projectsInitialTab]);
+  const [completedTasksOpen, setCompletedTasksOpen] = useState(false);
 
   // Inline quick-add task form inside project
   const [taskTitle, setTaskTitle] = useState('');
@@ -119,7 +109,6 @@ export function ProjectsView() {
   const [error, setError] = useState('');
 
   const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a.name])), [areas]);
-  const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const activeAreas = useMemo(() => areas.filter((a) => !a.archived), [areas]);
 
   const selectedProject = useMemo(
@@ -150,31 +139,9 @@ export function ProjectsView() {
     [visibleProjects]
   );
 
-  const opportunities = useMemo(() => {
-    const filtered = records.filter((r) => {
-      if (r.recordType !== 'oportunidade' && !r.opportunityMeta) return false;
-      if (r.status === 'arquivado' || r.archivedAt !== null) return false;
-      if (oppStatusFilter !== 'todas' && r.status !== oppStatusFilter) return false;
-      if (areaFilter !== 'todas' && !r.areaIds.includes(areaFilter)) return false;
-      return true;
-    });
-    return sortWithFavoritesAndOrder(filtered, (a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }, [records, oppStatusFilter, areaFilter]);
-
   const activeProjectsCount = useMemo(
     () => projects.filter((p) => p.status !== 'arquivado').length,
     [projects]
-  );
-
-  const openOppCount = useMemo(
-    () =>
-      records.filter(
-        (r) =>
-          (r.recordType === 'oportunidade' || Boolean(r.opportunityMeta)) &&
-          r.status !== 'arquivado' &&
-          r.archivedAt === null
-      ).length,
-    [records]
   );
 
   const confirmDeleteProj = useMemo(
@@ -186,6 +153,7 @@ export function ProjectsView() {
     setActiveFront('todas');
     setEpistemicFilter('todos');
     setWorkspaceSection('registros');
+    setCompletedTasksOpen(false);
     setTaskError('');
     setSelectedProjectId(id);
   };
@@ -266,39 +234,6 @@ export function ProjectsView() {
     setFormOpen(false);
   };
 
-  const handleConvertOppToAction = async (opp: KnowledgeRecord) => {
-    const step = opp.opportunityMeta?.nextStep?.trim();
-    await createRecord({
-      recordType: 'tarefa',
-      title: step ? `${step} (${opp.title})` : `Avaliar oportunidade: ${opp.title}`,
-      content: opp.opportunityMeta?.decision
-        ? `Decisão registrada: ${opp.opportunityMeta.decision}`
-        : opp.content,
-      areaIds: opp.areaIds,
-      projectId: opp.projectId,
-      frontName: opp.frontName,
-      isFlexible: true,
-      scheduledDate: toYmd(),
-    });
-    notify('Tarefa flexível criada em Tarefas de hoje.', 'ok');
-  };
-
-  const handleConvertOppToProject = async (opp: KnowledgeRecord) => {
-    const created = await createProject({
-      name: opp.title,
-      purpose: opp.content || opp.opportunityMeta?.benefits || '',
-      areaIds: opp.areaIds,
-      horizon: 'medio',
-      mode: 'simples',
-      status: 'em_desenvolvimento',
-      fronts: [],
-      isFeatured: false,
-      isFavorite: false,
-      requiresEpistemicTag: false,
-    });
-    openProjectWorkspace(created.id);
-  };
-
   const handleQuickAddProjectTask = async (e: React.FormEvent, proj: Project) => {
     e.preventDefault();
     const clean = taskTitle.trim();
@@ -341,10 +276,15 @@ export function ProjectsView() {
         return a.createdAt.localeCompare(b.createdAt);
       }
     );
-    const unscheduledProjectActions = projectActions.filter(
+    const pendingProjectActions = projectActions.filter((r) => r.status !== 'concluido');
+    const completedProjectActions = projectActions
+      .filter((r) => r.status === 'concluido')
+      .slice()
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const unscheduledProjectActions = pendingProjectActions.filter(
       (r) => !r.scheduledDate && !r.startDate && !r.endDate
     );
-    const scheduledProjectActions = projectActions.filter(
+    const scheduledProjectActions = pendingProjectActions.filter(
       (r) => Boolean(r.scheduledDate || r.startDate || r.endDate)
     );
     const taskProg = computeProjectOverallProgress(selectedProject, records);
@@ -408,6 +348,7 @@ export function ProjectsView() {
               setActiveFront('todas');
               setEpistemicFilter('todos');
               setWorkspaceSection('registros');
+              setCompletedTasksOpen(false);
             }}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)]"
           >
@@ -806,6 +747,11 @@ export function ProjectsView() {
               </div>
             ) : (
               <div className="space-y-5">
+                {pendingProjectActions.length === 0 && (
+                  <p className="py-2 text-sm text-[var(--muted)]">
+                    Todas as tarefas deste projeto foram concluídas.
+                  </p>
+                )}
                 {unscheduledProjectActions.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-xs font-semibold text-[var(--muted)]">
@@ -1033,6 +979,117 @@ export function ProjectsView() {
                       })}
                     </ul>
                   </div>
+                )}
+                {completedProjectActions.length > 0 && (
+                  <section className="space-y-2 border-t border-[var(--border)] pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setCompletedTasksOpen((prev) => !prev)}
+                      aria-expanded={completedTasksOpen}
+                      className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-1 py-1.5 text-left text-xs font-semibold text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        {completedTasksOpen ? (
+                          <ChevronDown className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                        )}
+                        <span>
+                          Concluídas (
+                          <span className="font-mono-tabular tabular-nums">
+                            {completedProjectActions.length}
+                          </span>
+                          )
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-normal text-[var(--muted-soft)]">
+                        {completedTasksOpen ? 'Recolher' : 'Expandir'}
+                      </span>
+                    </button>
+
+                    {completedTasksOpen && (
+                      <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
+                        {completedProjectActions.map((rec) => {
+                          const dateDisplay = rec.scheduledDate
+                            ? formatShortDate(rec.scheduledDate)
+                            : rec.startDate
+                              ? formatShortDate(rec.startDate)
+                              : rec.endDate
+                                ? formatShortDate(rec.endDate)
+                                : null;
+                          return (
+                            <li
+                              key={rec.id}
+                              className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center"
+                            >
+                              <div className="flex min-w-0 flex-1 items-start gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateRecord(
+                                      rec.id,
+                                      { status: 'ativo' },
+                                      'Tarefa reaberta'
+                                    )
+                                  }
+                                  aria-label={`Reabrir "${rec.title}"`}
+                                  title="Desmarcar e mover para pendentes"
+                                  className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--status-ok)] bg-[var(--status-ok)] text-white transition-opacity hover:opacity-85"
+                                >
+                                  <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
+                                </button>
+                                <div className="min-w-0 flex-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenRecordId(rec.id)}
+                                    className="text-left text-sm font-medium text-[var(--muted)] line-through hover:text-[var(--accent)]"
+                                  >
+                                    {rec.title}
+                                  </button>
+                                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted-soft)]">
+                                    <span>
+                                      {!rec.isFlexible &&
+                                      (rec.recordType === 'compromisso' ||
+                                        Boolean(rec.scheduledTime))
+                                        ? 'Horário fixo'
+                                        : 'Flexível'}
+                                      {rec.frontName ? ` · ${rec.frontName}` : ''}
+                                    </span>
+                                    {rec.tags.map((t) => (
+                                      <span key={t.label}>#{t.label}</span>
+                                    ))}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="ml-8 flex shrink-0 items-center gap-2 sm:ml-0">
+                                {dateDisplay && (
+                                  <span className="font-mono-tabular text-xs text-[var(--muted-soft)] tabular-nums">
+                                    {dateDisplay}
+                                    {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateRecord(
+                                      rec.id,
+                                      { status: 'ativo' },
+                                      'Tarefa reaberta'
+                                    )
+                                  }
+                                  aria-label={`Reabrir "${rec.title}"`}
+                                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                                >
+                                  <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                                  <span>Reabrir</span>
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
                 )}
               </div>
             )}
@@ -1543,76 +1600,26 @@ export function ProjectsView() {
     <div className="space-y-8">
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight">
-            {tab === 'projetos' ? 'Projetos' : 'Oportunidades'}
-          </h1>
+          <h1 className="font-display text-3xl font-semibold tracking-tight">Projetos</h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            {tab === 'projetos'
-              ? 'Objetivos e iniciativas reunidos por horizonte — do curto prazo ao contínuo, com progresso acompanhado pelas tarefas vinculadas.'
-              : 'Análise estruturada de convites, ideias promissoras e frentes possíveis — benefícios, condições, riscos e decisão.'}
+            Objetivos e iniciativas reunidos por horizonte — do curto prazo ao contínuo, com progresso acompanhado pelas tarefas vinculadas.
           </p>
         </div>
-        {tab === 'projetos' ? (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex min-h-[40px] self-start items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] sm:self-auto"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-            Novo projeto
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => openQuickCapture({ recordType: 'nota', opportunityMeta: {} })}
-            className="inline-flex min-h-[40px] self-start items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] sm:self-auto"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-            Nova oportunidade
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={openCreate}
+          className="inline-flex min-h-[40px] self-start items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] sm:self-auto"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          Novo projeto
+        </button>
       </header>
 
-      {/* Primary tabs (Projetos vs Oportunidades) + Area filter */}
+      {/* Active count + Area filter */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-        <div
-          role="tablist"
-          aria-label="Seções de Projetos"
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'projetos'}
-            onClick={() => {
-              setTab('projetos');
-              setProjectsInitialTab('projetos');
-            }}
-            className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              tab === 'projetos'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-            }`}
-          >
-            Projetos ({activeProjectsCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'oportunidades'}
-            onClick={() => {
-              setTab('oportunidades');
-              setProjectsInitialTab('oportunidades');
-            }}
-            className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              tab === 'oportunidades'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-            }`}
-          >
-            Oportunidades ({openOppCount})
-          </button>
-        </div>
+        <p className="font-mono-tabular text-xs font-medium text-[var(--muted)]">
+          {activeProjectsCount} {activeProjectsCount === 1 ? 'projeto ativo' : 'projetos ativos'}
+        </p>
 
         <div className="flex items-center gap-2">
           <label htmlFor="proj-area-filter" className="text-xs text-[var(--muted)]">
@@ -1634,8 +1641,7 @@ export function ProjectsView() {
         </div>
       </div>
 
-      {tab === 'projetos' ? (
-        <div className="space-y-6">
+      <div className="space-y-6">
           {/* Horizon filter + Status filter */}
           <div className="flex flex-col gap-3">
             <div className="overflow-x-auto pb-1">
@@ -1856,176 +1862,7 @@ export function ProjectsView() {
               })}
             </div>
           )}
-        </div>
-      ) : (
-        <div className="space-y-6">
-          <div className="overflow-x-auto pb-1">
-            <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
-              {(
-                [
-                  { id: 'todas', label: 'Todas' },
-                  { id: 'aguardando', label: 'Aguardando decisão' },
-                  { id: 'ativo', label: 'Em andamento' },
-                  { id: 'concluido', label: 'Concluídas' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setOppStatusFilter(opt.id)}
-                  className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    oppStatusFilter === opt.id
-                      ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                      : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {opportunities.length === 0 ? (
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-6 py-12 text-center">
-              <Compass
-                className="mx-auto h-6 w-6 text-[var(--muted-soft)]"
-                strokeWidth={1.6}
-                aria-hidden="true"
-              />
-              <p className="mt-3 text-sm text-[var(--muted)]">
-                Nenhuma oportunidade registrada neste filtro.
-              </p>
-              <button
-                type="button"
-                onClick={() => openQuickCapture({ recordType: 'nota', opportunityMeta: {} })}
-                className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Registrar oportunidade
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {opportunities.map((opp) => {
-                const areaNames = opp.areaIds
-                  .map((id) => areaById.get(id))
-                  .filter(Boolean)
-                  .join(' · ');
-                const proj = opp.projectId ? projectById.get(opp.projectId) : null;
-                const meta = opp.opportunityMeta ?? {};
-                const deadline = meta.deadline || opp.dueDate || null;
-
-                return (
-                  <article
-                    key={opp.id}
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6"
-                  >
-                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                      <div className="min-w-0">
-                        <p className="text-xs text-[var(--muted)]">
-                          {opp.status === 'aguardando'
-                            ? 'Aguardando decisão'
-                            : opp.status === 'concluido'
-                              ? 'Decisão concluída'
-                              : 'Em andamento'}
-                          {areaNames ? ` · ${areaNames}` : ''}
-                          {proj ? ` · ${proj.name}` : ''}
-                          {deadline ? (
-                            <>
-                              {' · Prazo '}
-                              <span className="font-mono-tabular">
-                                {formatShortDate(deadline)}
-                              </span>
-                            </>
-                          ) : (
-                            ''
-                          )}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setOpenRecordId(opp.id)}
-                          className="mt-1 text-left font-display text-xl font-semibold text-[var(--foreground)] hover:text-[var(--accent)]"
-                        >
-                          {opp.title}
-                        </button>
-                        {opp.content && (
-                          <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-                            {opp.content}
-                          </p>
-                        )}
-                      </div>
-                      <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                        {formatShortDate(opp.updatedAt)}
-                      </span>
-                    </div>
-
-                    <div className="mt-5 grid grid-cols-1 border-y border-[var(--border)] text-xs sm:grid-cols-2">
-                      <div className="py-3 sm:border-r sm:border-[var(--border)] sm:pr-4">
-                        <p className="font-semibold text-[var(--foreground)]">Benefícios</p>
-                        <p className="mt-1 leading-relaxed text-[var(--muted)]">
-                          {meta.benefits || 'Ainda não detalhados.'}
-                        </p>
-                      </div>
-                      <div className="border-t border-[var(--border)] py-3 sm:border-t-0 sm:pl-4">
-                        <p className="font-semibold text-[var(--foreground)]">
-                          Condições necessárias
-                        </p>
-                        <p className="mt-1 leading-relaxed text-[var(--muted)]">
-                          {meta.conditions || 'Ainda não detalhadas.'}
-                        </p>
-                      </div>
-                      <div className="border-t border-[var(--border)] py-3 sm:border-r sm:pr-4">
-                        <p className="font-semibold text-[var(--foreground)]">
-                          Riscos e limitações
-                        </p>
-                        <p className="mt-1 leading-relaxed text-[var(--muted)]">
-                          {meta.risks || 'Ainda não avaliados.'}
-                        </p>
-                      </div>
-                      <div className="border-t border-[var(--border)] py-3 sm:pl-4">
-                        <p className="font-semibold text-[var(--foreground)]">
-                          Decisão e próximo passo
-                        </p>
-                        <p className="mt-1 leading-relaxed text-[var(--muted)]">
-                          {meta.decision ? `${meta.decision} ` : ''}
-                          {meta.nextStep || (!meta.decision ? 'Definir ao editar.' : '')}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setOpenRecordId(opp.id)}
-                        className="font-medium text-[var(--foreground)] underline-offset-4 hover:underline"
-                      >
-                        Editar análise completa
-                      </button>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleConvertOppToAction(opp)}
-                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                        >
-                          <ListChecks className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          Criar tarefa hoje
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleConvertOppToProject(opp)}
-                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-                        >
-                          <FolderKanban className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          Converter em projeto
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+      </div>
 
       {formOpen && (
         <ProjectFormModal

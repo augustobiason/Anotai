@@ -24,7 +24,6 @@ import type {
   AiTriageSuggestion,
   EpistemicType,
   ExternalRef,
-  OpportunityMeta,
   PrivacyLevel,
   RecordType,
   TagItem,
@@ -100,7 +99,6 @@ export function RecordDetailDrawer() {
   const [tags, setTags] = useState<TagItem[]>([]);
   const [sourceUrl, setSourceUrl] = useState('');
   const [sourceLabel, setSourceLabel] = useState('');
-  const [oppMeta, setOppMeta] = useState<OpportunityMeta>({});
   const [isFlexible, setIsFlexible] = useState(true);
   const [scheduledDate, setScheduledDate] = useState('');
   const [scheduledTime, setScheduledTime] = useState('');
@@ -146,7 +144,6 @@ export function RecordDetailDrawer() {
     setTags(record.tags);
     setSourceUrl(record.sourceUrl);
     setSourceLabel(record.sourceLabel);
-    setOppMeta(record.opportunityMeta ?? {});
     setIsFlexible(record.isFlexible);
     setScheduledDate(record.scheduledDate ?? '');
     setScheduledTime(record.scheduledTime ?? '');
@@ -348,7 +345,6 @@ export function RecordDetailDrawer() {
       (record.recordType === 'entrada' && finalType !== 'entrada'
         ? `Triagem: promovido para ${RECORD_TYPE_LABELS[finalType]}`
         : 'Edição do registro');
-    const keepOpportunity = Boolean(record.opportunityMeta) || record.recordType === 'oportunidade';
 
     await updateRecord(
       record.id,
@@ -365,13 +361,12 @@ export function RecordDetailDrawer() {
         tags,
         sourceUrl,
         sourceLabel,
-        opportunityMeta: keepOpportunity ? oppMeta : undefined,
         isFlexible: isTask ? isFlexible : true,
         scheduledDate: scheduledDate || null,
         scheduledTime: isTask && scheduledTime ? scheduledTime : null,
         startDate: isTask && startDate ? startDate : null,
         endDate: isTask && endDate ? endDate : null,
-        dueDate: keepOpportunity ? oppMeta.deadline || null : record.dueDate ?? null,
+        dueDate: record.dueDate ?? null,
       },
       reason
     );
@@ -962,89 +957,6 @@ export function RecordDetailDrawer() {
                   </div>
                 )}
 
-                {/* Opportunity structured fields */}
-                {(Boolean(record.opportunityMeta) || record.recordType === 'oportunidade') && (
-                  <div className="space-y-3 border-t border-[var(--border)] pt-4">
-                    <p className="text-xs font-medium text-[var(--foreground)]">
-                      Análise da oportunidade
-                    </p>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label htmlFor="opp-benefits" className="mb-1 block text-xs text-[var(--muted)]">
-                          Benefícios
-                        </label>
-                        <textarea
-                          id="opp-benefits"
-                          rows={2}
-                          value={oppMeta.benefits ?? ''}
-                          onChange={(e) => setOppMeta((p) => ({ ...p, benefits: e.target.value }))}
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="opp-cond" className="mb-1 block text-xs text-[var(--muted)]">
-                          Condições necessárias
-                        </label>
-                        <textarea
-                          id="opp-cond"
-                          rows={2}
-                          value={oppMeta.conditions ?? ''}
-                          onChange={(e) => setOppMeta((p) => ({ ...p, conditions: e.target.value }))}
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="opp-risks" className="mb-1 block text-xs text-[var(--muted)]">
-                          Riscos e limitações
-                        </label>
-                        <textarea
-                          id="opp-risks"
-                          rows={2}
-                          value={oppMeta.risks ?? ''}
-                          onChange={(e) => setOppMeta((p) => ({ ...p, risks: e.target.value }))}
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="opp-decision-text" className="mb-1 block text-xs text-[var(--muted)]">
-                          Decisão atual
-                        </label>
-                        <textarea
-                          id="opp-decision-text"
-                          rows={2}
-                          value={oppMeta.decision ?? ''}
-                          onChange={(e) => setOppMeta((p) => ({ ...p, decision: e.target.value }))}
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="opp-next-step" className="mb-1 block text-xs text-[var(--muted)]">
-                          Próximo passo
-                        </label>
-                        <input
-                          id="opp-next-step"
-                          type="text"
-                          value={oppMeta.nextStep ?? ''}
-                          onChange={(e) => setOppMeta((p) => ({ ...p, nextStep: e.target.value }))}
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="opp-deadline" className="mb-1 block text-xs text-[var(--muted)]">
-                          Prazo de resposta (opcional)
-                        </label>
-                        <input
-                          id="opp-deadline"
-                          type="date"
-                          value={oppMeta.deadline ?? ''}
-                          onChange={(e) => setOppMeta((p) => ({ ...p, deadline: e.target.value }))}
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
                 {/* Sources */}
                 <div className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-2">
                   <div>
@@ -1154,7 +1066,7 @@ export function RecordDetailDrawer() {
                 <div>
                   <h3 className="text-sm font-semibold">Registros vinculados</h3>
                   <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    Conecte fontes, pautas, decisões, ideias e oportunidades relacionadas.
+                    Conecte fontes, pautas, decisões e ideias relacionadas.
                   </p>
                   {linkedRecords.length === 0 ? (
                     <p className="mt-4 text-sm text-[var(--muted)]">

@@ -347,34 +347,7 @@ export function generateLocalRadarSignals(params: {
     });
   }
 
-  // 3. Opportunities waiting > 10 days without update
-  const tenDaysMs = 10 * 24 * 60 * 60 * 1000;
-  const staleOpps = visibleActive.filter((r) => {
-    if (r.recordType !== 'oportunidade' || r.status !== 'aguardando') return false;
-    const ts = parseFlexibleDate(r.updatedAt)?.getTime() ?? now.getTime();
-    return now.getTime() - ts >= tenDaysMs;
-  });
-  if (staleOpps.length > 0) {
-    const opp = staleOpps[0];
-    pushIfNew({
-      title: `Reavaliar oportunidade aguardando resposta`,
-      summary: `"${opp.title}" está em análise há mais de 10 dias. Vale registrar uma decisão ou definir o próximo passo.`,
-      justification:
-        'Verificação local pela data de última atualização da oportunidade na matriz de comparação.',
-      category: 'oportunidade',
-      priority: 'media',
-      epistemicType: 'fato',
-      status: 'pendente',
-      origin: 'local',
-      sourceRecordIds: staleOpps.slice(0, 3).map((r) => r.id),
-      areaIds: opp.areaIds.slice(0, 2),
-      projectId: opp.projectId,
-      suggestedRecordType: 'decisao',
-      convertedRecordId: null,
-    });
-  }
-
-  // 4. Active projects missing a concrete nextAction
+  // 3. Active projects missing a concrete nextAction
   for (const proj of projects) {
     if (proj.status !== 'em_desenvolvimento') continue;
     if (!proj.nextAction.trim()) {

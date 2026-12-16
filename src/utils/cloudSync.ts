@@ -5,6 +5,7 @@ import type {
   DashboardBlockColSpan,
   DashboardBlockConfig,
   DashboardBlockId,
+  DashboardBlockMaxItems,
   EncryptedEnvelope,
   ExternalRef,
   FinanceHookConfig,
@@ -29,7 +30,11 @@ import {
   DEFAULT_DASHBOARD_CONFIG,
   DEFAULT_FINANCE_HOOK_CONFIG,
 } from '../types/anotai';
-import { normalizeHabitDaysOfWeek, normalizeRecordType } from './domain';
+import {
+  migrateLegacyOpportunityRecord,
+  normalizeHabitDaysOfWeek,
+  normalizeRecordType,
+} from './domain';
 
 const ALLOWED_AREA_ICONS = new Set<string>(AREA_ICON_KEYS);
 
@@ -227,6 +232,11 @@ function resolveColSpan(id: DashboardBlockId, rawColSpan: unknown): DashboardBlo
   return DEFAULT_DASHBOARD_COL_SPAN.get(id) ?? 2;
 }
 
+function resolveMaxItems(rawMaxItems: unknown): DashboardBlockMaxItems {
+  if (rawMaxItems === 2 || rawMaxItems === 4 || rawMaxItems === 6) return rawMaxItems;
+  return 4;
+}
+
 export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b }));
@@ -234,6 +244,13 @@ export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
 
   const hasExplicitHoje = raw.some(
     (item) => item && typeof item === 'object' && (item as { id?: unknown }).id === 'hoje'
+  );
+  const hasExplicitEntradaOrProjetos = raw.some(
+    (item) =>
+      item &&
+      typeof item === 'object' &&
+      ((item as { id?: unknown }).id === 'entrada' ||
+        (item as { id?: unknown }).id === 'projetos_destaque')
   );
 
   const seen = new Set<DashboardBlockId>();
@@ -243,6 +260,27 @@ export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
     if (!item || typeof item !== 'object') continue;
     const rawId = (item as { id?: unknown }).id;
     if (typeof rawId !== 'string') continue;
+
+    if (rawId === 'oportunidades') continue;
+
+    if (rawId === 'entrada_projetos') {
+      if (hasExplicitEntradaOrProjetos) continue;
+      const legacyVisible = Boolean((item as { visible?: unknown }).visible);
+      if (!seen.has('entrada')) {
+        seen.add('entrada');
+        cleaned.push({ id: 'entrada', visible: legacyVisible, colSpan: 1 });
+      }
+      if (!seen.has('projetos_destaque')) {
+        seen.add('projetos_destaque');
+        cleaned.push({
+          id: 'projetos_destaque',
+          visible: legacyVisible,
+          colSpan: 1,
+          maxItems: resolveMaxItems((item as { maxItems?: unknown }).maxItems),
+        });
+      }
+      continue;
+    }
 
     let id: DashboardBlockId | null = null;
     if (rawId === 'calendario_semana') {
@@ -258,6 +296,9 @@ export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
       id,
       visible: Boolean((item as { visible?: unknown }).visible),
       colSpan: resolveColSpan(id, (item as { colSpan?: unknown }).colSpan),
+      ...(id === 'projetos_destaque'
+        ? { maxItems: resolveMaxItems((item as { maxItems?: unknown }).maxItems) }
+        : {}),
     });
   }
 
@@ -280,7 +321,12 @@ export function areDashboardConfigsEqual(
 ): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
-    if (a[i].id !== b[i].id || a[i].visible !== b[i].visible || a[i].colSpan !== b[i].colSpan) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].visible !== b[i].visible ||
+      a[i].colSpan !== b[i].colSpan ||
+      (a[i].maxItems ?? null) !== (b[i].maxItems ?? null)
+    ) {
       return false;
     }
   }
@@ -314,6 +360,7 @@ export function serializeWorkspaceConfigForCloud(input: {
         id: clampStr(b.id, 40),
         visible: Boolean(b.visible),
         colSpan: b.colSpan === 1 ? 1 : 2,
+        ...(b.id === 'projetos_destaque' ? { maxItems: resolveMaxItems(b.maxItems) } : {}),
       })),
     alertPreferences: {
       enabled: Boolean(alerts.enabled),
@@ -414,9 +461,10 @@ export function serializeRecordForCloud(ownerUid: string, rec: KnowledgeRecord) 
 
 export function deserializeRecordFromCloud(raw: Record<string, unknown>): KnowledgeRecord {
   const isEncrypted = Boolean(raw.isEncrypted && isValidEnvelopeShape(raw.encryptedPayload));
-  return {
+  const rawType = typeof raw.recordType === 'string' ? raw.recordType : 'nota';
+  const base: KnowledgeRecord = {
     id: String(raw.id ?? ''),
-    recordType: normalizeRecordType(raw.recordType as string),
+    recordType: rawType === 'oportunidade' ? 'oportunidade' : normalizeRecordType(rawType),
     title: String(raw.title ?? ''),
     content: String(raw.content ?? ''),
     areaIds: Array.isArray(raw.areaIds) ? raw.areaIds.map(String) : [],
@@ -451,6 +499,7 @@ export function deserializeRecordFromCloud(raw: Record<string, unknown>): Knowle
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
+  return migrateLegacyOpportunityRecord(base).record;
 }
 
 export function serializeAreaForCloud(ownerUid: string, area: LifeArea) {

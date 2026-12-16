@@ -13,8 +13,6 @@ import {
   Eye,
   EyeOff,
   FileAudio,
-  FileText,
-  Flame,
   FolderKanban,
   ImagePlus,
   Inbox,
@@ -29,17 +27,15 @@ import {
   Square,
   Star,
   Tag,
-  Utensils,
   Wallet,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
 import type {
-  DashboardBlockColSpan,
-  DashboardBlockId,
+  DashboardBlockConfig,
+  DashboardBlockMaxItems,
   FinanceQualitativeStatus,
-  ModuleId,
   RecordAttachment,
 } from '../../types/anotai';
 import {
@@ -151,11 +147,11 @@ export function HomeView() {
     toggleHabitLog,
     toggleDashboardBlock,
     toggleDashboardBlockColSpan,
+    setDashboardBlockMaxItems,
     reorderDashboardBlock,
     resetDashboardConfig,
     dismissAlert,
     setActiveModule,
-    openOpportunitiesView,
     openProjectWorkspace,
     openAreaDetail,
     setOpenRecordId,
@@ -196,6 +192,7 @@ export function HomeView() {
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [editingProjectsCard, setEditingProjectsCard] = useState(false);
   const [weekAnchorYmd, setWeekAnchorYmd] = useState<string>(todayYmd);
   const [selectedCalendarYmd, setSelectedCalendarYmd] = useState<string>(todayYmd);
 
@@ -303,18 +300,6 @@ export function HomeView() {
     () =>
       records.filter(
         (r) => r.recordType !== 'entrada' && r.status !== 'arquivado' && r.archivedAt === null
-      ),
-    [records]
-  );
-
-  const waitingOpportunities = useMemo(
-    () =>
-      records.filter(
-        (r) =>
-          (r.recordType === 'oportunidade' || Boolean(r.opportunityMeta)) &&
-          r.status !== 'arquivado' &&
-          r.status !== 'concluido' &&
-          r.archivedAt === null
       ),
     [records]
   );
@@ -594,10 +579,8 @@ export function HomeView() {
     );
   };
 
-  const renderBlock = (
-    id: DashboardBlockId,
-    colSpan: DashboardBlockColSpan
-  ): React.ReactNode => {
+  const renderBlock = (block: DashboardBlockConfig): React.ReactNode => {
+    const { id, colSpan } = block;
     const spanClass = colSpan === 2 ? 'lg:col-span-2' : 'lg:col-span-1';
 
     switch (id) {
@@ -1081,8 +1064,6 @@ export function HomeView() {
                       onClick={() => {
                         if (alert.targetModule === 'projetos' && alert.targetId) {
                           openProjectWorkspace(alert.targetId);
-                        } else if (alert.kind === 'opportunity') {
-                          openOpportunitiesView();
                         } else {
                           setActiveModule(alert.targetModule);
                         }
@@ -1663,80 +1644,97 @@ export function HomeView() {
         );
       }
 
-      case 'entrada_projetos':
+      case 'entrada':
         return (
-          <div
+          <section
             key={id}
-            className={`${spanClass} grid grid-cols-1 gap-6 ${
-              colSpan === 2 ? 'lg:grid-cols-12' : ''
-            }`}
+            {...getCardNavProps(
+              () => setActiveModule('entrada'),
+              'Entrada recente — abrir Entrada'
+            )}
+            className={`${spanClass} ${CLICKABLE_SECTION_CLASS} flex h-full flex-col`}
           >
-            {/* Entrada Recente */}
-            <section
-              {...getCardNavProps(
-                () => setActiveModule('entrada'),
-                'Entrada recente — abrir Entrada'
-              )}
-              className={`${colSpan === 2 ? 'lg:col-span-5' : ''} ${CLICKABLE_SECTION_CLASS}`}
-            >
-              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-                <h2 className="font-display text-xl font-semibold">Entrada recente</h2>
+            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
+              <h2 className="font-display text-xl font-semibold">Entrada recente</h2>
+              <button
+                type="button"
+                onClick={() => setActiveModule('entrada')}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Abrir tudo
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {inboxItems.length === 0 ? (
+              <p className="py-8 text-sm text-[var(--muted)]">
+                Caixa de entrada limpa. Use o campo de captura sempre que surgir uma nova ideia ou
+                referência.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--border)]">
+                {inboxItems.slice(0, 5).map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => setOpenRecordId(item.id)}
+                      className="group flex w-full flex-col gap-1 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/60 sm:-mx-2 sm:rounded-lg sm:px-2"
+                    >
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                          {item.title}
+                        </span>
+                        <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                          {item.attachments.length > 0
+                            ? `${item.attachments.length} anexo${item.attachments.length > 1 ? 's' : ''} · `
+                            : ''}
+                          {formatShortDate(item.createdAt)}
+                        </span>
+                      </div>
+                      {item.content && item.content !== item.title && (
+                        <p className="line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
+                          {item.content}
+                        </p>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+
+      case 'projetos_destaque': {
+        const maxItems: DashboardBlockMaxItems =
+          block.maxItems === 2 || block.maxItems === 4 || block.maxItems === 6
+            ? block.maxItems
+            : 4;
+        const displayedProjects = featuredProjects.slice(0, maxItems);
+        return (
+          <section
+            key={id}
+            {...getCardNavProps(
+              () => setActiveModule('projetos'),
+              'Projetos em destaque — abrir Projetos'
+            )}
+            className={`${spanClass} ${CLICKABLE_SECTION_CLASS} flex h-full flex-col`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+              <h2 className="font-display text-xl font-semibold">Projetos em destaque</h2>
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setActiveModule('entrada')}
-                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+                  onClick={() => setEditingProjectsCard((v) => !v)}
+                  aria-expanded={editingProjectsCard}
+                  aria-label="Editar card Projetos em destaque"
+                  title="Configurar card (largura e quantidade)"
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                    editingProjectsCard
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                  }`}
                 >
-                  Abrir tudo
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
                 </button>
-              </div>
-              {inboxItems.length === 0 ? (
-                <p className="py-8 text-sm text-[var(--muted)]">
-                  Caixa de entrada limpa. Use o campo de captura sempre que surgir uma nova ideia ou
-                  referência.
-                </p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)]">
-                  {inboxItems.slice(0, 5).map((item) => (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => setOpenRecordId(item.id)}
-                        className="group flex w-full flex-col gap-1 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/60 sm:-mx-2 sm:rounded-lg sm:px-2"
-                      >
-                        <div className="flex items-baseline justify-between gap-3">
-                          <span className="text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                            {item.title}
-                          </span>
-                          <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                            {item.attachments.length > 0
-                              ? `${item.attachments.length} anexo${item.attachments.length > 1 ? 's' : ''} · `
-                              : ''}
-                            {formatShortDate(item.createdAt)}
-                          </span>
-                        </div>
-                        {item.content && item.content !== item.title && (
-                          <p className="line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
-                            {item.content}
-                          </p>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            {/* Projetos em destaque */}
-            <section
-              {...getCardNavProps(
-                () => setActiveModule('projetos'),
-                'Projetos em destaque — abrir Projetos'
-              )}
-              className={`${colSpan === 2 ? 'lg:col-span-7' : ''} ${CLICKABLE_SECTION_CLASS}`}
-            >
-              <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-                <h2 className="font-display text-xl font-semibold">Projetos em destaque</h2>
                 <button
                   type="button"
                   onClick={() => setActiveModule('projetos')}
@@ -1746,33 +1744,88 @@ export function HomeView() {
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
-              {featuredProjects.length === 0 ? (
-                <p className="py-8 text-sm text-[var(--muted)]">
-                  Nenhum projeto em destaque ainda. Crie um projeto em Projetos para acompanhar sua
-                  próxima tarefa aqui.
-                </p>
-              ) : (
-                <div className="mt-4 space-y-3">
-                  {featuredProjects.map((proj) => {
-                    const count = records.filter(
-                      (r) =>
-                        r.projectId === proj.id &&
-                        r.status !== 'arquivado' &&
-                        r.archivedAt === null
-                    ).length;
-                    const taskProg = computeProjectTaskProgress(proj.id, records);
-                    const overallProg = computeProjectOverallProgress(proj, records, milestones);
-                    const nextTask = getNextPendingProjectTask(proj.id, records);
-                    const horizon = resolveProjectHorizon(proj);
-                    return (
+            </div>
+
+            {editingProjectsCard && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]/70 px-3 py-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[var(--muted)]">Projetos exibidos:</span>
+                  <div
+                    role="group"
+                    aria-label="Quantidade de projetos exibidos"
+                    className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5"
+                  >
+                    {([2, 4, 6] as const).map((count) => (
                       <button
-                        key={proj.id}
+                        key={count}
                         type="button"
-                        onClick={() => openProjectWorkspace(proj.id)}
-                        className="group block w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] sm:p-5"
+                        onClick={() =>
+                          void setDashboardBlockMaxItems('projetos_destaque', count)
+                        }
+                        aria-pressed={maxItems === count}
+                        className={`font-mono-tabular min-h-[26px] min-w-[28px] rounded px-2 text-xs font-medium transition-colors ${
+                          maxItems === count
+                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                            : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                        }`}
                       >
+                        {count}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void toggleDashboardBlockColSpan('projetos_destaque')}
+                  className="font-mono-tabular inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                >
+                  {colSpan === 1 ? (
+                    <>
+                      <Columns2 className="h-3.5 w-3.5 text-[var(--muted)]" />
+                      <span>1/2</span>
+                    </>
+                  ) : (
+                    <>
+                      <RectangleHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>1/1</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {displayedProjects.length === 0 ? (
+              <p className="py-8 text-sm text-[var(--muted)]">
+                Nenhum projeto em destaque ainda. Crie um projeto em Projetos para acompanhar sua
+                próxima tarefa aqui.
+              </p>
+            ) : (
+              <div
+                className={`mt-4 grid grid-cols-1 gap-3 ${
+                  colSpan === 2 ? 'md:grid-cols-2' : ''
+                }`}
+              >
+                {displayedProjects.map((proj) => {
+                  const count = records.filter(
+                    (r) =>
+                      r.projectId === proj.id &&
+                      r.status !== 'arquivado' &&
+                      r.archivedAt === null
+                  ).length;
+                  const taskProg = computeProjectTaskProgress(proj.id, records);
+                  const overallProg = computeProjectOverallProgress(proj, records, milestones);
+                  const nextTask = getNextPendingProjectTask(proj.id, records);
+                  const horizon = resolveProjectHorizon(proj);
+                  return (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      onClick={() => openProjectWorkspace(proj.id)}
+                      className="group flex w-full flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] sm:p-5"
+                    >
+                      <div>
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
                             {proj.isFavorite && (
                               <Star
                                 className="h-3.5 w-3.5 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
@@ -1780,7 +1833,7 @@ export function HomeView() {
                                 aria-hidden="true"
                               />
                             )}
-                            <h3 className="font-display text-lg font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                            <h3 className="truncate font-display text-lg font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
                               {proj.name}
                             </h3>
                           </span>
@@ -1792,27 +1845,28 @@ export function HomeView() {
                         <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
                           {proj.purpose}
                         </p>
-                        <div className="mt-3 flex items-baseline justify-between gap-4 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
-                          <span className="min-w-0 flex-1 truncate">
-                            <strong className="font-medium text-[var(--foreground)]">
-                              Próxima tarefa:
-                            </strong>{' '}
-                            {nextTask ? nextTask.title : 'Nenhuma tarefa pendente'}
-                          </span>
-                          <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
-                            {overallProg.percent}% ·{' '}
-                            {taskProg.total > 0 ? `${taskProg.completed}/${taskProg.total} tarefas · ` : ''}
-                            {count} {count === 1 ? 'registro' : 'registros'}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </div>
+                      </div>
+                      <div className="mt-3 flex items-baseline justify-between gap-4 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
+                        <span className="min-w-0 flex-1 truncate">
+                          <strong className="font-medium text-[var(--foreground)]">
+                            Próxima tarefa:
+                          </strong>{' '}
+                          {nextTask ? nextTask.title : 'Nenhuma tarefa pendente'}
+                        </span>
+                        <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
+                          {overallProg.percent}% ·{' '}
+                          {taskProg.total > 0 ? `${taskProg.completed}/${taskProg.total} tarefas · ` : ''}
+                          {count} {count === 1 ? 'registro' : 'registros'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         );
+      }
 
       case 'objetivos':
         return (
@@ -1884,63 +1938,6 @@ export function HomeView() {
                   );
                 })}
               </div>
-            )}
-          </section>
-        );
-
-      case 'oportunidades':
-        return (
-          <section
-            key={id}
-            {...getCardNavProps(
-              openOpportunitiesView,
-              'Oportunidades em análise — abrir Oportunidades'
-            )}
-            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
-          >
-            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Oportunidades em análise</h2>
-              <button
-                type="button"
-                onClick={openOpportunitiesView}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Comparar todas
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {waitingOpportunities.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--muted)]">
-                Nenhuma oportunidade aguardando análise.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[var(--border)]">
-                {waitingOpportunities.slice(0, 4).map((opp) => (
-                  <li key={opp.id}>
-                    <button
-                      type="button"
-                      onClick={() => setOpenRecordId(opp.id)}
-                      className="group flex w-full items-baseline justify-between gap-4 py-3.5 text-left"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                          {opp.title}
-                        </p>
-                        <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
-                          {opp.opportunityMeta?.decision ||
-                            opp.opportunityMeta?.nextStep ||
-                            'Aguardando avaliação'}
-                        </p>
-                      </div>
-                      <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                        {opp.opportunityMeta?.deadline
-                          ? formatShortDate(opp.opportunityMeta.deadline)
-                          : formatShortDate(opp.updatedAt)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
             )}
           </section>
         );
@@ -2104,94 +2101,6 @@ export function HomeView() {
         </button>
       </header>
 
-      {/* Em destaque strip (syncs custom pins + Starred favorites across the app) */}
-      {resolvedFeatured.length > 0 && (
-        <section
-          aria-label="Em destaque"
-          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 sm:px-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
-            <div className="flex items-center gap-2">
-              <Star
-                className="h-3.5 w-3.5 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
-                Em destaque
-              </h2>
-            </div>
-            <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
-              {resolvedFeatured.length}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {resolvedFeatured.map((entry) => {
-              const handleOpenFeatured = () => {
-                if (entry.kind === 'project') {
-                  openProjectWorkspace(entry.id);
-                } else if (entry.kind === 'area') {
-                  openAreaDetail(entry.id);
-                } else if (entry.kind === 'habit') {
-                  setActiveModule('rotina');
-                } else if (entry.kind === 'record') {
-                  setOpenRecordId(entry.id);
-                } else {
-                  setActiveModule(entry.id as ModuleId);
-                }
-              };
-              return (
-                <button
-                  key={entry.key}
-                  type="button"
-                  onClick={handleOpenFeatured}
-                  className="group flex min-h-[46px] items-center justify-between gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    {entry.kind === 'area' ? (
-                      <AreaIcon
-                        icon={entry.areaIcon ?? 'compass'}
-                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
-                      />
-                    ) : entry.kind === 'habit' ? (
-                      <Flame className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-                    ) : entry.kind === 'record' ? (
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-                    ) : entry.kind === 'module' ? (
-                      entry.id === 'alimentacao' ? (
-                        <Utensils className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-                      ) : (
-                        <Wallet className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-                      )
-                    ) : (
-                      <FolderKanban
-                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
-                        strokeWidth={1.75}
-                      />
-                    )}
-                    <span className="min-w-0">
-                      <span className="block truncate text-xs font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                        {entry.label}
-                      </span>
-                      <span className="block truncate text-[10px] text-[var(--muted)]">
-                        {entry.meta}
-                      </span>
-                    </span>
-                  </span>
-                  {entry.isStarred && (
-                    <Star
-                      className="h-3 w-3 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
       {visibleBlocks.length === 0 ? (
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center">
           <p className="text-sm text-[var(--muted)]">Todos os blocos do painel estão ocultos.</p>
@@ -2205,7 +2114,7 @@ export function HomeView() {
         </div>
       ) : (
         <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
-          {visibleBlocks.map((b) => renderBlock(b.id, b.colSpan))}
+          {visibleBlocks.map((b) => renderBlock(b))}
         </div>
       )}
 
@@ -2264,7 +2173,36 @@ export function HomeView() {
                       </p>
                       <p className="mt-0.5 text-[var(--muted)]">{info.description}</p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1">
+                      {block.id === 'projetos_destaque' && (
+                        <div
+                          role="group"
+                          aria-label="Quantidade de projetos exibidos"
+                          title="Quantidade de projetos exibidos"
+                          className="inline-flex h-8 items-center rounded-md border border-[var(--border)] bg-[var(--background)] p-0.5"
+                        >
+                          {([2, 4, 6] as const).map((count) => {
+                            const activeCount = (block.maxItems ?? 4) === count;
+                            return (
+                              <button
+                                key={count}
+                                type="button"
+                                onClick={() =>
+                                  void setDashboardBlockMaxItems(block.id, count)
+                                }
+                                aria-pressed={activeCount}
+                                className={`font-mono-tabular flex h-6 min-w-[24px] items-center justify-center rounded px-1.5 text-[11px] font-medium transition-colors ${
+                                  activeCount
+                                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                                }`}
+                              >
+                                {count}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => void toggleDashboardBlockColSpan(block.id)}

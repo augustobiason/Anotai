@@ -97,7 +97,7 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     body: 'Ao criar ou editar uma área, use a busca ou as categorias do seletor de ícones para identificá-la rapidamente no painel e na lista de destaques.',
   },
 
-  // Projetos (unificados com Horizontes e Oportunidades)
+  // Projetos (unificados com Horizontes)
   {
     id: 'projetos-horizontes',
     module: 'projetos',
@@ -111,13 +111,6 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     kind: 'dica',
     title: 'Defina sempre uma próxima ação concreta',
     body: 'Mesmo em projetos complexos com várias frentes, manter uma próxima ação clara evita a sensação de travamento quando você volta ao projeto dias depois.',
-  },
-  {
-    id: 'projetos-oportunidades',
-    module: 'projetos',
-    kind: 'atencao',
-    title: 'Separe oportunidades de compromissos',
-    body: 'Convites, propostas e editais podem ficar na aba Oportunidades com benefícios, riscos e prazo, antes de virarem projetos que consomem sua rotina.',
   },
 
   // Tarefas e hábitos

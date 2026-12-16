@@ -190,7 +190,6 @@ export function QuickCaptureModal() {
       Boolean(
         captureDefaults?.projectId ||
           captureDefaults?.areaIds?.length ||
-          captureDefaults?.opportunityMeta ||
           (normalizedDefaultType !== 'entrada' && normalizedDefaultType !== 'tarefa')
       )
     );
@@ -430,7 +429,6 @@ export function QuickCaptureModal() {
       sourceUrl: resolvedUrl,
       sourceLabel,
       attachments,
-      opportunityMeta: captureDefaults?.opportunityMeta,
       isFlexible: finalFlexible,
       scheduledDate: finalScheduledDate,
       scheduledTime: finalTime,

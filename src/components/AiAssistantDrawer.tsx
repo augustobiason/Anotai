@@ -57,7 +57,7 @@ interface AssistantMessage {
 const STARTER_PROMPTS = [
   'Resumir prioridades e pendências atuais',
   'Revisar registros e decisões dos projetos ativos',
-  'Comparar oportunidades em análise',
+  'Mapear próximos passos e conexões entre notas',
 ];
 
 export function AiAssistantDrawer() {
@@ -884,7 +884,7 @@ export function AiAssistantDrawer() {
                     void submitQuestion(prompt);
                   }
                 }}
-                placeholder="Pergunte sobre seus projetos, pautas, oportunidades ou notas... (Ctrl+Enter)"
+                placeholder="Pergunte sobre seus projetos, pautas ou notas... (Ctrl+Enter)"
                 className="min-h-[54px] max-h-36 flex-1 resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none"
               />
               <button

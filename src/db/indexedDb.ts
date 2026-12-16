@@ -31,7 +31,11 @@ import {
 } from '../types/anotai';
 import { loadSandboxSeedData } from '../data/seed';
 import { normalizeDashboardConfig } from '../utils/cloudSync';
-import { migrateObjectivesToProjects, normalizeRecordType } from '../utils/domain';
+import {
+  migrateLegacyOpportunityRecords,
+  migrateObjectivesToProjects,
+  normalizeRecordType,
+} from '../utils/domain';
 import { createId } from '../utils/format';
 import {
   buildUserIndexedDbName,
@@ -525,7 +529,10 @@ export const localRepo = {
       const normalizedRecords = records
         .map((r) => ({
           ...r,
-          recordType: normalizeRecordType(r.recordType),
+          recordType:
+            r.recordType === 'oportunidade'
+              ? ('oportunidade' as const)
+              : normalizeRecordType(r.recordType),
           objectiveId: r.objectiveId ?? null,
           startDate: r.startDate ?? null,
           endDate: r.endDate ?? null,
@@ -604,6 +611,27 @@ export const localRepo = {
           putManyInStore(db, 'finance_snapshots', migration.updatedFinanceSnapshots),
           replaceStore(db, 'objectives', []),
           extraQueue.length > 0 ? putManyInStore(db, 'sync_queue', extraQueue) : Promise.resolve(),
+        ]);
+      }
+
+      const oppMigration = migrateLegacyOpportunityRecords(finalRecords);
+      if (oppMigration.changed) {
+        finalRecords = oppMigration.records;
+        const nowIso = new Date().toISOString();
+        const oppQueue: SyncQueueItem[] = oppMigration.updatedRecords.map((r) => ({
+          id: createId('sq'),
+          entityType: 'record' as const,
+          entityId: r.id,
+          operation: 'update' as const,
+          baseVersion: r.version,
+          queuedAt: nowIso,
+          deviceId,
+          summary: `Registro migrado para nota (#oportunidade): ${r.title}`,
+        }));
+        finalQueue = [...finalQueue, ...oppQueue];
+        await Promise.all([
+          putManyInStore(db, 'records', oppMigration.updatedRecords),
+          oppQueue.length > 0 ? putManyInStore(db, 'sync_queue', oppQueue) : Promise.resolve(),
         ]);
       }
 

@@ -1059,13 +1059,6 @@ export function ReviewsView({ embedded = false }: { embedded?: boolean } = {}) {
               {liveMetrics.decisionsLogged === 1 ? 'decisão' : 'decisões'}
               {' · '}
               <span className="font-mono-tabular font-medium text-[var(--foreground)]">
-                {liveMetrics.opportunitiesOpen}
-              </span>{' '}
-              {liveMetrics.opportunitiesOpen === 1
-                ? 'oportunidade em aberto'
-                : 'oportunidades em aberto'}
-              {' · '}
-              <span className="font-mono-tabular font-medium text-[var(--foreground)]">
                 {liveMetrics.radarResolvedCount}
               </span>{' '}
               do Radar tratadas ({liveMetrics.radarPendingNow} pendentes)

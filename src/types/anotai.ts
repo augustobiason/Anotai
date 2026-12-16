@@ -433,18 +433,20 @@ export type DashboardBlockId =
   | 'resumo'
   | 'alertas'
   | 'financas'
-  | 'entrada_projetos'
+  | 'entrada'
+  | 'projetos_destaque'
   | 'objetivos'
-  | 'oportunidades'
   | 'biblioteca'
   | 'areas';
 
 export type DashboardBlockColSpan = 1 | 2;
+export type DashboardBlockMaxItems = 2 | 4 | 6;
 
 export interface DashboardBlockConfig {
   id: DashboardBlockId;
   visible: boolean;
   colSpan: DashboardBlockColSpan;
+  maxItems?: DashboardBlockMaxItems;
 }
 
 export interface AlertPreferences {
@@ -577,7 +579,7 @@ export const RADAR_CATEGORY_LABELS: Record<RadarCategory, string> = {
   conexao: 'Conexão entre notas',
   lacuna: 'Lacuna em projeto',
   pauta: 'Pauta editorial',
-  oportunidade: 'Oportunidade',
+  oportunidade: 'Pauta estratégica',
   manutencao: 'Manutenção de base',
   proximo_passo: 'Próximo passo',
 };
@@ -599,7 +601,7 @@ export interface AiFactCitation {
 }
 
 export interface AiDraftAction {
-  kind: 'nota' | 'tarefa' | 'acao' | 'decisao' | 'oportunidade' | 'ideia';
+  kind: 'nota' | 'tarefa' | 'acao' | 'decisao' | 'ideia';
   title: string;
   content: string;
   areaId: string | null;
@@ -876,17 +878,17 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     title: 'Resumo financeiro',
     description: 'Indicador consolidado do mês vindo do Painel Financeiro.',
   },
-  entrada_projetos: {
-    title: 'Entrada e projetos em destaque',
-    description: 'Últimas capturas ao lado dos projetos prioritários.',
+  entrada: {
+    title: 'Entrada recente',
+    description: 'Últimas capturas aguardando triagem ou leitura.',
+  },
+  projetos_destaque: {
+    title: 'Projetos em destaque',
+    description: 'Projetos prioritários com próxima tarefa e andamento.',
   },
   objetivos: {
     title: 'Projetos por horizonte',
     description: 'Andamento e prazos dos projetos unificados por horizonte.',
-  },
-  oportunidades: {
-    title: 'Oportunidades em análise',
-    description: 'Propostas e convites aguardando decisão.',
   },
   biblioteca: {
     title: 'Atualizados na Biblioteca',
@@ -904,10 +906,10 @@ export const DEFAULT_DASHBOARD_CONFIG: DashboardBlockConfig[] = [
   { id: 'hoje', visible: true, colSpan: 2 },
   { id: 'financas', visible: true, colSpan: 1 },
   { id: 'alertas', visible: true, colSpan: 1 },
-  { id: 'entrada_projetos', visible: true, colSpan: 2 },
+  { id: 'entrada', visible: true, colSpan: 1 },
+  { id: 'projetos_destaque', visible: true, colSpan: 1, maxItems: 4 },
   { id: 'objetivos', visible: true, colSpan: 1 },
   { id: 'biblioteca', visible: true, colSpan: 1 },
-  { id: 'oportunidades', visible: false, colSpan: 1 },
   { id: 'areas', visible: true, colSpan: 2 },
 ];
 

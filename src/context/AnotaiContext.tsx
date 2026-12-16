@@ -15,6 +15,7 @@ import type {
   AutoRule,
   DashboardBlockConfig,
   DashboardBlockId,
+  DashboardBlockMaxItems,
   EncryptedEnvelope,
   EpistemicType,
   ExternalRef,
@@ -29,7 +30,6 @@ import type {
   MonthlyFinanceSnapshot,
   Objective,
   ObjectiveHorizon,
-  OpportunityMeta,
   PeriodicReview,
   PrivacyLevel,
   Project,
@@ -60,6 +60,8 @@ import {
   applyVersionRestore,
   createVersionSnapshot,
   deriveTitleFromCapture,
+  migrateLegacyOpportunityRecord,
+  migrateLegacyOpportunityRecords,
   migrateObjectivesToProjects,
   normalizeHabitDaysOfWeek,
   normalizeRecordType,
@@ -272,7 +274,6 @@ export interface CreateRecordInput {
   sourceLabel?: string;
   attachments?: RecordAttachment[];
   linkedRecordIds?: string[];
-  opportunityMeta?: OpportunityMeta;
   isFlexible?: boolean;
   scheduledDate?: string | null;
   scheduledTime?: string | null;
@@ -299,7 +300,6 @@ export interface UpdateRecordPatch {
   sourceLabel?: string;
   attachments?: RecordAttachment[];
   linkedRecordIds?: string[];
-  opportunityMeta?: OpportunityMeta;
   isFlexible?: boolean;
   scheduledDate?: string | null;
   scheduledTime?: string | null;
@@ -365,7 +365,6 @@ export interface QuickCaptureDefaults {
   objectiveId?: string | null;
   frontName?: string | null;
   epistemicType?: EpistemicType;
-  opportunityMeta?: OpportunityMeta;
   isFlexible?: boolean;
   scheduledDate?: string | null;
   startDate?: string | null;
@@ -382,9 +381,6 @@ interface AnotaiContextValue {
   setAcervoTab: (tab: 'biblioteca' | 'areas') => void;
   reviewsRadarTab: 'revisoes' | 'radar';
   setReviewsRadarTab: (tab: 'revisoes' | 'radar') => void;
-  projectsInitialTab: 'projetos' | 'oportunidades';
-  setProjectsInitialTab: (tab: 'projetos' | 'oportunidades') => void;
-  openOpportunitiesView: () => void;
   integrationsTab: IntegrationsTabId;
   setIntegrationsTab: (tab: IntegrationsTabId) => void;
   openIntegrations: (tab?: IntegrationsTabId) => void;
@@ -564,6 +560,10 @@ interface AnotaiContextValue {
   deleteRule: (id: string) => Promise<void>;
   toggleDashboardBlock: (id: DashboardBlockId) => Promise<void>;
   toggleDashboardBlockColSpan: (id: DashboardBlockId) => Promise<void>;
+  setDashboardBlockMaxItems: (
+    id: DashboardBlockId,
+    maxItems: DashboardBlockMaxItems
+  ) => Promise<void>;
   reorderDashboardBlock: (id: DashboardBlockId, direction: 'up' | 'down') => Promise<void>;
   resetDashboardConfig: () => Promise<void>;
   updateAlertPreferences: (patch: Partial<AlertPreferences>) => Promise<void>;
@@ -622,9 +622,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [activeModule, setActiveModuleState] = useState<ModuleId>('inicio');
   const [acervoTab, setAcervoTab] = useState<'biblioteca' | 'areas'>('biblioteca');
   const [reviewsRadarTab, setReviewsRadarTab] = useState<'revisoes' | 'radar'>('revisoes');
-  const [projectsInitialTab, setProjectsInitialTab] = useState<'projetos' | 'oportunidades'>(
-    'projetos'
-  );
   const [integrationsTab, setIntegrationsTab] = useState<IntegrationsTabId>('calendar');
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -1180,7 +1177,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         Promise.all(conflicts.map((c) => hydrateConflictFromStorage(c, dek))),
       ]);
 
-      setRecords(decryptedRecords.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      const migrated = migrateLegacyOpportunityRecords(decryptedRecords).records;
+      setRecords(migrated.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
       setVersions(hydratedVersions);
       setConflicts(hydratedConflicts);
     },
@@ -1613,7 +1611,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       if (target !== 'acervo') setSelectedAreaId(null);
       if (target !== 'projetos') {
         setSelectedProjectId(null);
-        setProjectsInitialTab('projetos');
       }
     },
     [userProfile]
@@ -1621,22 +1618,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const setActiveModule = useCallback(
     (module: ModuleId) => {
-      if (module === 'projetos' || module === 'objetivos') {
-        setProjectsInitialTab('projetos');
-      }
       navigateToModule(module);
     },
     [navigateToModule]
   );
-
-  const openOpportunitiesView = useCallback(() => {
-    if (userProfile && !canAccessModule(userProfile, 'projetos')) {
-      navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
-      return;
-    }
-    setProjectsInitialTab('oportunidades');
-    navigateToModule('projetos');
-  }, [userProfile, navigateToModule]);
 
   const openIntegrations = useCallback(
     (tab: IntegrationsTabId = 'calendar') => {
@@ -1712,11 +1697,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         projectId: input.projectId ?? null,
         objectiveId: input.objectiveId ?? null,
         frontName: input.frontName ?? null,
-        status:
-          input.status ??
-          (rawRecordType === 'oportunidade' || Boolean(input.opportunityMeta)
-            ? 'aguardando'
-            : 'ativo'),
+        status: input.status ?? 'ativo',
         epistemicType: input.epistemicType ?? 'nao_definido',
         privacyLevel,
         tags: input.tags ?? [],
@@ -1726,7 +1707,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         linkedRecordIds: input.linkedRecordIds
           ? Array.from(new Set(input.linkedRecordIds))
           : [],
-        opportunityMeta: input.opportunityMeta,
         isFlexible: input.isFlexible ?? rawRecordType !== 'compromisso',
         scheduledDate,
         scheduledTime: input.scheduledTime ?? null,
@@ -3462,6 +3442,22 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     [dashboardConfig]
   );
 
+  const setDashboardBlockMaxItems = useCallback(
+    async (id: DashboardBlockId, maxItems: DashboardBlockMaxItems): Promise<void> => {
+      const next = dashboardConfig.map((b) =>
+        b.id === id ? { ...b, maxItems } : b
+      );
+      const nowIso = new Date().toISOString();
+      setDashboardConfig(next);
+      setDashboardConfigUpdatedAt(nowIso);
+      await Promise.all([
+        localRepo.saveDashboardConfig(next),
+        localRepo.saveDashboardConfigUpdatedAt(nowIso),
+      ]);
+    },
+    [dashboardConfig]
+  );
+
   const reorderDashboardBlock = useCallback(
     async (id: DashboardBlockId, direction: 'up' | 'down'): Promise<void> => {
       const next = [...dashboardConfig];
@@ -3637,17 +3633,21 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const activeDek = sameVault ? vaultDekRef.current : null;
       const [hydratedRecords, hydratedVersions] = await Promise.all([
         Promise.all(
-          payload.records.map((r) =>
-            hydrateRecordFromStorage(
+          payload.records.map(async (r) => {
+            const hydrated = await hydrateRecordFromStorage(
               {
                 ...r,
-                recordType: normalizeRecordType(r.recordType),
+                recordType:
+                  r.recordType === 'oportunidade'
+                    ? ('oportunidade' as const)
+                    : normalizeRecordType(r.recordType),
                 startDate: r.startDate ?? null,
                 endDate: r.endDate ?? null,
               },
               activeDek
-            )
-          )
+            );
+            return migrateLegacyOpportunityRecord(hydrated).record;
+          })
         ),
         Promise.all(
           (Array.isArray(payload.versions) ? payload.versions : []).map((v) =>
@@ -3746,17 +3746,21 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const isCloudSync = Boolean(cloudContext?.isCloudSync);
 
       const hydratedIncoming = await Promise.all(
-        payload.records.map((r) =>
-          hydrateRecordFromStorage(
+        payload.records.map(async (r) => {
+          const hydrated = await hydrateRecordFromStorage(
             {
               ...r,
-              recordType: normalizeRecordType(r.recordType),
+              recordType:
+                r.recordType === 'oportunidade'
+                  ? ('oportunidade' as const)
+                  : normalizeRecordType(r.recordType),
               startDate: r.startDate ?? null,
               endDate: r.endDate ?? null,
             },
             dek
-          )
-        )
+          );
+          return migrateLegacyOpportunityRecord(hydrated).record;
+        })
       );
 
       const dirtyRecordIds = new Set<string>();
@@ -4498,9 +4502,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setAcervoTab,
       reviewsRadarTab,
       setReviewsRadarTab,
-      projectsInitialTab,
-      setProjectsInitialTab,
-      openOpportunitiesView,
       integrationsTab,
       setIntegrationsTab,
       openIntegrations,
@@ -4647,6 +4648,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       deleteRule,
       toggleDashboardBlock,
       toggleDashboardBlockColSpan,
+      setDashboardBlockMaxItems,
       reorderDashboardBlock,
       resetDashboardConfig,
       updateAlertPreferences,
@@ -4668,8 +4670,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setActiveModule,
       acervoTab,
       reviewsRadarTab,
-      projectsInitialTab,
-      openOpportunitiesView,
       integrationsTab,
       openIntegrations,
       selectedAreaId,
@@ -4808,6 +4808,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       deleteRule,
       toggleDashboardBlock,
       toggleDashboardBlockColSpan,
+      setDashboardBlockMaxItems,
       reorderDashboardBlock,
       resetDashboardConfig,
       updateAlertPreferences,

@@ -212,9 +212,6 @@ export function computeReviewMetrics(input: ComputeReviewMetricsInput): ReviewMe
     if (rec.recordType === 'entrada' && !isArchived) {
       inboxPendingNow += 1;
     }
-    if ((rec.recordType === 'oportunidade' || Boolean(rec.opportunityMeta)) && !isArchived && rec.status !== 'concluido') {
-      opportunitiesOpen += 1;
-    }
     if (inRange(createdYmd, startDate, endDate)) {
       createdRecords += 1;
       if (rec.recordType === 'entrada') inboxCreated += 1;

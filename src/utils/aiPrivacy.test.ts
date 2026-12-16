@@ -173,7 +173,7 @@ test('generateLocalRadarSignals detects signals, skips Sensível records, and de
   });
 
   assert.ok(firstRun.some((s) => s.title.includes('Classificar natureza editorial')));
-  assert.ok(firstRun.some((s) => s.title.includes('oportunidade aguardando')));
+  assert.equal(firstRun.some((s) => s.category === 'oportunidade'), false);
   assert.ok(firstRun.some((s) => s.title.includes('Definir próxima ação')));
   assert.ok(firstRun.some((s) => s.title.includes('triagem')));
   assert.equal(
