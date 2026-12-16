@@ -13,11 +13,9 @@ import {
   FolderKanban,
   Home,
   Inbox,
-  Lightbulb,
   Lock,
   LogOut,
   Menu,
-  MessageSquareText,
   Moon,
   Pencil,
   Plug,
@@ -55,6 +53,9 @@ import { AreaIcon } from './AreaIcon';
 import { ContextualTipsPopup } from './ContextualTipsPopup';
 import { FeaturedEditorModal } from './FeaturedEditorModal';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SidebarUserFooter } from './shell/SidebarUserFooter';
+import { UnifiedHeader, type SyncChipInfo } from './shell/UnifiedHeader';
+import { useSidebarCollapsed } from './shell/useSidebarCollapsed';
 
 interface NavItem {
   id: ModuleId;
@@ -189,6 +190,7 @@ export function Layout({ children }: LayoutProps) {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [featuredEditorOpen, setFeaturedEditorOpen] = useState(false);
+  const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
   const [directionOpen, setDirectionOpen] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(SIDEBAR_DIRECTION_OPEN_KEY);
@@ -491,82 +493,84 @@ export function Layout({ children }: LayoutProps) {
   const showSyncIndicator =
     firebaseConfigured && !isTestMode && Boolean(user) && userProfile?.role === 'admin';
 
-  const syncChipMeta = (() => {
+  const syncChip: SyncChipInfo = (() => {
+    const disabled = syncing || !isOnline;
+    const onClick = () => void syncNow();
     if (!isOnline) {
       return {
-        className: 'syncchip offline',
+        visible: showSyncIndicator,
+        state: 'offline',
         label: 'Offline',
         shortLabel: 'Offline',
         title: 'Sem conexão com a internet. Alterações seguem salvas localmente.',
-        icon: 'offline' as const,
+        disabled,
+        onClick,
       };
     }
     if (syncing) {
       return {
-        className: 'syncchip syncing',
+        visible: showSyncIndicator,
+        state: 'syncing',
         label: 'Sincronizando...',
         shortLabel: 'Sync...',
         title: 'Sincronizando alterações com a nuvem...',
-        icon: 'syncing' as const,
+        disabled,
+        onClick,
       };
     }
     if (syncError) {
       return {
-        className: 'syncchip error',
+        visible: showSyncIndicator,
+        state: 'error',
         label: 'Erro de sync',
         shortLabel: 'Erro',
         title: syncError,
-        icon: 'error' as const,
+        disabled,
+        onClick,
       };
     }
     if (syncQueueCount > 0) {
       return {
-        className: 'syncchip',
+        visible: showSyncIndicator,
+        state: 'pending',
         label: `${syncQueueCount} ${syncQueueCount === 1 ? 'pendente' : 'pendentes'}`,
         shortLabel: `${syncQueueCount} pend.`,
         title: `${syncQueueCount} alteração(ões) aguardando envio para a nuvem.`,
-        icon: 'pending' as const,
+        disabled,
+        onClick,
       };
     }
     if (lastSyncedAt) {
       return {
-        className: 'syncchip ok',
+        visible: showSyncIndicator,
+        state: 'ok',
         label: 'Sincronizado',
         shortLabel: 'Sync',
         title: 'Tudo sincronizado com a nuvem. Clique para verificar agora.',
-        icon: 'ok' as const,
+        disabled,
+        onClick,
       };
     }
     return {
-      className: 'syncchip',
+      visible: showSyncIndicator,
+      state: 'idle',
       label: 'Nuvem ativa',
       shortLabel: 'Nuvem',
       title: 'Clique para sincronizar com a nuvem.',
-      icon: 'idle' as const,
+      disabled,
+      onClick,
     };
   })();
-
-  const renderSyncChipIcon = (sizeClass = 'h-3 w-3') => {
-    if (syncChipMeta.icon === 'offline') {
-      return <WifiOff className={sizeClass} strokeWidth={1.85} aria-hidden="true" />;
-    }
-    if (syncChipMeta.icon === 'syncing') {
-      return <RefreshCw className={`${sizeClass} animate-spin`} strokeWidth={1.85} aria-hidden="true" />;
-    }
-    if (syncChipMeta.icon === 'error') {
-      return <CloudOff className={sizeClass} strokeWidth={1.85} aria-hidden="true" />;
-    }
-    return <Cloud className={sizeClass} strokeWidth={1.85} aria-hidden="true" />;
-  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--background)] text-[var(--foreground)]">
       {testModeBanner}
       {/* Desktop Sidebar */}
       <aside
-        className={`fixed left-0 z-30 hidden w-64 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)] lg:flex ${
+        aria-hidden={sidebarCollapsed ? true : undefined}
+        className={`fixed left-0 z-30 hidden w-64 flex-col border-r border-[var(--border)] bg-[var(--surface-subtle)] transition-transform duration-180 lg:flex ${
           isTestMode ? 'bottom-0 top-9' : 'inset-y-0'
-        }`}
+        } ${sidebarCollapsed ? '-translate-x-full pointer-events-none' : 'translate-x-0'}`}
       >
         <div className="flex h-14 items-center justify-between border-b border-[var(--border)] px-5">
           <button
@@ -915,249 +919,101 @@ export function Layout({ children }: LayoutProps) {
 
           {(firebaseConfigured || isTestMode) && user && (
             <div className="mt-1 border-t border-[var(--border)] pt-2">
-              <div className="flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveModule('configuracoes')}
-                  title={user.email || user.displayName}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <p className="truncate text-xs font-medium text-[var(--foreground)]">
-                    {user.displayName}
-                  </p>
-                  <p className="truncate text-[11px] text-[var(--muted-soft)]">
-                    {isTestMode
-                      ? 'Sem envio à nuvem'
-                      : syncing
-                        ? 'Sincronizando...'
-                        : user.email}
-                  </p>
-                </button>
-                {!isTestMode && (
-                  <button
-                    type="button"
-                    onClick={() => void syncNow()}
-                    disabled={syncing || !isOnline}
-                    aria-label="Sincronizar com a nuvem"
-                    title="Sincronizar agora"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${syncing ? 'animate-spin text-[var(--accent)]' : ''}`}
-                      strokeWidth={1.75}
-                    />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void signOutSafely()}
-                  aria-label={isTestMode ? 'Sair do teste' : 'Sair da conta'}
-                  title={isTestMode ? 'Sair do teste' : 'Sair da conta'}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                >
-                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </button>
-              </div>
+              <SidebarUserFooter
+                displayName={user.displayName}
+                email={user.email}
+                isTestMode={isTestMode}
+                syncChip={syncChip}
+                onSyncNow={!isTestMode ? () => void syncNow() : undefined}
+                onSignOut={() => void signOutSafely()}
+                onOpenSettings={() => setActiveModule('configuracoes')}
+              />
             </div>
           )}
         </div>
       </aside>
 
       {/* Main Column */}
-      <div className="flex flex-1 flex-col lg:pl-64">
-        {/* Desktop Top Header (14px height = 56px, clean 2-slot breadcrumb + 1 primary CTA) */}
-        <header
-          className={`sticky z-20 hidden h-14 items-center justify-between gap-8 border-b border-[var(--border)] bg-[var(--background)]/95 px-8 backdrop-blur-sm lg:flex ${
-            isTestMode ? 'top-9' : 'top-0'
-          }`}
-        >
-          <nav aria-label="Caminho atual" className="flex min-w-0 items-center gap-2 text-sm">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedAreaId(null);
-                setSelectedProjectId(null);
-              }}
-              className={`whitespace-nowrap transition-colors ${
-                selectedArea || selectedProject
-                  ? 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                  : 'font-medium text-[var(--foreground)]'
-              }`}
-            >
-              {MODULE_TITLES[activeModule]}
-            </button>
-            {selectedArea && (
-              <>
-                <span className="text-[var(--muted-soft)]" aria-hidden="true">
-                  /
-                </span>
-                <span className="truncate font-medium text-[var(--foreground)]">
-                  {selectedArea.name}
-                </span>
-              </>
-            )}
-            {selectedProject && (
-              <>
-                <span className="text-[var(--muted-soft)]" aria-hidden="true">
-                  /
-                </span>
-                <span className="truncate font-medium text-[var(--foreground)]">
-                  {selectedProject.name}
-                </span>
-              </>
-            )}
-          </nav>
-
-          <div className="flex shrink-0 items-center gap-2.5">
-            {showSyncIndicator ? (
-              <button
-                type="button"
-                onClick={() => void syncNow()}
-                disabled={syncing || !isOnline}
-                title={syncChipMeta.title}
-                aria-label={`Status da sincronização: ${syncChipMeta.label}`}
-                className={`${syncChipMeta.className} cursor-pointer whitespace-nowrap transition-opacity hover:opacity-85 disabled:cursor-default`}
-              >
-                {renderSyncChipIcon()}
-                <span className="font-mono-tabular">{syncChipMeta.label}</span>
-              </button>
-            ) : (
-              !isOnline && (
-                <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--status-warn)]">
-                  <WifiOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  Modo offline
-                </span>
-              )
-            )}
-            <button
-              type="button"
-              onClick={() => openAiAssistant()}
-              title="Abrir Assistente IA"
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
-            >
-              <MessageSquareText className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-              <span>Assistente IA</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleTipsMode}
-              aria-pressed={tipsEnabled}
-              title={tipsEnabled ? 'Desativar modo de dicas' : 'Ativar modo de dicas contextuais'}
-              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-                tipsEnabled
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'border-[var(--border)] text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              <Lightbulb className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>Dicas</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openQuickCapture()}
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)]"
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-              Capturar
-            </button>
-          </div>
-        </header>
-
-        {/* Mobile Compact Top Bar (52px) */}
-        <header
-          className={`sticky z-20 flex h-[52px] items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 backdrop-blur-sm lg:hidden ${
-            isTestMode ? 'top-9' : 'top-0'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveModule('inicio')}
-            className="flex shrink-0 items-center whitespace-nowrap font-display text-lg font-semibold tracking-tight"
-          >
-            Anotaí
-          </button>
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--muted)]">
-            {selectedProject?.name ?? selectedArea?.name ?? MODULE_TITLES[activeModule]}
-          </span>
-          <div className="flex shrink-0 items-center gap-0.5">
-            {showSyncIndicator && (
-              <button
-                type="button"
-                onClick={() => void syncNow()}
-                disabled={syncing || !isOnline}
-                title={syncChipMeta.title}
-                aria-label={`Status da sincronização: ${syncChipMeta.label}`}
-                className="flex min-h-[44px] items-center px-1"
-              >
-                <span className={`${syncChipMeta.className} font-mono-tabular whitespace-nowrap`}>
-                  {renderSyncChipIcon()}
-                  <span>{syncChipMeta.shortLabel}</span>
-                </span>
-              </button>
-            )}
-            {vaultConfigured && (
+      <div
+        className={`flex flex-1 flex-col transition-[padding] duration-180 ${
+          sidebarCollapsed ? 'lg:pl-0' : 'lg:pl-64'
+        }`}
+      >
+        <UnifiedHeader
+          hasTopBanner={isTestMode}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebarCollapsed}
+          desktopLeft={
+            <nav aria-label="Caminho atual" className="flex min-w-0 items-center gap-2 text-sm">
               <button
                 type="button"
                 onClick={() => {
-                  if (isVaultUnlocked) {
-                    void lockVault('Cofre trancado.');
-                  } else {
-                    openVaultModal('unlock');
-                  }
+                  setSelectedAreaId(null);
+                  setSelectedProjectId(null);
                 }}
-                aria-label={isVaultUnlocked ? 'Trancar cofre' : 'Desbloquear cofre'}
-                className="flex h-11 w-9 items-center justify-center rounded-lg text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                className={`whitespace-nowrap transition-colors ${
+                  selectedArea || selectedProject
+                    ? 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                    : 'font-medium text-[var(--foreground)]'
+                }`}
               >
-                {isVaultUnlocked ? (
-                  <Unlock className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
-                ) : (
-                  <Lock className="h-4 w-4" strokeWidth={1.75} />
-                )}
+                {MODULE_TITLES[activeModule]}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openAiAssistant()}
-              aria-label="Abrir Assistente IA"
-              className="flex h-11 w-9 items-center justify-center rounded-lg text-[var(--accent)] hover:bg-[var(--surface-subtle)]"
-            >
-              <MessageSquareText className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleTipsMode}
-              aria-pressed={tipsEnabled}
-              aria-label={tipsEnabled ? 'Desativar modo de dicas' : 'Ativar modo de dicas'}
-              className={`flex h-11 w-9 items-center justify-center rounded-lg transition-colors ${
-                tipsEnabled
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
-              }`}
-            >
-              <Lightbulb className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              aria-label="Abrir busca global"
-              className="flex h-11 w-9 items-center justify-center rounded-lg text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-            >
-              <Search className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={resolvedTheme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'}
-              className="flex h-11 w-9 items-center justify-center rounded-lg text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-            >
-              {resolvedTheme === 'dark' ? (
-                <Sun className="h-4 w-4" strokeWidth={1.75} />
-              ) : (
-                <Moon className="h-4 w-4" strokeWidth={1.75} />
+              {selectedArea && (
+                <>
+                  <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="truncate font-medium text-[var(--foreground)]">
+                    {selectedArea.name}
+                  </span>
+                </>
               )}
+              {selectedProject && (
+                <>
+                  <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="truncate font-medium text-[var(--foreground)]">
+                    {selectedProject.name}
+                  </span>
+                </>
+              )}
+            </nav>
+          }
+          mobileBrandSlot={
+            <button
+              type="button"
+              onClick={() => setActiveModule('inicio')}
+              className="flex shrink-0 items-center whitespace-nowrap font-display text-lg font-semibold tracking-tight"
+            >
+              Anotaí
             </button>
-          </div>
-        </header>
+          }
+          mobileTitle={selectedProject?.name ?? selectedArea?.name ?? MODULE_TITLES[activeModule]}
+          syncChip={syncChip}
+          isOnline={isOnline}
+          showAiButton={true}
+          onOpenAi={() => openAiAssistant()}
+          tipsEnabled={tipsEnabled}
+          onToggleTips={handleToggleTipsMode}
+          primaryAction={{ label: 'Capturar', onClick: () => openQuickCapture() }}
+          onOpenSearch={() => setSearchOpen(true)}
+          searchLabel="Abrir busca global"
+          isDark={resolvedTheme === 'dark'}
+          onToggleTheme={toggleTheme}
+          vaultControl={{
+            visible: vaultConfigured,
+            unlocked: isVaultUnlocked,
+            onToggle: () => {
+              if (isVaultUnlocked) {
+                void lockVault('Cofre trancado.');
+              } else {
+                openVaultModal('unlock');
+              }
+            },
+          }}
+        />
 
         {/* Calm offline notice (desktop & mobile, zero pulse/telemetry) */}
         {!isOnline && (
@@ -1532,44 +1388,28 @@ export function Layout({ children }: LayoutProps) {
               </section>
 
               {(firebaseConfigured || isTestMode) && user && (
-                <div className="flex min-h-[52px] items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2.5">
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-[var(--foreground)]">
-                      {user.displayName}
-                    </p>
-                    <p className="truncate text-[11px] text-[var(--muted)]">
-                      {isTestMode ? 'Dados fictícios locais (sem nuvem)' : user.email}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {!isTestMode && (
-                      <button
-                        type="button"
-                        onClick={() => {
+                <SidebarUserFooter
+                  displayName={user.displayName}
+                  email={user.email}
+                  isTestMode={isTestMode}
+                  syncChip={syncChip}
+                  onSyncNow={
+                    !isTestMode
+                      ? () => {
                           setMoreOpen(false);
                           void syncNow();
-                        }}
-                        disabled={syncing || !isOnline}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] disabled:opacity-50"
-                      >
-                        <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
-                        {syncing ? 'Sincronizando' : 'Sincronizar'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={isTestMode ? 'Sair do teste' : 'Sair da conta'}
-                      onClick={() => {
-                        setMoreOpen(false);
-                        void signOutSafely();
-                      }}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)]"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      {isTestMode && <span>Sair do teste</span>}
-                    </button>
-                  </div>
-                </div>
+                        }
+                      : undefined
+                  }
+                  onSignOut={() => {
+                    setMoreOpen(false);
+                    void signOutSafely();
+                  }}
+                  onOpenSettings={() => {
+                    setMoreOpen(false);
+                    setActiveModule('configuracoes');
+                  }}
+                />
               )}
             </div>
           </div>
@@ -1603,6 +1443,7 @@ export function Layout({ children }: LayoutProps) {
         activeModule={activeModule}
         moduleTitle={MODULE_TITLES[activeModule]}
         dismissedIds={dismissedTipIds}
+        sidebarCollapsed={sidebarCollapsed}
         onDismissTip={handleDismissTip}
         onRestoreModuleTips={handleRestoreModuleTips}
         onDisableMode={() => {

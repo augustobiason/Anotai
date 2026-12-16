@@ -24,6 +24,7 @@ interface ContextualTipsPopupProps {
   activeModule: ModuleId;
   moduleTitle: string;
   dismissedIds: string[];
+  sidebarCollapsed?: boolean;
   onDismissTip: (tipId: string) => void;
   onRestoreModuleTips: (module: ModuleId) => void;
   onDisableMode: () => void;
@@ -35,6 +36,7 @@ export function ContextualTipsPopup({
   activeModule,
   moduleTitle,
   dismissedIds,
+  sidebarCollapsed = false,
   onDismissTip,
   onRestoreModuleTips,
   onDisableMode,
@@ -61,10 +63,12 @@ export function ContextualTipsPopup({
 
   if (!enabled || allModuleTips.length === 0) return null;
 
+  const desktopLeftClass = sidebarCollapsed ? 'lg:left-6' : 'lg:left-[17.5rem]';
+
   // All tips on this page were already dismissed: show a quiet compact restore trigger
   if (visibleTips.length === 0) {
     return (
-      <div className="fixed bottom-20 left-4 z-30 lg:bottom-6 lg:left-[17.5rem]">
+      <div className={`fixed bottom-20 left-4 z-30 lg:bottom-6 ${desktopLeftClass}`}>
         <button
           type="button"
           onClick={() => onRestoreModuleTips(activeModule)}
@@ -80,7 +84,7 @@ export function ContextualTipsPopup({
   // Minimized state
   if (collapsed) {
     return (
-      <div className="fixed bottom-20 left-4 z-30 lg:bottom-6 lg:left-[17.5rem]">
+      <div className={`fixed bottom-20 left-4 z-30 lg:bottom-6 ${desktopLeftClass}`}>
         <button
           type="button"
           onClick={() => setCollapsed(false)}
@@ -102,7 +106,7 @@ export function ContextualTipsPopup({
     <aside
       role="region"
       aria-label={`Dica contextual de ${moduleTitle}`}
-      className="fixed bottom-20 left-4 right-4 z-30 max-w-sm rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-md sm:right-auto lg:bottom-6 lg:left-[17.5rem]"
+      className={`fixed bottom-20 left-4 right-4 z-30 max-w-sm rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-4 shadow-md sm:right-auto lg:bottom-6 ${desktopLeftClass}`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-1.5">

@@ -55,7 +55,7 @@ export const AnalysisPeriodPopover: React.FC<AnalysisPeriodPopoverProps> = ({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="btn btn-secondary btn--sm tabular-nums"
+        className="btn btn-secondary btn--sm !min-h-[36px] !rounded-lg tabular-nums"
         aria-expanded={open}
         aria-label="Configurar Período de Análise"
       >
