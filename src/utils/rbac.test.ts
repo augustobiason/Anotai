@@ -33,9 +33,22 @@ test('bootstrap admin check requires verified primary email', () => {
   assert.equal(resolveDefaultRoleForUser('partner@example.com', true), 'finance_only');
 });
 
-test('sanitizeModulesForRole restricts finance_only strictly to financeiro', () => {
-  assert.deepEqual(sanitizeModulesForRole('finance_only', ['biblioteca', 'entrada']), ['financeiro']);
-  assert.deepEqual(sanitizeModulesForRole('finance_only'), ['financeiro']);
+test('sanitizeModulesForRole restricts finance_only strictly to partner modules', () => {
+  assert.deepEqual(sanitizeModulesForRole('finance_only', ['biblioteca', 'entrada']), [
+    'financeiro',
+    'compras',
+    'alimentacao',
+  ]);
+  assert.deepEqual(sanitizeModulesForRole('finance_only', ['compras', 'alimentacao']), [
+    'compras',
+    'alimentacao',
+  ]);
+  assert.deepEqual(sanitizeModulesForRole('finance_only', ['financeiro']), ['financeiro']);
+  assert.deepEqual(sanitizeModulesForRole('finance_only'), [
+    'financeiro',
+    'compras',
+    'alimentacao',
+  ]);
   assert.deepEqual(sanitizeModulesForRole('admin'), [...ALL_ANOTAI_MODULES]);
 });
 
@@ -46,16 +59,20 @@ test('route and module path mapping resolves consistently', () => {
   assert.equal(pathToModule('/financeiro/'), 'financeiro');
   assert.equal(pathToModule('/financeiro/lancamentos'), 'financeiro');
   assert.equal(pathToModule('/financeiro/configuracoes'), 'financeiro');
-  assert.equal(pathToModule('/financeiro/alimentacao'), 'financeiro');
+  assert.equal(pathToModule('/financeiro/compras'), 'compras');
+  assert.equal(pathToModule('/financeiro/alimentacao'), 'alimentacao');
+  assert.equal(pathToModule('/compras'), 'compras');
   assert.equal(pathToModule('/alimentacao'), 'alimentacao');
   assert.equal(pathToModule('/entrada'), 'entrada');
   assert.equal(pathToModule('/desconhecido'), null);
   assert.equal(moduleToPath('inicio'), '/');
   assert.equal(moduleToPath('financeiro'), '/financeiro');
+  assert.equal(moduleToPath('compras'), '/compras');
   assert.equal(moduleToPath('alimentacao'), '/alimentacao');
   assert.equal(getDefaultModuleForRole('admin'), 'inicio');
   assert.equal(getDefaultPathForRole('admin'), '/');
   assert.equal(getDefaultModuleForRole('finance_only'), 'financeiro');
+  assert.equal(getDefaultModuleForRole('finance_only', ['compras', 'alimentacao']), 'compras');
   assert.equal(getDefaultPathForRole('finance_only'), '/financeiro');
   assert.equal(getRouterBasename('/anotai/'), '/anotai');
   assert.equal(getRouterBasename('/'), '');
@@ -68,25 +85,33 @@ test('route and module path mapping resolves consistently', () => {
 test('canAccessModule and resolveAuthorizedModule enforce RBAC RoleGuard', () => {
   const adminProfile = { role: 'admin' as const, modules: [...ALL_ANOTAI_MODULES] };
   const partnerProfile = { role: 'finance_only' as const, modules: ['financeiro'] };
+  const partnerShoppingOnly = { role: 'finance_only' as const, modules: ['compras', 'alimentacao'] };
   const tamperedPartner = { role: 'finance_only' as const, modules: ['financeiro', 'biblioteca'] };
 
   assert.equal(canAccessModule(adminProfile, 'biblioteca'), true);
   assert.equal(canAccessModule(adminProfile, 'financeiro'), true);
+  assert.equal(canAccessModule(adminProfile, 'compras'), true);
   assert.equal(canAccessModule(adminProfile, 'alimentacao'), true);
 
   assert.equal(canAccessModule(partnerProfile, 'financeiro'), true);
+  assert.equal(canAccessModule(partnerProfile, 'compras'), false);
   assert.equal(canAccessModule(partnerProfile, 'inicio'), false);
   assert.equal(canAccessModule(partnerProfile, 'alimentacao'), false);
   assert.equal(canAccessModule(partnerProfile, 'biblioteca'), false);
   assert.equal(canAccessModule(partnerProfile, 'entrada'), false);
   assert.equal(canAccessModule(partnerProfile, 'configuracoes'), false);
 
-  // Even if client-side modules array was tampered with, finance_only only allows financeiro
+  assert.equal(canAccessModule(partnerShoppingOnly, 'compras'), true);
+  assert.equal(canAccessModule(partnerShoppingOnly, 'alimentacao'), true);
+  assert.equal(canAccessModule(partnerShoppingOnly, 'financeiro'), false);
+
+  // Even if client-side modules array was tampered with, finance_only never allows workspace modules
   assert.equal(canAccessModule(tamperedPartner, 'biblioteca'), false);
 
   assert.equal(resolveAuthorizedModule(partnerProfile, 'biblioteca'), 'financeiro');
   assert.equal(resolveAuthorizedModule(partnerProfile, 'financeiro'), 'financeiro');
-  assert.equal(resolveAuthorizedModule(adminProfile, 'biblioteca'), 'biblioteca');
+  assert.equal(resolveAuthorizedModule(partnerShoppingOnly, 'compras'), 'compras');
+  assert.equal(resolveAuthorizedModule(adminProfile, 'biblioteca'), 'acervo');
   assert.equal(resolveAuthorizedModule(null, 'entrada'), 'inicio');
 });
 

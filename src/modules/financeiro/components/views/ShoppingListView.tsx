@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../../../context/AuthContext';
-import { toAppPath } from '../../../../utils/rbac';
+import { SANDBOX_TEST_UID, toAppPath } from '../../../../utils/rbac';
 import { useShoppingList } from '../../hooks/useShoppingList';
 import {
   DEFAULT_CATEGORY_ID,
@@ -28,7 +28,8 @@ interface ShoppingListViewProps {
 }
 
 export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) => {
-  const { isTestMode } = useAuth();
+  const { user, isTestMode } = useAuth();
+  const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const {
     ready,
     categories,
@@ -937,7 +938,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                         </span>
                         {item.isShared &&
                           item.addedByUid &&
-                          item.addedByUid !== user.uid &&
+                          item.addedByUid !== currentUid &&
                           item.addedByName && (
                             <span className="truncate text-[11px] text-[var(--muted)]">
                               adicionado por {item.addedByName}

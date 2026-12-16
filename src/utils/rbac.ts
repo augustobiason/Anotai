@@ -66,6 +66,8 @@ export const PARTNER_ASSIGNABLE_MODULES: ReadonlyArray<{
   { id: 'alimentacao', label: 'Alimentação' },
 ];
 
+const PARTNER_MODULE_SET = new Set<string>(FINANCE_ONLY_MODULES);
+
 const VALID_MODULE_SET = new Set<string>([
   ...ALL_ANOTAI_MODULES,
   'objetivos',
@@ -191,8 +193,8 @@ export function sanitizeModulesForRole(role: UserRole, rawModules?: unknown): Mo
     for (const item of rawModules) {
       if (typeof item !== 'string') continue;
       const trimmed = item.trim();
-      if (!VALID_MODULE_SET.has(trimmed)) continue;
-      const normalized = (trimmed === 'objetivos' ? 'projetos' : trimmed) as ModuleId;
+      if (!PARTNER_MODULE_SET.has(trimmed)) continue;
+      const normalized = trimmed as ModuleId;
       if (!seen.has(normalized)) {
         seen.add(normalized);
         valid.push(normalized);
