@@ -7,6 +7,10 @@ import type {
   PeriodicReview,
 } from '../types/anotai';
 import {
+  DEFAULT_ALERT_PREFERENCES,
+  DEFAULT_FINANCE_HOOK_CONFIG,
+} from '../types/anotai';
+import {
   areDashboardConfigsEqual,
   canUploadRecordToCloud,
   deserializeAreaFromCloud,
@@ -16,6 +20,7 @@ import {
   serializeFinanceSnapshotForCloud,
   serializeRecordForCloud,
   serializeReviewForCloud,
+  serializeWorkspaceConfigForCloud,
   stripInlineAttachmentBlobs,
   toFirestoreSafeId,
 } from './cloudSync';
@@ -236,34 +241,63 @@ test('serializeRecordForCloud and deserializeRecordFromCloud preserve startDate/
   assert.equal(restored.endDate, '2026-12-14');
 });
 
-test('normalizeDashboardConfig inserts calendario_semana right after captura and preserves custom order', () => {
-  const legacy = [
-    { id: 'captura', visible: true },
-    { id: 'hoje', visible: true },
-    { id: 'resumo', visible: false },
-    { id: 'financas', visible: true },
-  ];
-  const normalized = normalizeDashboardConfig(legacy);
-  assert.equal(normalized[0].id, 'captura');
-  assert.equal(normalized[1].id, 'calendario_semana');
-  assert.equal(normalized[1].visible, true);
-  assert.equal(normalized[2].id, 'hoje');
-  assert.equal(normalized[3].id, 'resumo');
-  assert.equal(normalized[3].visible, false);
-  assert.equal(normalized[4].id, 'financas');
+test('normalizeDashboardConfig resolves colSpan defaults, migrates legacy calendario_semana, and detects colSpan diffs', () => {
+  const defaults = normalizeDashboardConfig([]);
+  assert.deepEqual(
+    defaults.slice(0, 5).map((b) => ({ id: b.id, colSpan: b.colSpan, visible: b.visible })),
+    [
+      { id: 'captura', colSpan: 1, visible: true },
+      { id: 'resumo', colSpan: 1, visible: true },
+      { id: 'hoje', colSpan: 2, visible: true },
+      { id: 'financas', colSpan: 1, visible: true },
+      { id: 'alertas', colSpan: 1, visible: true },
+    ]
+  );
 
-  const custom = [
-    { id: 'hoje' as const, visible: true },
-    { id: 'captura' as const, visible: true },
-    { id: 'calendario_semana' as const, visible: false },
+  const legacyOnlyCalendar = [
+    { id: 'captura', visible: true },
+    { id: 'calendario_semana', visible: false },
+    { id: 'resumo', visible: true },
   ];
-  const normalizedCustom = normalizeDashboardConfig(custom);
-  assert.equal(normalizedCustom[0].id, 'hoje');
-  assert.equal(normalizedCustom[1].id, 'captura');
-  assert.equal(normalizedCustom[2].id, 'calendario_semana');
-  assert.equal(normalizedCustom[2].visible, false);
-  assert.equal(areDashboardConfigsEqual(normalizedCustom, normalizedCustom), true);
-  assert.equal(areDashboardConfigsEqual(normalizedCustom, normalized), false);
+  const migrated = normalizeDashboardConfig(legacyOnlyCalendar);
+  assert.equal(migrated[0].id, 'captura');
+  assert.equal(migrated[0].colSpan, 1);
+  assert.equal(migrated[1].id, 'hoje');
+  assert.equal(migrated[1].visible, false);
+  assert.equal(migrated[1].colSpan, 2);
+  assert.equal(migrated.some((b) => (b.id as string) === 'calendario_semana'), false);
+
+  const legacyWithBoth = [
+    { id: 'captura', visible: true, colSpan: 2 },
+    { id: 'calendario_semana', visible: false },
+    { id: 'hoje', visible: true, colSpan: 1 },
+  ];
+  const deduped = normalizeDashboardConfig(legacyWithBoth);
+  assert.equal(deduped.filter((b) => b.id === 'hoje').length, 1);
+  assert.equal(deduped[0].colSpan, 2);
+  assert.equal(deduped[1].id, 'hoje');
+  assert.equal(deduped[1].visible, true);
+  assert.equal(deduped[1].colSpan, 1);
+
+  const toggledSpan = deduped.map((b) =>
+    b.id === 'captura' ? { ...b, colSpan: 1 as const } : b
+  );
+  assert.equal(areDashboardConfigsEqual(deduped, deduped), true);
+  assert.equal(areDashboardConfigsEqual(deduped, toggledSpan), false);
+
+  const cloudPayload = serializeWorkspaceConfigForCloud({
+    ownerUid: 'uid-1',
+    aiAutonomyLevel: 2,
+    vaultMetadata: null,
+    dashboardConfig: deduped,
+    alertPreferences: DEFAULT_ALERT_PREFERENCES,
+    financeHookConfig: DEFAULT_FINANCE_HOOK_CONFIG,
+    clientUpdatedAt: '2026-12-16T10:00:00.000Z',
+  });
+  assert.equal(cloudPayload.dashboardConfig[0].id, 'captura');
+  assert.equal(cloudPayload.dashboardConfig[0].colSpan, 2);
+  assert.equal(cloudPayload.dashboardConfig[1].id, 'hoje');
+  assert.equal(cloudPayload.dashboardConfig[1].colSpan, 1);
 });
 
 

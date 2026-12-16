@@ -556,6 +556,7 @@ interface AnotaiContextValue {
   toggleRule: (id: string) => Promise<void>;
   deleteRule: (id: string) => Promise<void>;
   toggleDashboardBlock: (id: DashboardBlockId) => Promise<void>;
+  toggleDashboardBlockColSpan: (id: DashboardBlockId) => Promise<void>;
   reorderDashboardBlock: (id: DashboardBlockId, direction: 'up' | 'down') => Promise<void>;
   resetDashboardConfig: () => Promise<void>;
   updateAlertPreferences: (patch: Partial<AlertPreferences>) => Promise<void>;
@@ -3270,6 +3271,22 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     [dashboardConfig]
   );
 
+  const toggleDashboardBlockColSpan = useCallback(
+    async (id: DashboardBlockId): Promise<void> => {
+      const next = dashboardConfig.map((b) =>
+        b.id === id ? { ...b, colSpan: b.colSpan === 1 ? (2 as const) : (1 as const) } : b
+      );
+      const nowIso = new Date().toISOString();
+      setDashboardConfig(next);
+      setDashboardConfigUpdatedAt(nowIso);
+      await Promise.all([
+        localRepo.saveDashboardConfig(next),
+        localRepo.saveDashboardConfigUpdatedAt(nowIso),
+      ]);
+    },
+    [dashboardConfig]
+  );
+
   const reorderDashboardBlock = useCallback(
     async (id: DashboardBlockId, direction: 'up' | 'down'): Promise<void> => {
       const next = [...dashboardConfig];
@@ -3299,7 +3316,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       localRepo.saveDashboardConfig(fresh),
       localRepo.saveDashboardConfigUpdatedAt(nowIso),
     ]);
-    notify('Ordem padrão do painel restaurada.', 'ok');
+    notify('Layout padrão do painel restaurado.', 'ok');
   }, [notify]);
 
   const updateAlertPreferences = useCallback(
@@ -4428,6 +4445,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       toggleRule,
       deleteRule,
       toggleDashboardBlock,
+      toggleDashboardBlockColSpan,
       reorderDashboardBlock,
       resetDashboardConfig,
       updateAlertPreferences,
@@ -4585,6 +4603,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       toggleRule,
       deleteRule,
       toggleDashboardBlock,
+      toggleDashboardBlockColSpan,
       reorderDashboardBlock,
       resetDashboardConfig,
       updateAlertPreferences,

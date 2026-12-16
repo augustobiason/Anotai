@@ -416,7 +416,6 @@ export interface AutoRule {
 
 export type DashboardBlockId =
   | 'captura'
-  | 'calendario_semana'
   | 'hoje'
   | 'resumo'
   | 'alertas'
@@ -427,9 +426,12 @@ export type DashboardBlockId =
   | 'biblioteca'
   | 'areas';
 
+export type DashboardBlockColSpan = 1 | 2;
+
 export interface DashboardBlockConfig {
   id: DashboardBlockId;
   visible: boolean;
+  colSpan: DashboardBlockColSpan;
 }
 
 export interface AlertPreferences {
@@ -845,21 +847,17 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     title: 'Captura rápida',
     description: 'Campo direto para enviar anotações à Entrada.',
   },
-  calendario_semana: {
-    title: 'Calendário de 7 dias',
-    description: 'Visão semanal com compromissos, tarefas e hábitos por dia.',
-  },
   hoje: {
     title: 'O seu dia hoje',
-    description: 'Visão unificada de tarefas e hábitos programados para hoje.',
+    description: 'Calendário de 7 dias com tarefas e hábitos do dia selecionado.',
   },
   resumo: {
     title: 'Resumo numérico',
-    description: 'Faixa compacta com pendências, projetos, objetivos e hábitos.',
+    description: 'Indicadores de pendências, projetos, objetivos e hábitos.',
   },
   alertas: {
-    title: 'Alertas moderados',
-    description: 'Lembretes discretos e configuráveis sem urgência artificial.',
+    title: 'Lembretes moderados',
+    description: 'Alertas discretos e configuráveis sem urgência artificial.',
   },
   financas: {
     title: 'Resumo financeiro',
@@ -888,17 +886,16 @@ export const DASHBOARD_BLOCK_LABELS: Record<
 };
 
 export const DEFAULT_DASHBOARD_CONFIG: DashboardBlockConfig[] = [
-  { id: 'captura', visible: true },
-  { id: 'calendario_semana', visible: true },
-  { id: 'hoje', visible: true },
-  { id: 'resumo', visible: true },
-  { id: 'alertas', visible: true },
-  { id: 'financas', visible: true },
-  { id: 'entrada_projetos', visible: true },
-  { id: 'objetivos', visible: true },
-  { id: 'oportunidades', visible: false },
-  { id: 'biblioteca', visible: true },
-  { id: 'areas', visible: true },
+  { id: 'captura', visible: true, colSpan: 1 },
+  { id: 'resumo', visible: true, colSpan: 1 },
+  { id: 'hoje', visible: true, colSpan: 2 },
+  { id: 'financas', visible: true, colSpan: 1 },
+  { id: 'alertas', visible: true, colSpan: 1 },
+  { id: 'entrada_projetos', visible: true, colSpan: 2 },
+  { id: 'objetivos', visible: true, colSpan: 1 },
+  { id: 'biblioteca', visible: true, colSpan: 1 },
+  { id: 'oportunidades', visible: false, colSpan: 1 },
+  { id: 'areas', visible: true, colSpan: 2 },
 ];
 
 export const DEFAULT_ALERT_PREFERENCES: AlertPreferences = {

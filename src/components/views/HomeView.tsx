@@ -5,11 +5,11 @@ import {
   ArrowUp,
   Bell,
   CalendarCheck2,
-  CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Columns2,
   Eye,
   EyeOff,
   FileAudio,
@@ -20,6 +20,7 @@ import {
   Mic,
   Paperclip,
   Plus,
+  RectangleHorizontal,
   RotateCcw,
   Send,
   SlidersHorizontal,
@@ -31,7 +32,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
-import type { DashboardBlockId, FinanceQualitativeStatus, RecordAttachment } from '../../types/anotai';
+import type {
+  DashboardBlockColSpan,
+  DashboardBlockId,
+  FinanceQualitativeStatus,
+  RecordAttachment,
+} from '../../types/anotai';
 import {
   DASHBOARD_BLOCK_LABELS,
   EPISTEMIC_LABELS,
@@ -109,7 +115,7 @@ function getCardNavProps(onNavigate: () => void, label: string) {
 }
 
 const CLICKABLE_SECTION_CLASS =
-  'cursor-pointer rounded-xl border border-transparent p-3 -m-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [@media(hover:hover)]:hover:border-[var(--border)] [@media(hover:hover)]:hover:bg-[var(--surface)]/60';
+  'cursor-pointer rounded-xl border border-transparent p-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [@media(hover:hover)]:hover:border-[var(--border)] [@media(hover:hover)]:hover:bg-[var(--surface)]/60';
 
 export function HomeView() {
   const {
@@ -131,6 +137,7 @@ export function HomeView() {
     updateRecord,
     toggleHabitLog,
     toggleDashboardBlock,
+    toggleDashboardBlockColSpan,
     reorderDashboardBlock,
     resetDashboardConfig,
     dismissAlert,
@@ -525,14 +532,19 @@ export function HomeView() {
     );
   };
 
-  const renderBlock = (id: DashboardBlockId): React.ReactNode => {
+  const renderBlock = (
+    id: DashboardBlockId,
+    colSpan: DashboardBlockColSpan
+  ): React.ReactNode => {
+    const spanClass = colSpan === 2 ? 'lg:col-span-2' : 'lg:col-span-1';
+
     switch (id) {
       case 'captura':
         return (
           <form
             key={id}
             onSubmit={(e) => void handleQuickSubmit(e, false)}
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors focus-within:border-[var(--border-strong)] sm:p-5"
+            className={`${spanClass} flex h-full flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors focus-within:border-[var(--border-strong)] sm:p-5`}
           >
             <label
               htmlFor="home-quick-capture"
@@ -869,87 +881,105 @@ export function HomeView() {
 
       case 'resumo':
         return (
-          <div
+          <section
             key={id}
-            className="grid grid-cols-2 gap-4 border-y border-[var(--border)] py-5 lg:grid-cols-4"
+            aria-label="Resumo numérico"
+            className={`${spanClass} flex h-full flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5`}
           >
-            <button
-              type="button"
-              onClick={() => setActiveModule('entrada')}
-              className="group text-left"
-            >
-              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                <Inbox className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>Aguardando triagem</span>
-              </div>
-              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                {inboxItems.length}
-              </p>
-            </button>
+            <div className="flex items-baseline justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+              <h2 className="font-display text-base font-semibold text-[var(--foreground)]">
+                Resumo numérico
+              </h2>
+              <span className="text-xs text-[var(--muted)]">Visão rápida</span>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveModule('projetos')}
-              className="group text-left"
+            <div
+              className={`mt-4 grid flex-1 grid-cols-2 content-center gap-4 ${
+                colSpan === 2 ? 'lg:grid-cols-4' : ''
+              }`}
             >
-              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                <FolderKanban className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>Projetos ativos</span>
-              </div>
-              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                {activeProjectsCount}
-              </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveModule('entrada')}
+                className="group rounded-lg p-2 text-left transition-colors hover:bg-[var(--surface-subtle)]/70"
+              >
+                <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                  <Inbox className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">Aguardando triagem</span>
+                </div>
+                <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                  {inboxItems.length}
+                </p>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveModule('objetivos')}
-              className="group text-left"
-            >
-              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                <Target className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>Objetivos ativos</span>
-              </div>
-              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                {activeObjectives.length}
-              </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveModule('projetos')}
+                className="group rounded-lg p-2 text-left transition-colors hover:bg-[var(--surface-subtle)]/70"
+              >
+                <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                  <FolderKanban className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">Projetos ativos</span>
+                </div>
+                <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                  {activeProjectsCount}
+                </p>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveModule('rotina')}
-              className="group text-left"
-            >
-              <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                <CalendarCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>Hábitos hoje</span>
-              </div>
-              <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                {doneHabitsToday}/{scheduledHabitsToday.length}
-              </p>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setActiveModule('objetivos')}
+                className="group rounded-lg p-2 text-left transition-colors hover:bg-[var(--surface-subtle)]/70"
+              >
+                <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                  <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">Objetivos ativos</span>
+                </div>
+                <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                  {activeObjectives.length}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveModule('rotina')}
+                className="group rounded-lg p-2 text-left transition-colors hover:bg-[var(--surface-subtle)]/70"
+              >
+                <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                  <CalendarCheck2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">Hábitos hoje</span>
+                </div>
+                <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                  {doneHabitsToday}/{scheduledHabitsToday.length}
+                </p>
+              </button>
+            </div>
+          </section>
         );
 
       case 'alertas': {
         const firstPendingConflict = conflicts.find((c) => c.status === 'pendente') ?? null;
         if (moderateAlerts.length === 0 && !firstPendingConflict) return null;
         return (
-          <section key={id} aria-label="Alertas moderados" className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-              <span className="flex items-center gap-1.5 font-medium text-[var(--foreground)]">
-                <Bell className="h-3.5 w-3.5 text-[var(--status-warn)]" strokeWidth={1.75} />
+          <section
+            key={id}
+            aria-label="Lembretes moderados"
+            className={`${spanClass} flex h-full flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5`}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5 text-xs text-[var(--muted)]">
+              <span className="flex items-center gap-2 font-display text-base font-semibold text-[var(--foreground)]">
+                <Bell className="h-4 w-4 text-[var(--status-warn)]" strokeWidth={1.75} aria-hidden="true" />
                 Lembretes moderados
               </span>
               <button
                 type="button"
                 onClick={() => setActiveModule('configuracoes')}
-                className="text-[var(--muted)] hover:text-[var(--foreground)] hover:underline"
+                className="shrink-0 whitespace-nowrap text-xs text-[var(--muted)] hover:text-[var(--foreground)] hover:underline"
               >
                 Ajustar limites
               </button>
             </div>
-            <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4">
+            <ul className="mt-1 divide-y divide-[var(--border)]">
               {firstPendingConflict && (
                 <li className="flex flex-col justify-between gap-2 py-3 text-xs sm:flex-row sm:items-center">
                   <div className="min-w-0">
@@ -1027,13 +1057,13 @@ export function HomeView() {
               () => setActiveModule('financeiro'),
               'Resumo financeiro do mês — abrir Painel Financeiro'
             )}
-            className="cursor-pointer rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [@media(hover:hover)]:hover:border-[var(--border-strong)] sm:p-5"
+            className={`${spanClass} flex h-full cursor-pointer flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [@media(hover:hover)]:hover:border-[var(--border-strong)] sm:p-5`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Wallet className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <Wallet className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
                 <h2 className="font-display text-base font-semibold">
-                  Resumo financeiro · {currentFinanceSummary.monthKey}
+                  Resumo financeiro · <span className="font-mono-tabular">{currentFinanceSummary.monthKey}</span>
                 </h2>
                 <span
                   className={`text-xs font-semibold ${financeToneClass(
@@ -1050,7 +1080,7 @@ export function HomeView() {
                     void updateFinanceHookConfig({ showMonetaryValues: !showR$ })
                   }
                   aria-label={showR$ ? 'Ocultar valores em reais' : 'Exibir valores em reais'}
-                  className="inline-flex items-center gap-1 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
                 >
                   {showR$ ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                   <span>{showR$ ? 'Ocultar R$' : 'Mostrar R$'}</span>
@@ -1060,29 +1090,33 @@ export function HomeView() {
                   onClick={() => setActiveModule('financeiro')}
                   className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
                 >
-                  Abrir Painel Financeiro
+                  Painel Financeiro
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-4 border-t border-[var(--border)] pt-3 sm:grid-cols-4">
+            <div
+              className={`mt-3 grid grid-cols-2 gap-4 border-t border-[var(--border)] pt-3.5 ${
+                colSpan === 2 ? 'sm:grid-cols-4' : ''
+              }`}
+            >
               <div>
                 <p className="text-[11px] text-[var(--muted)]">Entradas</p>
-                <p className="font-mono-tabular mt-0.5 text-sm font-medium text-[var(--foreground)]">
+                <p className="font-mono-tabular mt-0.5 text-base font-medium text-[var(--foreground)]">
                   {showR$ ? fmtBrlCompact(currentFinanceSummary.incomeTotal) : 'R$ ••••'}
                 </p>
               </div>
               <div>
                 <p className="text-[11px] text-[var(--muted)]">Saídas</p>
-                <p className="font-mono-tabular mt-0.5 text-sm font-medium text-[var(--foreground)]">
+                <p className="font-mono-tabular mt-0.5 text-base font-medium text-[var(--foreground)]">
                   {showR$ ? fmtBrlCompact(currentFinanceSummary.expenseTotal) : 'R$ ••••'}
                 </p>
               </div>
               <div>
                 <p className="text-[11px] text-[var(--muted)]">Saldo</p>
                 <p
-                  className={`font-mono-tabular mt-0.5 text-sm font-medium ${
+                  className={`font-mono-tabular mt-0.5 text-base font-medium ${
                     currentFinanceSummary.netTotal < 0
                       ? 'text-[var(--status-alert)]'
                       : 'text-[var(--status-ok)]'
@@ -1093,7 +1127,7 @@ export function HomeView() {
               </div>
               <div>
                 <p className="text-[11px] text-[var(--muted)]">Taxa de poupança</p>
-                <p className="font-mono-tabular mt-0.5 text-sm font-medium text-[var(--foreground)]">
+                <p className="font-mono-tabular mt-0.5 text-base font-medium text-[var(--foreground)]">
                   {currentFinanceSummary.savingsRatePct !== null
                     ? `${currentFinanceSummary.savingsRatePct}%`
                     : '—'}
@@ -1116,7 +1150,7 @@ export function HomeView() {
                 {currentFinanceSummary.upcomingDues.length > 0 && (
                   <span>
                     Próximo vencimento: {currentFinanceSummary.upcomingDues[0].label} (dia{' '}
-                    {currentFinanceSummary.upcomingDues[0].day})
+                    <span className="font-mono-tabular">{currentFinanceSummary.upcomingDues[0].day}</span>)
                   </span>
                 )}
               </div>
@@ -1125,32 +1159,44 @@ export function HomeView() {
         );
       }
 
-      case 'calendario_semana': {
+      case 'hoje': {
         const rangeTitle = formatCalendarRangeTitle(weekAnchorYmd, '7d');
-        const selectedTasks = [
-          ...selectedCalendarSummary.fixedCommitments,
-          ...selectedCalendarSummary.flexibleActions,
-          ...selectedCalendarSummary.completedActions,
-        ];
+        const isViewingToday = selectedCalendarYmd === todayYmd;
+        const selectedTasks = isViewingToday
+          ? [
+              ...routine.fixedToday,
+              ...routine.flexibleToday,
+              ...selectedCalendarSummary.completedActions,
+            ]
+          : [
+              ...selectedCalendarSummary.fixedCommitments,
+              ...selectedCalendarSummary.flexibleActions,
+              ...selectedCalendarSummary.completedActions,
+            ];
+        const pendingSelectedCount = isViewingToday
+          ? routine.fixedToday.length + routine.flexibleToday.length
+          : selectedCalendarSummary.fixedCommitments.length +
+            selectedCalendarSummary.flexibleActions.length;
         const doneHabitsForSelected = selectedCalendarSummary.habitsDoneIds.length;
         const totalHabitsForSelected = selectedCalendarSummary.habitsTotalCount;
 
         return (
           <section
             key={id}
-            aria-label="Calendário de 7 dias"
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+            aria-label="O seu dia hoje"
+            className={`${spanClass} flex h-full flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5`}
           >
+            {/* Card header + week navigation */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                 <div className="flex items-center gap-2">
-                  <CalendarDays
-                    className="h-4 w-4 text-[var(--accent)]"
+                  <CalendarCheck2
+                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <h2 className="font-display text-lg font-semibold text-[var(--foreground)]">
-                    Calendário de 7 dias
+                  <h2 className="font-display text-xl font-semibold text-[var(--foreground)]">
+                    O seu dia hoje
                   </h2>
                 </div>
                 <span className="font-mono-tabular text-xs text-[var(--muted)]">
@@ -1193,13 +1239,14 @@ export function HomeView() {
                   onClick={() => setActiveModule('rotina')}
                   className="inline-flex items-center gap-1 whitespace-nowrap pl-1 text-xs font-medium text-[var(--accent)] hover:underline"
                 >
-                  Ver rotina
+                  Abrir Tarefas e hábitos
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
 
-            <div className="mt-3.5 grid grid-cols-7 gap-1.5 sm:gap-2">
+            {/* 7-day calendar strip at top of card */}
+            <div className="mt-3.5 grid grid-cols-7 gap-1 sm:gap-2">
               {weekDays.map((ymd) => {
                 const s = weekSummaryByYmd.get(ymd)!;
                 const isToday = ymd === todayYmd;
@@ -1224,7 +1271,7 @@ export function HomeView() {
                     aria-pressed={isSelected}
                     data-weekend={isWeekend ? 'true' : undefined}
                     aria-label={`${getWeekdayShort(ymd)}, ${formatShortDate(ymd)}: ${s.totalActionsCount} tarefas e ${s.habitsDoneIds.length} de ${s.habitsTotalCount} hábitos`}
-                    className={`flex min-h-[76px] flex-col rounded-lg border p-2 text-left transition-colors md:min-h-[144px] md:p-2.5 ${
+                    className={`flex min-h-[72px] min-w-0 flex-col rounded-lg border p-1.5 text-left transition-colors sm:p-2 md:min-h-[126px] md:p-2.5 ${
                       isSelected
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50'
                         : isToday
@@ -1240,7 +1287,7 @@ export function HomeView() {
                   >
                     <div className="flex w-full items-baseline justify-between gap-1">
                       <span
-                        className={`text-[10px] uppercase tracking-wide ${
+                        className={`truncate text-[10px] uppercase tracking-wide ${
                           isWeekend
                             ? 'font-semibold text-[var(--foreground)]'
                             : 'font-medium text-[var(--muted)]'
@@ -1249,7 +1296,7 @@ export function HomeView() {
                         {getWeekdayShort(ymd).slice(0, 3)}
                       </span>
                       <span
-                        className={`font-mono-tabular text-xs font-semibold sm:text-sm ${
+                        className={`font-mono-tabular shrink-0 text-xs font-semibold sm:text-sm ${
                           isToday ? 'text-[var(--accent)]' : 'text-[var(--foreground)]'
                         }`}
                       >
@@ -1283,17 +1330,19 @@ export function HomeView() {
                               done
                                 ? 'bg-[var(--surface-subtle)] text-[var(--muted-soft)] line-through'
                                 : isFixed
-                                  ? 'border-l-2 border-[var(--accent)] bg-[var(--surface)] text-[var(--foreground)]'
+                                  ? 'border border-[var(--accent)]/35 bg-[var(--surface)] text-[var(--foreground)]'
                                   : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
                             }`}
                           >
-                            {rec.scheduledTime ? `${rec.scheduledTime} ` : ''}
+                            {rec.scheduledTime ? (
+                              <span className="font-mono-tabular">{rec.scheduledTime} </span>
+                            ) : null}
                             {rec.title}
                           </div>
                         );
                       })}
                       {combined.length > 3 && (
-                        <p className="px-1 text-[10px] text-[var(--muted)]">
+                        <p className="font-mono-tabular px-1 text-[10px] text-[var(--muted)]">
                           +{combined.length - 3} mais
                         </p>
                       )}
@@ -1322,75 +1371,122 @@ export function HomeView() {
               })}
             </div>
 
-            <div className="mt-4 border-t border-[var(--border)] pt-3.5">
+            {/* Selected day unified Tasks + Habits & Routine */}
+            <div className="mt-4 border-t border-[var(--border)] pt-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-baseline gap-2">
                   <h3 className="text-sm font-semibold text-[var(--foreground)]">
                     {formatSelectedDayHeading(selectedCalendarYmd)}
                   </h3>
-                  {selectedCalendarYmd === todayYmd && (
-                    <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                      Hoje
+                  {isViewingToday && (
+                    <span className="text-xs font-medium text-[var(--accent)]">
+                      · Hoje
                     </span>
                   )}
                 </div>
                 <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                  {selectedTasks.length} {selectedTasks.length === 1 ? 'tarefa' : 'tarefas'} ·{' '}
+                  {pendingSelectedCount} {pendingSelectedCount === 1 ? 'tarefa pendente' : 'tarefas pendentes'} ·{' '}
                   {doneHabitsForSelected}/{totalHabitsForSelected} hábitos
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-12">
-                <div className="md:col-span-7">
+              <div
+                className={`mt-4 grid grid-cols-1 gap-6 ${
+                  colSpan === 2 ? 'lg:grid-cols-12' : ''
+                }`}
+              >
+                <div className={colSpan === 2 ? 'lg:col-span-7' : ''}>
+                  <div className="flex items-baseline justify-between gap-2 pb-1">
+                    <h4 className="text-xs font-semibold text-[var(--muted)]">
+                      Tarefas e compromissos
+                    </h4>
+                    <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                      {selectedTasks.length}
+                    </span>
+                  </div>
                   {selectedTasks.length === 0 ? (
-                    <p className="text-xs text-[var(--muted)]">
-                      Nenhuma tarefa agendada para este dia.
+                    <p className="py-4 text-sm text-[var(--muted)]">
+                      {isViewingToday
+                        ? 'Sem tarefas planejadas para hoje.'
+                        : 'Nenhuma tarefa agendada para este dia.'}
                     </p>
                   ) : (
                     <ul className="divide-y divide-[var(--border)]">
-                      {selectedTasks.slice(0, 4).map((rec) => {
+                      {selectedTasks.slice(0, 6).map((rec) => {
                         const isDone = rec.status === 'concluido';
+                        const isFixed =
+                          !rec.isFlexible &&
+                          (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
+                        const periodBadge = formatTaskPeriodBadge(rec, selectedCalendarYmd);
+                        const taskAreas = rec.areaIds
+                          .map((areaId) => areaById.get(areaId)?.name)
+                          .filter(Boolean)
+                          .join(', ');
+                        const taskProject = rec.projectId
+                          ? projectById.get(rec.projectId)?.name
+                          : null;
                         return (
-                          <li
-                            key={rec.id}
-                            className="flex items-center justify-between gap-3 py-2 text-xs"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
+                          <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
+                            <div className="flex min-w-0 items-start gap-3">
                               <button
                                 type="button"
                                 onClick={() =>
                                   void updateRecord(
                                     rec.id,
                                     { status: isDone ? 'ativo' : 'concluido' },
-                                    'Atualizado pelo calendário de 7 dias'
+                                    'Atualizado pelo painel Início'
+                                  ).then(() =>
+                                    notify(isDone ? 'Tarefa reaberta.' : 'Concluído.', 'ok')
                                   )
                                 }
                                 aria-pressed={isDone}
                                 aria-label={
                                   isDone ? `Reabrir "${rec.title}"` : `Concluir "${rec.title}"`
                                 }
-                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
                                   isDone
                                     ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
                                     : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
                                 }`}
                               >
-                                {isDone && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                                {isDone && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setOpenRecordId(rec.id)}
-                                className={`truncate text-left text-xs font-medium hover:text-[var(--accent)] ${
-                                  isDone
-                                    ? 'text-[var(--muted)] line-through'
-                                    : 'text-[var(--foreground)]'
-                                }`}
-                              >
-                                {rec.title}
-                              </button>
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenRecordId(rec.id)}
+                                  className={`text-left text-sm font-medium hover:text-[var(--accent)] ${
+                                    isDone
+                                      ? 'text-[var(--muted)] line-through'
+                                      : 'text-[var(--foreground)]'
+                                  }`}
+                                >
+                                  {rec.title}
+                                </button>
+                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                                  <span>
+                                    {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
+                                    {taskAreas ? ` · ${taskAreas}` : ''}
+                                    {taskProject ? ` · ${taskProject}` : ''}
+                                  </span>
+                                  {periodBadge && (
+                                    <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
+                                      · {periodBadge}
+                                    </span>
+                                  )}
+                                  {rec.tags.map((t) => (
+                                    <span
+                                      key={t.label}
+                                      className="text-[11px] text-[var(--muted-soft)]"
+                                    >
+                                      · #{t.label}
+                                    </span>
+                                  ))}
+                                </p>
+                              </div>
                             </div>
                             {rec.scheduledTime && (
-                              <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-[11px] text-[var(--accent)]">
+                              <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-xs text-[var(--accent)]">
                                 <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                                 {rec.scheduledTime}
                               </span>
@@ -1400,36 +1496,70 @@ export function HomeView() {
                       })}
                     </ul>
                   )}
+                  {isViewingToday && routine.carryoverFlexible.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveModule('rotina')}
+                      className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                    >
+                      <span>
+                        <strong className="font-mono-tabular font-medium text-[var(--foreground)]">
+                          {routine.carryoverFlexible.length}
+                        </strong>{' '}
+                        {routine.carryoverFlexible.length === 1
+                          ? 'tarefa em aberto de dias anteriores (sem atraso)'
+                          : 'tarefas em aberto de dias anteriores (sem atraso)'}
+                      </span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
 
-                <div className="md:col-span-5 md:border-l md:border-[var(--border)] md:pl-4">
+                <div
+                  className={
+                    colSpan === 2
+                      ? 'lg:col-span-5 lg:border-l lg:border-[var(--border)] lg:pl-6'
+                      : 'border-t border-[var(--border)] pt-4'
+                  }
+                >
+                  <div className="flex items-baseline justify-between gap-2 pb-1">
+                    <h4 className="text-xs font-semibold text-[var(--muted)]">
+                      Hábitos e rotina
+                    </h4>
+                    <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                      {doneHabitsForSelected}/{totalHabitsForSelected}
+                    </span>
+                  </div>
                   {selectedCalendarHabits.length === 0 ? (
-                    <p className="text-xs text-[var(--muted)]">
-                      Nenhum hábito programado para este dia.
+                    <p className="py-4 text-sm text-[var(--muted)]">
+                      {activeHabits.length > 0
+                        ? 'Nenhum hábito programado para este dia.'
+                        : 'Nenhum hábito ativo.'}
                     </p>
                   ) : (
                     <ul className="divide-y divide-[var(--border)]">
-                      {selectedCalendarHabits.slice(0, 4).map((habit) => {
+                      {selectedCalendarHabits.slice(0, 6).map((habit) => {
+                        const stats = computeHabitStats(habit, habitLogs, selectedCalendarYmd);
                         const isDone = selectedCalendarSummary.habitsDoneIds.includes(habit.id);
                         return (
-                          <li key={habit.id} className="py-2">
+                          <li key={habit.id} className="flex items-center justify-between gap-3 py-3">
                             <button
                               type="button"
                               onClick={() => void toggleHabitLog(habit.id, selectedCalendarYmd)}
                               aria-pressed={isDone}
-                              className="flex w-full items-center gap-2.5 text-left"
+                              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                             >
                               <span
-                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
                                   isDone
                                     ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
                                     : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
                                 }`}
                               >
-                                {isDone && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                                {isDone && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
                               </span>
                               <span
-                                className={`truncate text-xs ${
+                                className={`truncate text-sm ${
                                   isDone
                                     ? 'text-[var(--muted)]'
                                     : 'font-medium text-[var(--foreground)]'
@@ -1438,6 +1568,9 @@ export function HomeView() {
                                 {habit.name}
                               </span>
                             </button>
+                            <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
+                              {stats.last7Count}/{stats.last7Target} sem
+                            </span>
                           </li>
                         );
                       })}
@@ -1450,212 +1583,21 @@ export function HomeView() {
         );
       }
 
-      case 'hoje': {
-        const todayItems = [...routine.fixedToday, ...routine.flexibleToday];
-        return (
-          <section
-            key={id}
-            aria-label="O seu dia hoje"
-            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--border)] pb-3">
-              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                <div className="flex items-center gap-2">
-                  <CalendarCheck2
-                    className="h-4 w-4 text-[var(--accent)]"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <h2 className="font-display text-xl font-semibold text-[var(--foreground)]">
-                    O seu dia hoje
-                  </h2>
-                </div>
-                <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                  {todayItems.length} {todayItems.length === 1 ? 'tarefa' : 'tarefas'} ·{' '}
-                  {doneHabitsToday}/{scheduledHabitsToday.length} hábitos
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveModule('rotina')}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Abrir Tarefas e hábitos
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <div className="flex items-baseline justify-between gap-2 pb-1">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
-                    Tarefas e compromissos
-                  </h3>
-                  <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
-                    {todayItems.length}
-                  </span>
-                </div>
-                {todayItems.length === 0 ? (
-                  <p className="py-4 text-sm text-[var(--muted)]">
-                    Sem tarefas planejadas para hoje.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-[var(--border)]">
-                    {todayItems.slice(0, 6).map((rec) => {
-                      const isFixed =
-                        !rec.isFlexible &&
-                        (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
-                      const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
-                      const taskAreas = rec.areaIds
-                        .map((areaId) => areaById.get(areaId)?.name)
-                        .filter(Boolean)
-                        .join(', ');
-                      const taskProject = rec.projectId ? projectById.get(rec.projectId)?.name : null;
-                      return (
-                        <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
-                          <div className="flex min-w-0 items-start gap-3">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void updateRecord(
-                                  rec.id,
-                                  { status: 'concluido' },
-                                  'Concluído pelo painel Início'
-                                ).then(() => notify('Concluído.', 'ok'))
-                              }
-                              aria-label={`Concluir "${rec.title}"`}
-                              className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
-                            />
-                            <div className="min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => setOpenRecordId(rec.id)}
-                                className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
-                              >
-                                {rec.title}
-                              </button>
-                              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                                <span>
-                                  {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
-                                  {taskAreas ? ` · ${taskAreas}` : ''}
-                                  {taskProject ? ` · ${taskProject}` : ''}
-                                </span>
-                                {periodBadge && (
-                                  <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
-                                    {periodBadge}
-                                  </span>
-                                )}
-                                {rec.tags.map((t) => (
-                                  <span
-                                    key={t.label}
-                                    className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
-                                  >
-                                    #{t.label}
-                                  </span>
-                                ))}
-                              </p>
-                            </div>
-                          </div>
-                          {rec.scheduledTime && (
-                            <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-xs text-[var(--accent)]">
-                              <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                              {rec.scheduledTime}
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                {routine.carryoverFlexible.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveModule('rotina')}
-                    className="mt-2 inline-flex items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
-                  >
-                    <span>
-                      <strong className="font-mono-tabular font-medium text-[var(--foreground)]">
-                        {routine.carryoverFlexible.length}
-                      </strong>{' '}
-                      {routine.carryoverFlexible.length === 1
-                        ? 'tarefa em aberto de dias anteriores (sem atraso)'
-                        : 'tarefas em aberto de dias anteriores (sem atraso)'}
-                    </span>
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-
-              <div className="lg:col-span-5 lg:border-l lg:border-[var(--border)] lg:pl-6">
-                <div className="flex items-baseline justify-between gap-2 pb-1">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
-                    Hábitos do dia
-                  </h3>
-                  <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
-                    {doneHabitsToday}/{scheduledHabitsToday.length}
-                  </span>
-                </div>
-                {scheduledHabitsToday.length === 0 ? (
-                  <p className="py-4 text-sm text-[var(--muted)]">
-                    {activeHabits.length > 0
-                      ? 'Nenhum hábito programado para hoje.'
-                      : 'Nenhum hábito ativo.'}
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-[var(--border)]">
-                    {scheduledHabitsToday.slice(0, 6).map((habit) => {
-                      const stats = computeHabitStats(habit, habitLogs, todayYmd);
-                      return (
-                        <li key={habit.id} className="flex items-center justify-between gap-3 py-3">
-                          <button
-                            type="button"
-                            onClick={() => void toggleHabitLog(habit.id, todayYmd)}
-                            aria-pressed={stats.doneToday}
-                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                          >
-                            <span
-                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                                stats.doneToday
-                                  ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
-                                  : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
-                              }`}
-                            >
-                              {stats.doneToday && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
-                            </span>
-                            <span
-                              className={`truncate text-sm ${
-                                stats.doneToday
-                                  ? 'text-[var(--muted)]'
-                                  : 'font-medium text-[var(--foreground)]'
-                              }`}
-                            >
-                              {habit.name}
-                            </span>
-                          </button>
-                          <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                            {stats.last7Count}/{stats.last7Target} sem
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            </div>
-          </section>
-        );
-      }
-
       case 'entrada_projetos':
         return (
-          <div key={id} className="grid grid-cols-1 gap-10 lg:grid-cols-12">
+          <div
+            key={id}
+            className={`${spanClass} grid grid-cols-1 gap-6 ${
+              colSpan === 2 ? 'lg:grid-cols-12' : ''
+            }`}
+          >
             {/* Entrada Recente */}
             <section
               {...getCardNavProps(
                 () => setActiveModule('entrada'),
                 'Entrada recente — abrir Entrada'
               )}
-              className={`lg:col-span-5 ${CLICKABLE_SECTION_CLASS}`}
+              className={`${colSpan === 2 ? 'lg:col-span-5' : ''} ${CLICKABLE_SECTION_CLASS}`}
             >
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
                 <h2 className="font-display text-xl font-semibold">Entrada recente</h2>
@@ -1711,7 +1653,7 @@ export function HomeView() {
                 () => setActiveModule('projetos'),
                 'Projetos em destaque — abrir Projetos'
               )}
-              className={`lg:col-span-7 ${CLICKABLE_SECTION_CLASS}`}
+              className={`${colSpan === 2 ? 'lg:col-span-7' : ''} ${CLICKABLE_SECTION_CLASS}`}
             >
               <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
                 <h2 className="font-display text-xl font-semibold">Projetos em destaque</h2>
@@ -1787,7 +1729,7 @@ export function HomeView() {
               () => setActiveModule('objetivos'),
               'Objetivos em foco — abrir Objetivos'
             )}
-            className={CLICKABLE_SECTION_CLASS}
+            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
           >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Objetivos em foco</h2>
@@ -1803,7 +1745,11 @@ export function HomeView() {
             {activeObjectives.length === 0 ? (
               <p className="py-6 text-sm text-[var(--muted)]">Nenhum objetivo ativo no momento.</p>
             ) : (
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                className={`mt-4 grid grid-cols-1 gap-3 ${
+                  colSpan === 2 ? 'sm:grid-cols-2' : ''
+                }`}
+              >
                 {activeObjectives.slice(0, 4).map((obj) => {
                   const prog = computeObjectiveProgress(obj, projects, records);
                   return (
@@ -1849,7 +1795,7 @@ export function HomeView() {
               openOpportunitiesView,
               'Oportunidades em análise — abrir Oportunidades'
             )}
-            className={CLICKABLE_SECTION_CLASS}
+            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
           >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Oportunidades em análise</h2>
@@ -1906,7 +1852,7 @@ export function HomeView() {
               () => setActiveModule('biblioteca'),
               'Atualizados na Biblioteca — abrir Biblioteca'
             )}
-            className={CLICKABLE_SECTION_CLASS}
+            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
           >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Atualizados na Biblioteca</h2>
@@ -1968,7 +1914,7 @@ export function HomeView() {
               () => setActiveModule('areas'),
               'Áreas da vida — abrir Áreas da vida'
             )}
-            className={CLICKABLE_SECTION_CLASS}
+            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
           >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
               <h2 className="font-display text-xl font-semibold">Áreas da vida</h2>
@@ -1987,7 +1933,11 @@ export function HomeView() {
                 projetos e anotações.
               </p>
             ) : (
-              <div className="mt-4 grid grid-cols-1 gap-x-8 divide-y divide-[var(--border)] sm:grid-cols-2 lg:grid-cols-3 lg:gap-y-3 lg:divide-y-0">
+              <div
+                className={`mt-4 grid grid-cols-1 gap-x-8 divide-y divide-[var(--border)] sm:grid-cols-2 lg:gap-y-3 lg:divide-y-0 ${
+                  colSpan === 2 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
+                }`}
+              >
                 {activeAreas.map((area) => {
                   const recCount = records.filter(
                     (r) =>
@@ -2065,7 +2015,9 @@ export function HomeView() {
           </button>
         </div>
       ) : (
-        visibleBlocks.map((b) => renderBlock(b.id))
+        <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
+          {visibleBlocks.map((b) => renderBlock(b.id, b.colSpan))}
+        </div>
       )}
 
       {/* Dashboard customization dialog */}
@@ -2087,7 +2039,7 @@ export function HomeView() {
                   Personalizar painel Início
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--muted)]">
-                  Escolha quais blocos exibir e ajuste a ordem conforme sua rotina.
+                  Escolha quais blocos exibir, alterne entre meia largura (1/2) ou linha inteira (1/1) e ajuste a ordem.
                 </p>
               </div>
               <button
@@ -2105,10 +2057,11 @@ export function HomeView() {
                 .filter((b) => isAdmin || b.id !== 'financas')
                 .map((block, idx, visibleConfigList) => {
                 const info = DASHBOARD_BLOCK_LABELS[block.id];
+                const isHalf = block.colSpan === 1;
                 return (
                   <li
                     key={block.id}
-                    className="flex items-center justify-between gap-3 py-3 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs sm:flex-nowrap"
                   >
                     <div className="min-w-0 flex-1">
                       <p
@@ -2123,6 +2076,37 @@ export function HomeView() {
                       <p className="mt-0.5 text-[var(--muted)]">{info.description}</p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void toggleDashboardBlockColSpan(block.id)}
+                        aria-pressed={!isHalf}
+                        aria-label={
+                          isHalf
+                            ? `${info.title}: meia largura (1/2). Alternar para linha inteira (1/1)`
+                            : `${info.title}: linha inteira (1/1). Alternar para meia largura (1/2)`
+                        }
+                        title={
+                          isHalf
+                            ? 'Meia largura (1/2) no desktop — clique para linha inteira (1/1)'
+                            : 'Linha inteira (1/1) no desktop — clique para meia largura (1/2)'
+                        }
+                        className="font-mono-tabular inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border)] px-2 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
+                      >
+                        {isHalf ? (
+                          <Columns2
+                            className="h-3.5 w-3.5 text-[var(--muted)]"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <RectangleHorizontal
+                            className="h-3.5 w-3.5 text-[var(--accent)]"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{isHalf ? '1/2' : '1/1'}</span>
+                      </button>
                       <button
                         type="button"
                         disabled={idx === 0}

@@ -2,6 +2,7 @@ import type {
   AiAutonomyLevel,
   AlertPreferences,
   AutoRule,
+  DashboardBlockColSpan,
   DashboardBlockConfig,
   DashboardBlockId,
   EncryptedEnvelope,
@@ -193,10 +194,23 @@ const VALID_DASHBOARD_BLOCK_IDS = new Set<DashboardBlockId>(
   DEFAULT_DASHBOARD_CONFIG.map((b) => b.id)
 );
 
+const DEFAULT_DASHBOARD_COL_SPAN = new Map<DashboardBlockId, DashboardBlockColSpan>(
+  DEFAULT_DASHBOARD_CONFIG.map((b) => [b.id, b.colSpan])
+);
+
+function resolveColSpan(id: DashboardBlockId, rawColSpan: unknown): DashboardBlockColSpan {
+  if (rawColSpan === 1 || rawColSpan === 2) return rawColSpan;
+  return DEFAULT_DASHBOARD_COL_SPAN.get(id) ?? 2;
+}
+
 export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return DEFAULT_DASHBOARD_CONFIG.map((b) => ({ ...b }));
   }
+
+  const hasExplicitHoje = raw.some(
+    (item) => item && typeof item === 'object' && (item as { id?: unknown }).id === 'hoje'
+  );
 
   const seen = new Set<DashboardBlockId>();
   const cleaned: DashboardBlockConfig[] = [];
@@ -204,15 +218,22 @@ export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const rawId = (item as { id?: unknown }).id;
-    if (typeof rawId !== 'string' || !VALID_DASHBOARD_BLOCK_IDS.has(rawId as DashboardBlockId)) {
-      continue;
+    if (typeof rawId !== 'string') continue;
+
+    let id: DashboardBlockId | null = null;
+    if (rawId === 'calendario_semana') {
+      if (hasExplicitHoje) continue;
+      id = 'hoje';
+    } else if (VALID_DASHBOARD_BLOCK_IDS.has(rawId as DashboardBlockId)) {
+      id = rawId as DashboardBlockId;
     }
-    const id = rawId as DashboardBlockId;
-    if (seen.has(id)) continue;
+
+    if (!id || seen.has(id)) continue;
     seen.add(id);
     cleaned.push({
       id,
       visible: Boolean((item as { visible?: unknown }).visible),
+      colSpan: resolveColSpan(id, (item as { colSpan?: unknown }).colSpan),
     });
   }
 
@@ -222,16 +243,7 @@ export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
 
   for (const def of DEFAULT_DASHBOARD_CONFIG) {
     if (seen.has(def.id)) continue;
-    if (def.id === 'calendario_semana') {
-      const captureIdx = cleaned.findIndex((b) => b.id === 'captura');
-      if (captureIdx !== -1) {
-        cleaned.splice(captureIdx + 1, 0, { ...def });
-      } else {
-        cleaned.unshift({ ...def });
-      }
-    } else {
-      cleaned.push({ ...def });
-    }
+    cleaned.push({ ...def });
     seen.add(def.id);
   }
 
@@ -244,7 +256,7 @@ export function areDashboardConfigsEqual(
 ): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
-    if (a[i].id !== b[i].id || a[i].visible !== b[i].visible) {
+    if (a[i].id !== b[i].id || a[i].visible !== b[i].visible || a[i].colSpan !== b[i].colSpan) {
       return false;
     }
   }
@@ -274,7 +286,11 @@ export function serializeWorkspaceConfigForCloud(input: {
     encryptedGeminiKey: cleanedEncryptedGeminiKey,
     dashboardConfig: normalizedDashboard
       .slice(0, 20)
-      .map((b) => ({ id: clampStr(b.id, 40), visible: Boolean(b.visible) })),
+      .map((b) => ({
+        id: clampStr(b.id, 40),
+        visible: Boolean(b.visible),
+        colSpan: b.colSpan === 1 ? 1 : 2,
+      })),
     alertPreferences: {
       enabled: Boolean(alerts.enabled),
       inboxThreshold: clampInt(alerts.inboxThreshold, 1, 100, 5),

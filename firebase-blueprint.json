@@ -41,7 +41,7 @@
         "hasVault": { "type": "boolean" },
         "vaultMetadata": { "type": "object", "description": "Optional AES-256-GCM PBKDF2 wrapped-key metadata or null." },
         "encryptedGeminiKey": { "type": "object", "description": "Optional AES-256-GCM encrypted Gemini API key envelope wrapped with user Vault DEK or null." },
-        "dashboardConfig": { "type": "array", "description": "Ordered dashboard block visibility (max 20 entries)." },
+        "dashboardConfig": { "type": "array", "description": "Ordered dashboard block visibility and desktop colSpan 1|2 (max 20 entries)." },
         "alertPreferences": { "type": "object" },
         "financeHookConfig": { "type": "object" },
         "clientUpdatedAt": { "type": "string", "maxLength": 40 },
