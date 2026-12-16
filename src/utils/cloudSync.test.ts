@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {
+  Habit,
+  HabitLog,
   KnowledgeRecord,
   LifeArea,
   MonthlyFinanceSnapshot,
   PeriodicReview,
+  Project,
+  RadarItem,
 } from '../types/anotai';
 import {
   DEFAULT_ALERT_PREFERENCES,
@@ -14,10 +18,15 @@ import {
   areDashboardConfigsEqual,
   canUploadRecordToCloud,
   deserializeAreaFromCloud,
+  deserializeProjectFromCloud,
   deserializeRecordFromCloud,
   normalizeDashboardConfig,
   serializeAreaForCloud,
   serializeFinanceSnapshotForCloud,
+  serializeHabitForCloud,
+  serializeHabitLogForCloud,
+  serializeProjectForCloud,
+  serializeRadarItemForCloud,
   serializeRecordForCloud,
   serializeReviewForCloud,
   serializeWorkspaceConfigForCloud,
@@ -299,5 +308,135 @@ test('normalizeDashboardConfig resolves colSpan defaults, migrates legacy calend
   assert.equal(cloudPayload.dashboardConfig[1].id, 'hoje');
   assert.equal(cloudPayload.dashboardConfig[1].colSpan, 1);
 });
+
+test('serializeProjectForCloud preserves objective unification fields, favorites/order, and guards enums/empty names', () => {
+  const proj: Project = {
+    id: 'proj-unif-1',
+    name: '   ',
+    purpose: 'Unificado com horizonte e meta.',
+    areaIds: ['area-1'],
+    objectiveId: null,
+    horizon: 'longo',
+    targetDate: '2027-06-30',
+    progressMode: 'manual',
+    manualProgress: 135,
+    indicatorLabel: 'Marcos concluídos',
+    order: 3,
+    mode: 'invalido' as Project['mode'],
+    status: 'ativo' as unknown as Project['status'],
+    nextAction: '',
+    fronts: ['Frente A'],
+    isFeatured: false,
+    isFavorite: true,
+    requiresEpistemicTag: true,
+    createdAt: '2026-12-10T10:00:00.000Z',
+    updatedAt: '2026-12-16T10:00:00.000Z',
+  };
+  const { docData } = serializeProjectForCloud('uid-owner-1', proj);
+  assert.equal(docData.name, 'Projeto');
+  assert.equal(docData.horizon, 'longo');
+  assert.equal(docData.targetDate, '2027-06-30');
+  assert.equal(docData.progressMode, 'manual');
+  assert.equal(docData.manualProgress, 100);
+  assert.equal(docData.indicatorLabel, 'Marcos concluídos');
+  assert.equal(docData.order, 3);
+  assert.equal(docData.mode, 'simples');
+  assert.equal(docData.status, 'em_desenvolvimento');
+  assert.equal(docData.isFavorite, true);
+  assert.equal(docData.isFeatured, true);
+
+  const restored = deserializeProjectFromCloud(docData as unknown as Record<string, unknown>);
+  assert.equal(restored.horizon, 'longo');
+  assert.equal(restored.isFavorite, true);
+  assert.equal(restored.order, 3);
+});
+
+test('serializeHabitForCloud, serializeAreaForCloud, and serializeRecordForCloud guard isFavorite, order, and cadence invariants', () => {
+  const habit: Habit = {
+    id: 'hab-1',
+    name: '',
+    description: '',
+    areaId: null,
+    cadence: 'dias_especificos',
+    daysOfWeek: [],
+    targetPerWeek: 3,
+    preferredPeriod: 'desconhecido' as Habit['preferredPeriod'],
+    paused: false,
+    archived: false,
+    isFavorite: true,
+    order: 2,
+    createdAt: '2026-12-10T10:00:00.000Z',
+    updatedAt: '2026-12-16T10:00:00.000Z',
+  };
+  const { docData: habDoc } = serializeHabitForCloud('uid-1', habit);
+  assert.equal(habDoc.name, 'Hábito');
+  assert.equal(habDoc.cadence, 'semanal');
+  assert.equal(habDoc.preferredPeriod, 'qualquer');
+  assert.equal(habDoc.isFavorite, true);
+  assert.equal(habDoc.order, 2);
+
+  const { docData: areaDoc } = serializeAreaForCloud('uid-1', {
+    id: 'area-empty',
+    name: ' ',
+    description: '',
+    icon: 'folder',
+    order: -1,
+    isFavorite: true,
+    archived: false,
+    createdAt: '2026-12-10T10:00:00.000Z',
+    updatedAt: '2026-12-16T10:00:00.000Z',
+  });
+  assert.equal(areaDoc.name, 'Área');
+  assert.equal(areaDoc.order, 0);
+  assert.equal(areaDoc.isFavorite, true);
+
+  const { docData: recDoc } = serializeRecordForCloud('uid-1', {
+    ...BASE_RECORD,
+    isFavorite: true,
+    order: 5,
+    status: 'invalid' as KnowledgeRecord['status'],
+    epistemicType: 'invalid' as KnowledgeRecord['epistemicType'],
+    privacyLevel: 'invalid' as KnowledgeRecord['privacyLevel'],
+  });
+  assert.equal(recDoc.isFavorite, true);
+  assert.equal(recDoc.order, 5);
+  assert.equal(recDoc.status, 'ativo');
+  assert.equal(recDoc.epistemicType, 'nao_definido');
+  assert.equal(recDoc.privacyLevel, 'pessoal');
+
+  const log: HabitLog = {
+    id: 'hlog-1',
+    habitId: 'hab-1',
+    date: '2026-12-16T12:00:00Z',
+    createdAt: '2026-12-16T12:00:00Z',
+  };
+  const { docData: logDoc } = serializeHabitLogForCloud('uid-1', log);
+  assert.equal(logDoc.date, '2026-12-16');
+});
+
+test('serializeRadarItemForCloud clamps epistemicType and suggestedRecordType to allowed rule enums', () => {
+  const rad: RadarItem = {
+    id: 'rad-1',
+    title: 'Sinal',
+    summary: 'Resumo',
+    justification: 'Motivo',
+    category: 'conexao',
+    priority: 'alta',
+    epistemicType: 'opiniao' as unknown as RadarItem['epistemicType'],
+    status: 'pendente',
+    origin: 'local',
+    sourceRecordIds: [],
+    areaIds: [],
+    projectId: null,
+    suggestedRecordType: 'entrada' as unknown as RadarItem['suggestedRecordType'],
+    convertedRecordId: null,
+    createdAt: '2026-12-16T10:00:00.000Z',
+    updatedAt: '2026-12-16T10:00:00.000Z',
+  };
+  const { docData } = serializeRadarItemForCloud('uid-1', rad);
+  assert.equal(docData.epistemicType, 'hipotese');
+  assert.equal(docData.suggestedRecordType, 'nota');
+});
+
 
 

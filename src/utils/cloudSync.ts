@@ -56,6 +56,30 @@ function clampStr(value: unknown, maxLen: number, fallback = ''): string {
   return value.length <= maxLen ? value : value.slice(0, maxLen);
 }
 
+function clampNonEmptyStr(value: unknown, maxLen: number, fallback: string): string {
+  if (typeof value !== 'string') return fallback.slice(0, maxLen);
+  if (value.trim().length === 0) return fallback.slice(0, maxLen);
+  return value.length <= maxLen ? value : value.slice(0, maxLen);
+}
+
+function clampEnum<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T
+): T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+    ? (value as T)
+    : fallback;
+}
+
+function clampYmd(value: unknown, fallback = '1970-01-01'): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  }
+  return fallback;
+}
+
 function clampOptStr(value: unknown, maxLen: number): string | null {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value !== 'string') return null;
@@ -129,8 +153,8 @@ export function stripInlineAttachmentBlobs(attachments: RecordAttachment[] | und
     }
     return {
       id: toFirestoreSafeId(att.id, 'att'),
-      name: clampStr(att.name, 200, 'anexo'),
-      mimeType: clampStr(att.mimeType, 128, 'application/octet-stream'),
+      name: clampNonEmptyStr(att.name, 200, 'anexo'),
+      mimeType: clampNonEmptyStr(att.mimeType, 128, 'application/octet-stream'),
       sizeBytes: clampInt(att.sizeBytes, 0, 100_000_000, 0),
       createdAt: clampStr(att.createdAt, 40, new Date().toISOString()),
     };
@@ -327,6 +351,22 @@ export function serializeRecordForCloud(ownerUid: string, rec: KnowledgeRecord) 
       }
     : null;
 
+  const status = clampEnum(
+    rec.status,
+    ['ativo', 'concluido', 'aguardando', 'arquivado'] as const,
+    'ativo'
+  );
+  const epistemicType = clampEnum(
+    rec.epistemicType,
+    ['nao_definido', 'fato', 'interpretacao', 'opiniao', 'hipotese', 'proposta'] as const,
+    'nao_definido'
+  );
+  const privacyLevel = clampEnum(
+    rec.privacyLevel,
+    ['pessoal', 'restrito', 'sensivel'] as const,
+    'pessoal'
+  );
+
   const docData = {
     ownerUid,
     id: safeId,
@@ -337,15 +377,18 @@ export function serializeRecordForCloud(ownerUid: string, rec: KnowledgeRecord) 
     projectId: clampOptStr(rec.projectId, 128),
     objectiveId: clampOptStr(rec.objectiveId, 128),
     frontName: clampOptStr(rec.frontName, 120),
-    status: rec.status,
-    epistemicType: rec.epistemicType,
-    privacyLevel: rec.privacyLevel,
+    status,
+    epistemicType,
+    privacyLevel,
     isEncrypted: Boolean(rec.isEncrypted && env),
     encryptedPayload: env,
-    tags: (rec.tags ?? []).slice(0, 40).map((t) => ({
-      label: clampStr(t.label, 60),
-      dimension: clampStr(t.dimension, 24, 'assunto'),
-    })),
+    tags: (Array.isArray(rec.tags) ? rec.tags : [])
+      .filter((t): t is NonNullable<KnowledgeRecord['tags'][number]> => Boolean(t && typeof t === 'object'))
+      .slice(0, 40)
+      .map((t) => ({
+        label: clampStr(t.label, 60),
+        dimension: clampStr(t.dimension, 24, 'assunto'),
+      })),
     sourceUrl: isSens ? '' : clampStr(rec.sourceUrl, 2048),
     sourceLabel: isSens ? '' : clampStr(rec.sourceLabel, 200),
     attachments: isSens ? [] : metadataList,
@@ -417,7 +460,7 @@ export function serializeAreaForCloud(ownerUid: string, area: LifeArea) {
     docData: {
       ownerUid,
       id: safeId,
-      name: clampStr(area.name, 120, 'Área'),
+      name: clampNonEmptyStr(area.name, 120, 'Área'),
       description: clampStr(area.description, 1000),
       icon: safeAreaIcon(area.icon),
       order: clampInt(area.order, 0, 1000, 0),
@@ -450,13 +493,17 @@ export function serializeObjectiveForCloud(ownerUid: string, obj: Objective) {
     docData: {
       ownerUid,
       id: safeId,
-      title: clampStr(obj.title, 240, 'Objetivo'),
+      title: clampNonEmptyStr(obj.title, 240, 'Objetivo'),
       purpose: clampStr(obj.purpose, 2000),
       areaIds: clampStrList(obj.areaIds, 20, 128),
-      horizon: obj.horizon,
-      status: obj.status,
+      horizon: clampEnum(obj.horizon, ['curto', 'medio', 'longo', 'continuo'] as const, 'medio'),
+      status: clampEnum(
+        obj.status,
+        ['em_desenvolvimento', 'aguardando', 'pausado', 'concluido', 'arquivado'] as const,
+        'em_desenvolvimento'
+      ),
       targetDate: clampOptStr(obj.targetDate, 20),
-      progressMode: obj.progressMode,
+      progressMode: obj.progressMode === 'auto' ? ('auto' as const) : ('manual' as const),
       manualProgress: clampOptNum(obj.manualProgress, 0, 100) ?? 0,
       indicatorLabel: clampStr(obj.indicatorLabel, 200),
       clientCreatedAt: clampStr(obj.createdAt, 40),
@@ -493,6 +540,17 @@ export function serializeProjectForCloud(ownerUid: string, proj: Project) {
       : proj.mode === 'continuo'
         ? 'continuo'
         : 'medio';
+  const mode = clampEnum(
+    proj.mode,
+    ['simples', 'complexo', 'continuo'] as const,
+    horizon === 'continuo' ? 'continuo' : 'simples'
+  );
+  const rawStatus = (proj.status as string) === 'ativo' ? 'em_desenvolvimento' : proj.status;
+  const status = clampEnum(
+    rawStatus,
+    ['em_desenvolvimento', 'aguardando', 'pausado', 'concluido', 'arquivado'] as const,
+    'em_desenvolvimento'
+  );
   const starred = Boolean(proj.isFavorite || proj.isFeatured);
   return {
     docId: safeId,
@@ -500,18 +558,18 @@ export function serializeProjectForCloud(ownerUid: string, proj: Project) {
       ownerUid,
       id: safeId,
       slug: clampStr(proj.slug, 120),
-      name: clampStr(proj.name, 200, 'Projeto'),
+      name: clampNonEmptyStr(proj.name, 200, 'Projeto'),
       purpose: clampStr(proj.purpose, 2000),
       areaIds: clampStrList(proj.areaIds, 20, 128),
       objectiveId: clampOptStr(proj.objectiveId, 128),
       horizon,
       targetDate: clampOptStr(proj.targetDate, 20),
-      progressMode: proj.progressMode === 'manual' ? 'manual' : 'auto',
+      progressMode: proj.progressMode === 'manual' ? ('manual' as const) : ('auto' as const),
       manualProgress: clampOptNum(proj.manualProgress, 0, 100) ?? 0,
       indicatorLabel: clampStr(proj.indicatorLabel, 200),
       order: clampOptNum(proj.order, 0, 1_000_000),
-      mode: proj.mode,
-      status: proj.status,
+      mode,
+      status,
       nextAction: clampStr(proj.nextAction, 500),
       fronts: clampStrList(proj.fronts, 25, 120),
       isFeatured: starred,
@@ -569,7 +627,7 @@ export function serializeMilestoneForCloud(ownerUid: string, ms: ProjectMileston
       ownerUid,
       id: safeId,
       projectId: toFirestoreSafeId(ms.projectId, 'proj'),
-      title: clampStr(ms.title, 240, 'Marco'),
+      title: clampNonEmptyStr(ms.title, 240, 'Marco'),
       description: clampStr(ms.description, 2000),
       frontName: clampOptStr(ms.frontName, 120),
       targetDate: clampOptStr(ms.targetDate, 20),
@@ -600,16 +658,24 @@ export function deserializeMilestoneFromCloud(raw: Record<string, unknown>): Pro
 
 export function serializeHabitForCloud(ownerUid: string, h: Habit) {
   const safeId = toFirestoreSafeId(h.id, 'hab');
-  const cadence: Habit['cadence'] =
+  const rawCadence: Habit['cadence'] =
     h.cadence === 'semanal' || h.cadence === 'dias_especificos' ? h.cadence : 'diario';
-  const daysOfWeek =
-    cadence === 'dias_especificos' ? normalizeHabitDaysOfWeek(h.daysOfWeek) : [];
+  const normalizedDays =
+    rawCadence === 'dias_especificos' ? normalizeHabitDaysOfWeek(h.daysOfWeek) : [];
+  const cadence: Habit['cadence'] =
+    rawCadence === 'dias_especificos' && normalizedDays.length === 0 ? 'semanal' : rawCadence;
+  const daysOfWeek = cadence === 'dias_especificos' ? normalizedDays : [];
+  const preferredPeriod = clampEnum(
+    h.preferredPeriod,
+    ['manha', 'tarde', 'noite', 'qualquer'] as const,
+    'qualquer'
+  );
   return {
     docId: safeId,
     docData: {
       ownerUid,
       id: safeId,
-      name: clampStr(h.name, 160, 'Hábito'),
+      name: clampNonEmptyStr(h.name, 160, 'Hábito'),
       description: clampStr(h.description, 1000),
       areaId: clampOptStr(h.areaId, 128),
       cadence,
@@ -620,7 +686,7 @@ export function serializeHabitForCloud(ownerUid: string, h: Habit) {
             ? Math.max(1, daysOfWeek.length)
             : clampInt(h.targetPerWeek, 1, 7, 3),
       daysOfWeek,
-      preferredPeriod: h.preferredPeriod,
+      preferredPeriod,
       paused: Boolean(h.paused),
       archived: Boolean(h.archived),
       isFavorite: Boolean(h.isFavorite),
@@ -664,13 +730,14 @@ export function deserializeHabitFromCloud(raw: Record<string, unknown>): Habit {
 
 export function serializeHabitLogForCloud(ownerUid: string, log: HabitLog) {
   const safeId = toFirestoreSafeId(log.id, 'hlog');
+  const createdYmd = clampYmd(log.createdAt, '1970-01-01');
   return {
     docId: safeId,
     docData: {
       ownerUid,
       id: safeId,
       habitId: toFirestoreSafeId(log.habitId, 'hab'),
-      date: clampStr(log.date, 10),
+      date: clampYmd(log.date, createdYmd),
       note: clampStr(log.note, 500),
       clientCreatedAt: clampStr(log.createdAt, 40),
     },
@@ -694,7 +761,7 @@ export function serializeRuleForCloud(ownerUid: string, rule: AutoRule) {
     docData: {
       ownerUid,
       id: safeId,
-      name: clampStr(rule.name, 120, 'Regra'),
+      name: clampNonEmptyStr(rule.name, 120, 'Regra'),
       keywords: clampStrList(rule.keywords, 30, 60),
       enabled: Boolean(rule.enabled),
       suggestAreaId: clampOptStr(rule.suggestAreaId, 128),
@@ -729,19 +796,35 @@ export function deserializeRuleFromCloud(raw: Record<string, unknown>): AutoRule
 
 export function serializeReviewForCloud(ownerUid: string, rev: PeriodicReview) {
   const safeId = toFirestoreSafeId(rev.id, 'rev');
+  const periodType: PeriodicReview['periodType'] = rev.periodType === 'mensal' ? 'mensal' : 'semanal';
+  const startDate = clampYmd(rev.startDate, '1970-01-01');
+  const endDate = clampYmd(rev.endDate, startDate);
+  const rawPeriodKey = clampStr(rev.periodKey, 16);
+  const periodKey = /^\d{4}-(W\d{2}|\d{2})$/.test(rawPeriodKey)
+    ? rawPeriodKey
+    : periodType === 'mensal'
+      ? startDate.slice(0, 7)
+      : `${startDate.slice(0, 4)}-W01`;
+  const status: PeriodicReview['status'] = rev.status === 'concluida' ? 'concluida' : 'rascunho';
+  const rhythmNote = clampEnum(
+    rev.rhythmNote ?? '',
+    ['', 'leve', 'equilibrado', 'intenso', 'disperso'] as const,
+    ''
+  );
+
   return {
     docId: safeId,
     docData: {
       ownerUid,
       id: safeId,
-      periodType: rev.periodType,
-      periodKey: clampStr(rev.periodKey, 16),
+      periodType,
+      periodKey,
       periodLabel: clampStr(rev.periodLabel, 120),
-      startDate: clampStr(rev.startDate, 10),
-      endDate: clampStr(rev.endDate, 10),
-      status: rev.status,
-      metrics: { ...rev.metrics },
-      checklist: (rev.checklist ?? []).slice(0, 30).map((c) => ({
+      startDate,
+      endDate,
+      status,
+      metrics: { ...(rev.metrics ?? {}) },
+      checklist: (Array.isArray(rev.checklist) ? rev.checklist : []).slice(0, 30).map((c) => ({
         id: clampStr(c.id, 60),
         label: clampStr(c.label, 240),
         done: Boolean(c.done),
@@ -752,7 +835,7 @@ export function serializeReviewForCloud(ownerUid: string, rev: PeriodicReview) {
       learnings: clampStr(rev.learnings, 10000),
       decisions: clampStr(rev.decisions, 10000),
       nextPriorities: clampStrList(rev.nextPriorities, 20, 300),
-      rhythmNote: rev.rhythmNote ?? '',
+      rhythmNote,
       linkedFinanceMonth: clampOptStr(rev.linkedFinanceMonth, 10),
       completedAt: clampOptStr(rev.completedAt, 40),
       clientCreatedAt: clampStr(rev.createdAt, 40),
@@ -789,13 +872,17 @@ export function deserializeReviewFromCloud(raw: Record<string, unknown>): Period
 
 export function serializeFinanceSnapshotForCloud(ownerUid: string, snap: MonthlyFinanceSnapshot) {
   const safeId = toFirestoreSafeId(snap.id, 'fin');
+  const rawMonthKey = clampStr(snap.monthKey, 7);
+  const monthKey = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonthKey) ? rawMonthKey : '1970-01';
+  const status = clampEnum(snap.status, ['folga', 'equilibrado', 'atencao'] as const, 'equilibrado');
+  const importedVia = clampEnum(snap.importedVia, ['manual', 'json', 'csv'] as const, 'manual');
   return {
     docId: safeId,
     docData: {
       ownerUid,
       id: safeId,
-      monthKey: clampStr(snap.monthKey, 7),
-      status: snap.status,
+      monthKey,
+      status,
       sourceApp: clampStr(snap.sourceApp, 80),
       savingsRatePct: clampOptNum(snap.savingsRatePct, 0, 100),
       reserveProgressPct: clampOptNum(snap.reserveProgressPct, 0, 100),
@@ -803,8 +890,8 @@ export function serializeFinanceSnapshotForCloud(ownerUid: string, snap: Monthly
       expenseTotal: clampOptNum(snap.expenseTotal, -1_000_000_000, 1_000_000_000),
       linkedObjectiveId: clampOptStr(snap.linkedObjectiveId, 128),
       note: clampStr(snap.note, 500),
-      privacyLevel: snap.privacyLevel === 'pessoal' ? 'pessoal' : 'restrito',
-      importedVia: snap.importedVia,
+      privacyLevel: snap.privacyLevel === 'pessoal' ? ('pessoal' as const) : ('restrito' as const),
+      importedVia,
       clientCreatedAt: clampStr(snap.createdAt, 40),
       clientUpdatedAt: clampStr(snap.updatedAt, 40),
     },
@@ -835,6 +922,28 @@ export function deserializeFinanceSnapshotFromCloud(
 
 export function serializeRadarItemForCloud(ownerUid: string, item: RadarItem) {
   const safeId = toFirestoreSafeId(item.id, 'rad');
+  const category = clampEnum(
+    item.category,
+    ['conexao', 'lacuna', 'pauta', 'oportunidade', 'manutencao', 'proximo_passo'] as const,
+    'conexao'
+  );
+  const priority = clampEnum(item.priority, ['alta', 'media', 'baixa'] as const, 'media');
+  const epistemicType = clampEnum(
+    item.epistemicType,
+    ['fato', 'interpretacao', 'hipotese', 'proposta'] as const,
+    'hipotese'
+  );
+  const status = clampEnum(
+    item.status,
+    ['pendente', 'aceita', 'ignorada', 'arquivada', 'convertida'] as const,
+    'pendente'
+  );
+  const origin: RadarItem['origin'] = item.origin === 'ia' ? 'ia' : 'local';
+  const suggestedRecordType = clampEnum(
+    item.suggestedRecordType,
+    ['tarefa', 'acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade'] as const,
+    'nota'
+  );
   return {
     docId: safeId,
     docData: {
@@ -843,15 +952,15 @@ export function serializeRadarItemForCloud(ownerUid: string, item: RadarItem) {
       title: clampStr(item.title, 240),
       summary: clampStr(item.summary, 2000),
       justification: clampStr(item.justification, 2000),
-      category: item.category,
-      priority: item.priority,
-      epistemicType: item.epistemicType,
-      status: item.status,
-      origin: item.origin,
+      category,
+      priority,
+      epistemicType,
+      status,
+      origin,
       sourceRecordIds: clampStrList(item.sourceRecordIds, 20, 128),
       areaIds: clampStrList(item.areaIds, 20, 128),
       projectId: clampOptStr(item.projectId, 128),
-      suggestedRecordType: item.suggestedRecordType,
+      suggestedRecordType,
       convertedRecordId: clampOptStr(item.convertedRecordId, 128),
       clientCreatedAt: clampStr(item.createdAt, 40),
       clientUpdatedAt: clampStr(item.updatedAt, 40),
@@ -885,12 +994,17 @@ export function deserializeRadarItemFromCloud(raw: Record<string, unknown>): Rad
 
 export function serializeExternalRefForCloud(ownerUid: string, ref: ExternalRef) {
   const safeId = toFirestoreSafeId(ref.id, 'ext');
+  const provider = clampEnum(
+    ref.provider,
+    ['google_calendar', 'google_drive', 'gmail'] as const,
+    'google_drive'
+  );
   return {
     docId: safeId,
     docData: {
       ownerUid,
       id: safeId,
-      provider: ref.provider,
+      provider,
       externalId: clampStr(ref.externalId, 256),
       title: clampStr(ref.title, 300),
       subtitle: clampStr(ref.subtitle, 500),
@@ -943,7 +1057,22 @@ export function deserializeExternalRefFromCloud(raw: Record<string, unknown>): E
 export function serializeVersionForCloud(ownerUid: string, ver: RecordVersion) {
   const safeId = toFirestoreSafeId(ver.id, 'ver');
   const snap = ver.snapshot;
-  const isSens = snap.privacyLevel === 'sensivel';
+  const privacyLevel = clampEnum(
+    snap.privacyLevel,
+    ['pessoal', 'restrito', 'sensivel'] as const,
+    'pessoal'
+  );
+  const status = clampEnum(
+    snap.status,
+    ['ativo', 'concluido', 'aguardando', 'arquivado'] as const,
+    'ativo'
+  );
+  const epistemicType = clampEnum(
+    snap.epistemicType,
+    ['nao_definido', 'fato', 'interpretacao', 'opiniao', 'hipotese', 'proposta'] as const,
+    'nao_definido'
+  );
+  const isSens = privacyLevel === 'sensivel';
   const env = isValidEnvelopeShape(snap.encryptedPayload)
     ? {
         v: 1 as const,
@@ -963,19 +1092,22 @@ export function serializeVersionForCloud(ownerUid: string, ver: RecordVersion) {
       isConflictSnapshot: Boolean(ver.isConflictSnapshot),
       conflictSource: clampStr(ver.conflictSource, 120),
       snapshot: {
-        recordType: snap.recordType,
+        recordType: normalizeRecordType(snap.recordType),
         title: clampStr(snap.title, 500),
         content: isSens ? '' : clampStr(snap.content, 60000),
         areaIds: clampStrList(snap.areaIds, 20, 128),
         projectId: clampOptStr(snap.projectId, 128),
         frontName: clampOptStr(snap.frontName, 120),
-        status: snap.status,
-        epistemicType: snap.epistemicType,
-        privacyLevel: snap.privacyLevel,
-        tags: (snap.tags ?? []).slice(0, 40).map((t) => ({
-          label: clampStr(t.label, 60),
-          dimension: clampStr(t.dimension, 24, 'assunto'),
-        })),
+        status,
+        epistemicType,
+        privacyLevel,
+        tags: (Array.isArray(snap.tags) ? snap.tags : [])
+          .filter((t): t is NonNullable<KnowledgeRecord['tags'][number]> => Boolean(t && typeof t === 'object'))
+          .slice(0, 40)
+          .map((t) => ({
+            label: clampStr(t.label, 60),
+            dimension: clampStr(t.dimension, 24, 'assunto'),
+          })),
         sourceUrl: isSens ? '' : clampStr(snap.sourceUrl, 2048),
         sourceLabel: isSens ? '' : clampStr(snap.sourceLabel, 200),
         isEncrypted: Boolean(snap.isEncrypted && env),
