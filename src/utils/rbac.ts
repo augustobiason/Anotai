@@ -34,40 +34,80 @@ export function setSandboxSessionActive(active: boolean): void {
 export const ALL_ANOTAI_MODULES: readonly ModuleId[] = [
   'inicio',
   'entrada',
-  'areas',
-  'objetivos',
-  'projetos',
   'rotina',
+  'financeiro',
+  'compras',
+  'alimentacao',
+  'projetos',
+  'acervo',
+  'revisoes_radar',
+  'areas',
   'biblioteca',
-  'integracoes',
   'radar',
   'revisoes',
-  'financeiro',
-  'alimentacao',
+  'integracoes',
   'configuracoes',
 ] as const;
 
-export const FINANCE_ONLY_MODULES: readonly ModuleId[] = ['financeiro'] as const;
+export const DEFAULT_PARTNER_MODULES: readonly ModuleId[] = [
+  'financeiro',
+  'compras',
+  'alimentacao',
+] as const;
+
+export const FINANCE_ONLY_MODULES: readonly ModuleId[] = DEFAULT_PARTNER_MODULES;
+
+export const PARTNER_ASSIGNABLE_MODULES: ReadonlyArray<{
+  id: ModuleId;
+  label: string;
+}> = [
+  { id: 'financeiro', label: 'Painel Financeiro' },
+  { id: 'compras', label: 'Compras' },
+  { id: 'alimentacao', label: 'Alimentação' },
+];
+
+const VALID_MODULE_SET = new Set<string>([
+  ...ALL_ANOTAI_MODULES,
+  'objetivos',
+]);
 
 export const MODULE_TO_PATH: Record<ModuleId, string> = {
   inicio: '/',
   entrada: '/entrada',
-  areas: '/areas',
-  objetivos: '/objetivos',
+  areas: '/acervo',
+  objetivos: '/projetos',
   projetos: '/projetos',
   rotina: '/rotina',
-  biblioteca: '/biblioteca',
+  biblioteca: '/acervo',
+  acervo: '/acervo',
   integracoes: '/integracoes',
-  radar: '/radar',
-  revisoes: '/revisoes',
+  radar: '/revisoes-radar',
+  revisoes: '/revisoes-radar',
+  revisoes_radar: '/revisoes-radar',
   financeiro: '/financeiro',
+  compras: '/compras',
   alimentacao: '/alimentacao',
   configuracoes: '/configuracoes',
 };
 
-const PATH_TO_MODULE_MAP = new Map<string, ModuleId>(
-  Object.entries(MODULE_TO_PATH).map(([mod, path]) => [path, mod as ModuleId])
-);
+const PATH_TO_MODULE_MAP = new Map<string, ModuleId>([
+  ['/', 'inicio'],
+  ['/entrada', 'entrada'],
+  ['/projetos', 'projetos'],
+  ['/objetivos', 'projetos'],
+  ['/rotina', 'rotina'],
+  ['/acervo', 'acervo'],
+  ['/areas', 'acervo'],
+  ['/biblioteca', 'acervo'],
+  ['/revisoes-radar', 'revisoes_radar'],
+  ['/revisoes', 'revisoes_radar'],
+  ['/radar', 'revisoes_radar'],
+  ['/integracoes', 'integracoes'],
+  ['/financeiro', 'financeiro'],
+  ['/compras', 'compras'],
+  ['/alimentacao', 'alimentacao'],
+  ['/configuracoes', 'configuracoes'],
+]);
 
 export function getAppBasePath(): string {
   try {
@@ -116,6 +156,12 @@ export function moduleToPath(moduleId: ModuleId): string {
 
 export function pathToModule(pathname: string): ModuleId | null {
   const normalized = normalizePathname(pathname);
+  if (normalized === '/financeiro/compras') {
+    return 'compras';
+  }
+  if (normalized === '/financeiro/alimentacao') {
+    return 'alimentacao';
+  }
   if (normalized === '/financeiro' || normalized.startsWith('/financeiro/')) {
     return 'financeiro';
   }
@@ -140,20 +186,40 @@ export function sanitizeModulesForRole(role: UserRole, rawModules?: unknown): Mo
     return [...ALL_ANOTAI_MODULES];
   }
   if (Array.isArray(rawModules)) {
-    const valid = rawModules.filter(
-      (m): m is ModuleId => m === 'financeiro'
-    );
-    if (valid.length > 0) return ['financeiro'];
+    const seen = new Set<ModuleId>();
+    const valid: ModuleId[] = [];
+    for (const item of rawModules) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!VALID_MODULE_SET.has(trimmed)) continue;
+      const normalized = (trimmed === 'objetivos' ? 'projetos' : trimmed) as ModuleId;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        valid.push(normalized);
+      }
+    }
+    if (valid.length > 0) return valid;
   }
-  return ['financeiro'];
+  return [...DEFAULT_PARTNER_MODULES];
 }
 
-export function getDefaultModuleForRole(role: UserRole): ModuleId {
-  return role === 'finance_only' ? 'financeiro' : 'inicio';
+export function getDefaultModuleForRole(role: UserRole, modules?: readonly string[]): ModuleId {
+  if (role === 'admin') return 'inicio';
+  const allowed = sanitizeModulesForRole('finance_only', modules);
+  if (allowed.includes('financeiro')) return 'financeiro';
+  return allowed[0] ?? 'financeiro';
 }
 
-export function getDefaultPathForRole(role: UserRole): string {
-  return moduleToPath(getDefaultModuleForRole(role));
+export function getDefaultPathForRole(role: UserRole, modules?: readonly string[]): string {
+  return moduleToPath(getDefaultModuleForRole(role, modules));
+}
+
+export function getAllowedPartnerModules(
+  profile: { role: UserRole; modules?: readonly string[] } | null | undefined
+): ModuleId[] {
+  if (!profile) return [];
+  if (profile.role === 'admin') return [...ALL_ANOTAI_MODULES];
+  return sanitizeModulesForRole('finance_only', profile.modules);
 }
 
 export function canAccessModule(
@@ -163,8 +229,31 @@ export function canAccessModule(
   if (!profile) return false;
   if (profile.role === 'admin') return true;
   if (profile.role === 'finance_only') {
-    const allowed = profile.modules && profile.modules.length > 0 ? profile.modules : FINANCE_ONLY_MODULES;
-    return moduleId === 'financeiro' && allowed.includes('financeiro');
+    const allowed = sanitizeModulesForRole('finance_only', profile.modules);
+    if (moduleId === 'objetivos') {
+      return allowed.includes('projetos') || allowed.includes('objetivos');
+    }
+    if (moduleId === 'acervo') {
+      return (
+        allowed.includes('acervo') ||
+        allowed.includes('biblioteca') ||
+        allowed.includes('areas')
+      );
+    }
+    if (moduleId === 'areas' || moduleId === 'biblioteca') {
+      return allowed.includes(moduleId) || allowed.includes('acervo');
+    }
+    if (moduleId === 'revisoes_radar') {
+      return (
+        allowed.includes('revisoes_radar') ||
+        allowed.includes('revisoes') ||
+        allowed.includes('radar')
+      );
+    }
+    if (moduleId === 'radar' || moduleId === 'revisoes') {
+      return allowed.includes(moduleId) || allowed.includes('revisoes_radar');
+    }
+    return allowed.includes(moduleId);
   }
   return false;
 }
@@ -175,9 +264,12 @@ export function resolveAuthorizedModule(
 ): ModuleId {
   if (!profile) return 'inicio';
   if (requestedModule && canAccessModule(profile, requestedModule)) {
+    if (requestedModule === 'objetivos') return 'projetos';
+    if (requestedModule === 'areas' || requestedModule === 'biblioteca') return 'acervo';
+    if (requestedModule === 'radar' || requestedModule === 'revisoes') return 'revisoes_radar';
     return requestedModule;
   }
-  return getDefaultModuleForRole(profile.role);
+  return getDefaultModuleForRole(profile.role, profile.modules);
 }
 
 export function buildUserIndexedDbName(uid: string): string {

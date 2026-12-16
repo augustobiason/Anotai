@@ -81,6 +81,7 @@
         "startDate": { "type": "string", "maxLength": 20 },
         "endDate": { "type": "string", "maxLength": 20 },
         "dueDate": { "type": "string", "maxLength": 20 },
+        "isFavorite": { "type": "boolean" },
         "order": { "type": "number" },
         "deviceId": { "type": "string", "maxLength": 128 },
         "version": { "type": "integer" },
@@ -90,11 +91,11 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "id", "recordType", "title", "content", "areaIds", "projectId", "objectiveId", "frontName", "status", "epistemicType", "privacyLevel", "isEncrypted", "encryptedPayload", "tags", "sourceUrl", "sourceLabel", "attachments", "linkedRecordIds", "opportunityMeta", "isFlexible", "scheduledDate", "scheduledTime", "startDate", "endDate", "dueDate", "order", "deviceId", "version", "archivedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "id", "recordType", "title", "content", "areaIds", "projectId", "objectiveId", "frontName", "status", "epistemicType", "privacyLevel", "isEncrypted", "encryptedPayload", "tags", "sourceUrl", "sourceLabel", "attachments", "linkedRecordIds", "opportunityMeta", "isFlexible", "scheduledDate", "scheduledTime", "startDate", "endDate", "dueDate", "isFavorite", "order", "deviceId", "version", "archivedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudArea": {
       "title": "CloudArea",
-      "description": "Life area organizing objectives, projects, and records.",
+      "description": "Life area organizing projects and records.",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -103,13 +104,14 @@
         "description": { "type": "string", "maxLength": 1000 },
         "icon": { "type": "string", "enum": ["user", "briefcase", "newspaper", "heart", "book", "wallet", "compass", "layers", "landmark", "folder", "target", "pen", "home", "users", "utensils", "coffee", "leaf", "sun", "dumbbell", "stethoscope", "dog", "graduation", "brain", "code", "cpu", "chart", "piggy", "scale", "building", "lightbulb", "music", "camera", "film", "mic", "palette", "globe", "plane", "car", "map", "calendar", "shield", "wrench"] },
         "order": { "type": "integer" },
+        "isFavorite": { "type": "boolean" },
         "archived": { "type": "boolean" },
         "clientCreatedAt": { "type": "string", "maxLength": 40 },
         "clientUpdatedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "id", "name", "description", "icon", "order", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "id", "name", "description", "icon", "order", "isFavorite", "archived", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudObjective": {
       "title": "CloudObjective",
@@ -146,18 +148,25 @@
         "purpose": { "type": "string", "maxLength": 2000 },
         "areaIds": { "type": "array" },
         "objectiveId": { "type": "string", "maxLength": 128 },
+        "horizon": { "type": "string", "enum": ["curto", "medio", "longo", "continuo"] },
+        "targetDate": { "type": "string", "maxLength": 20 },
+        "progressMode": { "type": "string", "enum": ["auto", "manual"] },
+        "manualProgress": { "type": "number" },
+        "indicatorLabel": { "type": "string", "maxLength": 200 },
+        "order": { "type": "number" },
         "mode": { "type": "string", "enum": ["simples", "complexo", "continuo"] },
         "status": { "type": "string", "enum": ["em_desenvolvimento", "aguardando", "pausado", "concluido", "arquivado"] },
         "nextAction": { "type": "string", "maxLength": 500 },
         "fronts": { "type": "array" },
         "isFeatured": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
         "requiresEpistemicTag": { "type": "boolean" },
         "clientCreatedAt": { "type": "string", "maxLength": 40 },
         "clientUpdatedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "id", "slug", "name", "purpose", "areaIds", "objectiveId", "mode", "status", "nextAction", "fronts", "isFeatured", "requiresEpistemicTag", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "id", "slug", "name", "purpose", "areaIds", "objectiveId", "horizon", "targetDate", "progressMode", "manualProgress", "indicatorLabel", "order", "mode", "status", "nextAction", "fronts", "isFeatured", "isFavorite", "requiresEpistemicTag", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudMilestone": {
       "title": "CloudMilestone",
@@ -197,13 +206,14 @@
         "preferredPeriod": { "type": "string", "enum": ["manha", "tarde", "noite", "qualquer"] },
         "paused": { "type": "boolean" },
         "archived": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
         "order": { "type": "number" },
         "clientCreatedAt": { "type": "string", "maxLength": 40 },
         "clientUpdatedAt": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["ownerUid", "id", "name", "description", "areaId", "cadence", "targetPerWeek", "daysOfWeek", "preferredPeriod", "paused", "archived", "order", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "id", "name", "description", "areaId", "cadence", "targetPerWeek", "daysOfWeek", "preferredPeriod", "paused", "archived", "isFavorite", "order", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "CloudHabitLog": {
       "title": "CloudHabitLog",

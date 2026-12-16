@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ExternalLink,
   History,
   LayoutList,
@@ -7,6 +9,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Star,
   Table2,
 } from 'lucide-react';
 import { useAnotai } from '../../context/AnotaiContext';
@@ -24,13 +27,15 @@ import {
 import { extractUniqueTags, filterRecords, isSafeUrl } from '../../utils/domain';
 import { formatShortDate } from '../../utils/format';
 
-export function LibraryView() {
+export function LibraryView({ embedded = false }: { embedded?: boolean } = {}) {
   const {
     records,
     areas,
     projects,
     setOpenRecordId,
     openQuickCapture,
+    toggleFavoriteRecord,
+    reorderRoutineTask,
   } = useAnotai();
 
   const [query, setQuery] = useState('');
@@ -76,6 +81,8 @@ export function LibraryView() {
     ]
   );
 
+  const orderedIds = useMemo(() => filtered.map((r) => r.id), [filtered]);
+
   const hasActiveFilters =
     query.trim() !== '' ||
     areaId !== 'todas' ||
@@ -101,14 +108,20 @@ export function LibraryView() {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight">Biblioteca</h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Base centralizada de notas, ideias, referências, fontes, decisões e oportunidades com
-            histórico de versões e busca textual.
-          </p>
-        </div>
+      <header
+        className={`flex flex-col justify-between gap-4 sm:flex-row sm:items-end ${
+          embedded ? 'sm:justify-end' : ''
+        }`}
+      >
+        {!embedded && (
+          <div>
+            <h1 className="font-display text-3xl font-semibold tracking-tight">Biblioteca</h1>
+            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+              Base centralizada de notas, ideias, referências, fontes, decisões e oportunidades com
+              histórico de versões e busca textual.
+            </p>
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-2">
           <div className="inline-flex rounded-lg bg-[var(--surface-subtle)] p-1">
             <button
@@ -317,7 +330,7 @@ export function LibraryView() {
         </div>
       ) : viewMode === 'lista' ? (
         <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
-          {filtered.map((rec) => {
+          {filtered.map((rec, idx) => {
             const areaText = rec.areaIds
               .map((id) => areaById.get(id))
               .filter(Boolean)
@@ -382,7 +395,7 @@ export function LibraryView() {
                     )}
                   </button>
 
-                  <div className="flex shrink-0 items-center gap-3 text-xs text-[var(--muted-soft)]">
+                  <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--muted-soft)]">
                     {rec.sourceUrl && isSafeUrl(rec.sourceUrl) && (
                       <a
                         href={rec.sourceUrl}
@@ -399,6 +412,45 @@ export function LibraryView() {
                       {rec.version}
                     </span>
                     <span className="font-mono-tabular">{formatShortDate(rec.updatedAt)}</span>
+                    <button
+                      type="button"
+                      onClick={() => void toggleFavoriteRecord(rec.id)}
+                      aria-label={
+                        rec.isFavorite
+                          ? `Remover "${rec.title}" dos favoritos`
+                          : `Favoritar "${rec.title}"`
+                      }
+                      aria-pressed={Boolean(rec.isFavorite)}
+                      className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                        rec.isFavorite
+                          ? 'text-[var(--accent)]'
+                          : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                      }`}
+                    >
+                      <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                    </button>
+                    {filtered.length > 1 && (
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => void reorderRoutineTask(rec.id, 'up', orderedIds)}
+                          aria-label={`Mover "${rec.title}" para cima`}
+                          className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === filtered.length - 1}
+                          onClick={() => void reorderRoutineTask(rec.id, 'down', orderedIds)}
+                          aria-label={`Mover "${rec.title}" para baixo`}
+                          className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </li>
@@ -407,7 +459,7 @@ export function LibraryView() {
         </ul>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)]">
-          <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[740px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)]">
                 <th className="px-4 py-2.5 font-medium">Título</th>
@@ -416,11 +468,12 @@ export function LibraryView() {
                 <th className="px-3 py-2.5 font-medium">Projeto / Área</th>
                 <th className="px-3 py-2.5 font-medium">Privacidade</th>
                 <th className="px-3 py-2.5 text-right font-medium">Versão</th>
-                <th className="px-4 py-2.5 text-right font-medium">Atualizado</th>
+                <th className="px-3 py-2.5 text-right font-medium">Atualizado</th>
+                <th className="px-4 py-2.5 text-right font-medium">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {filtered.map((rec) => {
+              {filtered.map((rec, idx) => {
                 const projName = rec.projectId ? projectById.get(rec.projectId) : null;
                 const firstArea = rec.areaIds[0] ? areaById.get(rec.areaIds[0]) : null;
                 return (
@@ -462,8 +515,51 @@ export function LibraryView() {
                     <td className="font-mono-tabular whitespace-nowrap px-3 py-2.5 text-right text-[var(--muted)]">
                       v{rec.version}
                     </td>
-                    <td className="font-mono-tabular whitespace-nowrap px-4 py-2.5 text-right text-[var(--muted)]">
+                    <td className="font-mono-tabular whitespace-nowrap px-3 py-2.5 text-right text-[var(--muted)]">
                       {formatShortDate(rec.updatedAt)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2 text-right">
+                      <div className="inline-flex items-center justify-end gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void toggleFavoriteRecord(rec.id)}
+                          aria-label={
+                            rec.isFavorite
+                              ? `Remover "${rec.title}" dos favoritos`
+                              : `Favoritar "${rec.title}"`
+                          }
+                          aria-pressed={Boolean(rec.isFavorite)}
+                          className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                            rec.isFavorite
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                          }`}
+                        >
+                          <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                        </button>
+                        {filtered.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => void reorderRoutineTask(rec.id, 'up', orderedIds)}
+                              aria-label={`Mover "${rec.title}" para cima`}
+                              className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === filtered.length - 1}
+                              onClick={() => void reorderRoutineTask(rec.id, 'down', orderedIds)}
+                              aria-label={`Mover "${rec.title}" para baixo`}
+                              className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

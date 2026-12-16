@@ -32,12 +32,6 @@ const AssistantView = lazy(() =>
 const SettingsView = lazy(() =>
   import('./components/views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const ShoppingListView = lazy(() =>
-  import('./components/views/ShoppingListView').then((m) => ({ default: m.ShoppingListView }))
-);
-const AlimentacaoView = lazy(() =>
-  import('../alimentacao/AlimentacaoView').then((m) => ({ default: m.AlimentacaoView }))
-);
 
 const TabFallback: React.FC = () => (
   <div className="flex min-h-[200px] items-center justify-center text-sm text-[var(--muted)]">
@@ -46,7 +40,7 @@ const TabFallback: React.FC = () => (
 );
 
 const FinanceiroRoutes: React.FC = () => {
-  const { ready, configs, showToast } = useFinance();
+  const { ready, configs } = useFinance();
   const [entryModalTab, setEntryModalTab] = useState<'manual' | 'ai' | 'file' | 'paste' | null>(null);
   const [entryInitialDraft, setEntryInitialDraft] = useState<EntryModalInitialDraft | null>(null);
 
@@ -126,22 +120,8 @@ const FinanceiroRoutes: React.FC = () => {
               </Suspense>
             }
           />
-          <Route
-            path="compras"
-            element={
-              <Suspense fallback={<TabFallback />}>
-                <ShoppingListView />
-              </Suspense>
-            }
-          />
-          <Route
-            path="alimentacao"
-            element={
-              <Suspense fallback={<TabFallback />}>
-                <AlimentacaoView onToast={showToast} embeddedInFinance />
-              </Suspense>
-            }
-          />
+          <Route path="compras" element={<Navigate to="/compras" replace />} />
+          <Route path="alimentacao" element={<Navigate to="/alimentacao" replace />} />
           <Route
             path="configuracoes"
             element={

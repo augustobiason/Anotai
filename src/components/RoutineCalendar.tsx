@@ -4,9 +4,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  FolderKanban,
   Plus,
 } from 'lucide-react';
-import type { Habit, HabitLog, KnowledgeRecord } from '../types/anotai';
+import type { Habit, HabitLog, KnowledgeRecord, Project } from '../types/anotai';
 import {
   CALENDAR_WEEKDAYS_SUN,
   buildDaySummaryIndex,
@@ -27,6 +28,7 @@ import { isHabitScheduledOnYmd } from '../utils/domain';
 interface RoutineCalendarProps {
   todayYmd: string;
   records: KnowledgeRecord[];
+  projects?: Project[];
   habits: Habit[];
   habitLogs: HabitLog[];
   calendarLinkedRecordIds: Set<string>;
@@ -72,6 +74,7 @@ function getIntensityCellClass(
 export function RoutineCalendar({
   todayYmd,
   records,
+  projects = [],
   habits,
   habitLogs,
   calendarLinkedRecordIds,
@@ -90,6 +93,11 @@ export function RoutineCalendar({
   const [dayKind, setDayKind] = useState<'flexivel' | 'compromisso'>('flexivel');
   const [dayTime, setDayTime] = useState('');
   const [dayError, setDayError] = useState('');
+
+  const projectById = useMemo(
+    () => new Map(projects.map((p) => [p.id, p.name])),
+    [projects]
+  );
 
   const activeHabits = useMemo(
     () => habits.filter((h) => !h.archived && !h.paused),
@@ -417,9 +425,11 @@ export function RoutineCalendar({
                         !rec.isFlexible &&
                         (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
                       const done = rec.status === 'concluido';
+                      const projName = rec.projectId ? projectById.get(rec.projectId) : null;
                       return (
                         <div
                           key={rec.id}
+                          title={projName ? `${rec.title} · ${projName}` : rec.title}
                           className={`truncate rounded px-1.5 py-0.5 text-[11px] leading-tight ${
                             done
                               ? 'bg-[var(--surface-subtle)] text-[var(--muted-soft)] line-through'
@@ -430,6 +440,11 @@ export function RoutineCalendar({
                         >
                           {rec.scheduledTime ? `${rec.scheduledTime} ` : ''}
                           {rec.title}
+                          {projName ? (
+                            <span className="ml-1 text-[10px] font-medium text-[var(--accent)]">
+                              · {projName}
+                            </span>
+                          ) : null}
                         </div>
                       );
                     })}
@@ -540,22 +555,31 @@ export function RoutineCalendar({
 
                   {/* Desktop entries */}
                   <div className="mt-1.5 hidden w-full flex-1 space-y-1 overflow-hidden sm:block">
-                    {combined.slice(0, 2).map((rec) => (
-                      <div
-                        key={rec.id}
-                        className={`truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
-                          rec.status === 'concluido'
-                            ? 'text-[var(--muted-soft)] line-through'
-                            : !rec.isFlexible &&
-                                (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
-                              ? 'border-l-2 border-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                              : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                        }`}
-                      >
-                        {rec.scheduledTime ? `${rec.scheduledTime} ` : ''}
-                        {rec.title}
-                      </div>
-                    ))}
+                    {combined.slice(0, 2).map((rec) => {
+                      const projName = rec.projectId ? projectById.get(rec.projectId) : null;
+                      return (
+                        <div
+                          key={rec.id}
+                          title={projName ? `${rec.title} · ${projName}` : rec.title}
+                          className={`truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
+                            rec.status === 'concluido'
+                              ? 'text-[var(--muted-soft)] line-through'
+                              : !rec.isFlexible &&
+                                  (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
+                                ? 'border-l-2 border-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                          }`}
+                        >
+                          {rec.scheduledTime ? `${rec.scheduledTime} ` : ''}
+                          {rec.title}
+                          {projName ? (
+                            <span className="ml-1 text-[9px] font-medium text-[var(--accent)]">
+                              · {projName}
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                     {combined.length > 2 && (
                       <p className="px-0.5 text-[10px] text-[var(--muted)]">
                         +{combined.length - 2}
@@ -661,21 +685,30 @@ export function RoutineCalendar({
 
                   {/* Desktop preview lines */}
                   <div className="mt-1 hidden w-full flex-1 space-y-0.5 overflow-hidden sm:block">
-                    {combined.slice(0, 2).map((rec) => (
-                      <div
-                        key={rec.id}
-                        className={`truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
-                          rec.status === 'concluido'
-                            ? 'text-[var(--muted-soft)] line-through'
-                            : !rec.isFlexible &&
-                                (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
-                              ? 'border-l-2 border-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                              : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                        }`}
-                      >
-                        {rec.title}
-                      </div>
-                    ))}
+                    {combined.slice(0, 2).map((rec) => {
+                      const projName = rec.projectId ? projectById.get(rec.projectId) : null;
+                      return (
+                        <div
+                          key={rec.id}
+                          title={projName ? `${rec.title} · ${projName}` : rec.title}
+                          className={`truncate rounded px-1 py-0.5 text-[10px] leading-tight ${
+                            rec.status === 'concluido'
+                              ? 'text-[var(--muted-soft)] line-through'
+                              : !rec.isFlexible &&
+                                  (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
+                                ? 'border-l-2 border-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                                : 'bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                          }`}
+                        >
+                          {rec.title}
+                          {projName ? (
+                            <span className="ml-1 text-[9px] font-medium text-[var(--accent)]">
+                              · {projName}
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                     {combined.length > 2 && (
                       <p className="px-0.5 text-[10px] text-[var(--muted)]">
                         +{combined.length - 2}
@@ -833,6 +866,7 @@ export function RoutineCalendar({
                   const isFixed =
                     !rec.isFlexible &&
                     (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
+                  const projName = rec.projectId ? projectById.get(rec.projectId) : null;
                   return (
                     <li key={rec.id} className="flex items-start justify-between gap-3 py-2.5">
                       <div className="flex min-w-0 items-start gap-2.5">
@@ -858,10 +892,18 @@ export function RoutineCalendar({
                           >
                             {rec.title}
                           </button>
-                          <p className="text-xs text-[var(--muted)]">
-                            {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
-                            {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
-                            {calendarLinkedRecordIds.has(rec.id) ? ' · Calendar' : ''}
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                            {projName && (
+                              <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--foreground)]">
+                                <FolderKanban className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                                {projName}
+                              </span>
+                            )}
+                            <span>
+                              {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
+                              {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
+                              {calendarLinkedRecordIds.has(rec.id) ? ' · Calendar' : ''}
+                            </span>
                           </p>
                         </div>
                       </div>

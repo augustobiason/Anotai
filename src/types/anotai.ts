@@ -6,10 +6,13 @@ export type ModuleId =
   | 'projetos'
   | 'rotina'
   | 'biblioteca'
+  | 'acervo'
   | 'integracoes'
   | 'radar'
   | 'revisoes'
+  | 'revisoes_radar'
   | 'financeiro'
+  | 'compras'
   | 'alimentacao'
   | 'configuracoes';
 
@@ -195,6 +198,7 @@ export interface LifeArea {
   description: string;
   icon: AreaIconKey;
   order: number;
+  isFavorite?: boolean;
   archived: boolean;
   createdAt: string;
   updatedAt: string;
@@ -222,11 +226,18 @@ export interface Project {
   purpose: string;
   areaIds: string[];
   objectiveId?: string | null;
+  horizon?: ObjectiveHorizon;
+  targetDate?: string | null;
+  progressMode?: 'auto' | 'manual';
+  manualProgress?: number; // 0-100
+  indicatorLabel?: string;
+  order?: number | null;
   mode: ProjectMode;
   status: ProjectStatus;
   nextAction: string;
   fronts: string[];
   isFeatured: boolean;
+  isFavorite?: boolean;
   requiresEpistemicTag: boolean;
   createdAt: string;
   updatedAt: string;
@@ -258,6 +269,7 @@ export interface Habit {
   preferredPeriod: 'manha' | 'tarde' | 'noite' | 'qualquer';
   paused: boolean;
   archived: boolean;
+  isFavorite?: boolean;
   order?: number | null;
   createdAt: string;
   updatedAt: string;
@@ -332,6 +344,7 @@ export interface KnowledgeRecord {
   startDate?: string | null; // YYYY-MM-DD
   endDate?: string | null; // YYYY-MM-DD
   dueDate?: string | null; // YYYY-MM-DD
+  isFavorite?: boolean;
   order?: number | null;
   deviceId?: string;
   version: number;
@@ -853,7 +866,7 @@ export const DASHBOARD_BLOCK_LABELS: Record<
   },
   resumo: {
     title: 'Resumo numérico',
-    description: 'Indicadores de pendências, projetos, objetivos e hábitos.',
+    description: 'Indicadores de pendências, projetos, destaques e hábitos.',
   },
   alertas: {
     title: 'Lembretes moderados',
@@ -868,8 +881,8 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     description: 'Últimas capturas ao lado dos projetos prioritários.',
   },
   objetivos: {
-    title: 'Objetivos em foco',
-    description: 'Andamento das metas pessoais vinculadas às áreas.',
+    title: 'Projetos por horizonte',
+    description: 'Andamento e prazos dos projetos unificados por horizonte.',
   },
   oportunidades: {
     title: 'Oportunidades em análise',

@@ -31,11 +31,8 @@ import { getRouterBasename, stripAppBase, toAppPath, canAccessModule } from './u
 const InboxView = lazy(() =>
   import('./components/views/InboxView').then((m) => ({ default: m.InboxView }))
 );
-const AreasView = lazy(() =>
-  import('./components/views/AreasView').then((m) => ({ default: m.AreasView }))
-);
-const ObjectivesView = lazy(() =>
-  import('./components/views/ObjectivesView').then((m) => ({ default: m.ObjectivesView }))
+const AcervoView = lazy(() =>
+  import('./components/views/AcervoView').then((m) => ({ default: m.AcervoView }))
 );
 const ProjectsView = lazy(() =>
   import('./components/views/ProjectsView').then((m) => ({ default: m.ProjectsView }))
@@ -43,23 +40,20 @@ const ProjectsView = lazy(() =>
 const RoutineView = lazy(() =>
   import('./components/views/RoutineView').then((m) => ({ default: m.RoutineView }))
 );
-const LibraryView = lazy(() =>
-  import('./components/views/LibraryView').then((m) => ({ default: m.LibraryView }))
-);
 const IntegrationsView = lazy(() =>
   import('./components/views/IntegrationsView').then((m) => ({ default: m.IntegrationsView }))
 );
-const RadarView = lazy(() =>
-  import('./components/views/RadarView').then((m) => ({ default: m.RadarView }))
+const ReviewsRadarView = lazy(() =>
+  import('./components/views/ReviewsRadarView').then((m) => ({ default: m.ReviewsRadarView }))
 );
 const SettingsView = lazy(() =>
   import('./components/views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const ReviewsView = lazy(() =>
-  import('./components/views/ReviewsView').then((m) => ({ default: m.ReviewsView }))
-);
 const FinanceiroView = lazy(() =>
   import('./components/views/FinanceiroView').then((m) => ({ default: m.FinanceiroView }))
+);
+const ComprasView = lazy(() =>
+  import('./modules/compras/ComprasView').then((m) => ({ default: m.ComprasView }))
 );
 const AlimentacaoView = lazy(() =>
   import('./modules/alimentacao/AlimentacaoView').then((m) => ({ default: m.AlimentacaoView }))
@@ -218,25 +212,26 @@ function AnotaiShell() {
       case 'entrada':
         return <InboxView />;
       case 'areas':
-        return <AreasView />;
+      case 'biblioteca':
+      case 'acervo':
+        return <AcervoView />;
       case 'objetivos':
-        return <ObjectivesView />;
       case 'projetos':
         return <ProjectsView />;
       case 'rotina':
         return <RoutineView />;
-      case 'biblioteca':
-        return <LibraryView />;
       case 'integracoes':
         return <IntegrationsView />;
       case 'configuracoes':
         return <SettingsView />;
       case 'radar':
-        return <RadarView />;
       case 'revisoes':
-        return <ReviewsView />;
+      case 'revisoes_radar':
+        return <ReviewsRadarView />;
       case 'financeiro':
         return <FinanceiroView />;
+      case 'compras':
+        return <ComprasView onToast={(msg) => notify(msg, 'ok')} />;
       case 'alimentacao':
         return <AlimentacaoView onToast={(msg) => notify(msg, 'ok')} />;
       default:
@@ -259,7 +254,7 @@ function AnotaiShell() {
   return (
     <Layout>
       {renderContent()}
-      {!isFinanceOnly && activeModule !== 'financeiro' && (
+      {!isFinanceOnly && (
         <Suspense fallback={null}>
           <QuickCaptureModal />
           <GlobalSearchModal />

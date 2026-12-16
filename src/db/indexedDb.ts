@@ -31,7 +31,7 @@ import {
 } from '../types/anotai';
 import { loadSandboxSeedData } from '../data/seed';
 import { normalizeDashboardConfig } from '../utils/cloudSync';
-import { normalizeRecordType } from '../utils/domain';
+import { migrateObjectivesToProjects, normalizeRecordType } from '../utils/domain';
 import { createId } from '../utils/format';
 import {
   buildUserIndexedDbName,
@@ -529,6 +529,7 @@ export const localRepo = {
           objectiveId: r.objectiveId ?? null,
           startDate: r.startDate ?? null,
           endDate: r.endDate ?? null,
+          isFavorite: Boolean(r.isFavorite),
           order: typeof r.order === 'number' ? r.order : null,
         }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -540,12 +541,82 @@ export const localRepo = {
           : null,
       }));
 
+      const migration = migrateObjectivesToProjects({
+        objectives,
+        projects,
+        records: normalizedRecords,
+        financeSnapshots,
+      });
+
+      let finalProjects = migration.projects;
+      let finalRecords = migration.records;
+      let finalSnapshots = migration.financeSnapshots;
+      let finalQueue = [...syncQueue];
+
+      if (migration.changed) {
+        const nowIso = new Date().toISOString();
+        const extraQueue: SyncQueueItem[] = [
+          ...migration.createdOrUpdatedProjects.map((p) => ({
+            id: createId('sq'),
+            entityType: 'project' as const,
+            entityId: p.id,
+            operation: 'update' as const,
+            baseVersion: 1,
+            queuedAt: nowIso,
+            deviceId,
+            summary: `Projeto unificado: ${p.name}`,
+          })),
+          ...migration.updatedRecords.map((r) => ({
+            id: createId('sq'),
+            entityType: 'record' as const,
+            entityId: r.id,
+            operation: 'update' as const,
+            baseVersion: r.version,
+            queuedAt: nowIso,
+            deviceId,
+            summary: `Vínculo atualizado: ${r.title}`,
+          })),
+          ...migration.updatedFinanceSnapshots.map((s) => ({
+            id: createId('sq'),
+            entityType: 'finance_snapshot' as const,
+            entityId: s.id,
+            operation: 'update' as const,
+            baseVersion: 1,
+            queuedAt: nowIso,
+            deviceId,
+            summary: `Resumo financeiro ${s.monthKey}`,
+          })),
+          ...migration.migratedObjectiveIds.map((objId) => ({
+            id: createId('sq'),
+            entityType: 'objective' as const,
+            entityId: objId,
+            operation: 'delete' as const,
+            baseVersion: 1,
+            queuedAt: nowIso,
+            deviceId,
+            summary: 'Objetivo migrado para Projeto',
+          })),
+        ];
+        finalQueue = [...finalQueue, ...extraQueue];
+        await Promise.all([
+          putManyInStore(db, 'projects', migration.createdOrUpdatedProjects),
+          putManyInStore(db, 'records', migration.updatedRecords),
+          putManyInStore(db, 'finance_snapshots', migration.updatedFinanceSnapshots),
+          replaceStore(db, 'objectives', []),
+          extraQueue.length > 0 ? putManyInStore(db, 'sync_queue', extraQueue) : Promise.resolve(),
+        ]);
+      }
+
       return {
         areas: areas.sort((a, b) => a.order - b.order),
-        objectives: objectives.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-        projects,
+        objectives: [],
+        projects: finalProjects.sort(
+          (a, b) =>
+            (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+            b.updatedAt.localeCompare(a.updatedAt)
+        ),
         milestones: milestones.sort((a, b) => a.order - b.order),
-        records: normalizedRecords,
+        records: finalRecords,
         versions: versions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
         habits: habits.sort(
           (a, b) =>
@@ -557,13 +628,13 @@ export const localRepo = {
         externalRefs: externalRefs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         radarItems: radarItems.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         reviews: reviews.sort((a, b) => b.startDate.localeCompare(a.startDate)),
-        financeSnapshots: financeSnapshots.sort((a, b) => b.monthKey.localeCompare(a.monthKey)),
+        financeSnapshots: finalSnapshots.sort((a, b) => b.monthKey.localeCompare(a.monthKey)),
         financeHookConfig: {
           ...DEFAULT_FINANCE_HOOK_CONFIG,
           ...(financeHookMeta?.value ?? {}),
         },
         aiAutonomyLevel,
-        syncQueue: syncQueue.sort((a, b) => b.queuedAt.localeCompare(a.queuedAt)),
+        syncQueue: finalQueue.sort((a, b) => b.queuedAt.localeCompare(a.queuedAt)),
         conflicts: conflicts.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt)),
         dashboardConfig: mergeDashboardConfig(dashMeta?.value),
         dashboardConfigUpdatedAt:
@@ -737,10 +808,14 @@ export const localRepo = {
     }
   },
 
-  async saveAreasBatch(areas: LifeArea[]): Promise<void> {
+  async saveAreasBatch(areas: LifeArea[], queueItems?: SyncQueueItem[]): Promise<void> {
     try {
       const db = await getDb();
-      await putManyInStore(db, 'areas', areas);
+      const tasks: Promise<void>[] = [putManyInStore(db, 'areas', areas)];
+      if (queueItems && queueItems.length > 0) {
+        tasks.push(putManyInStore(db, 'sync_queue', queueItems));
+      }
+      await Promise.all(tasks);
     } catch {
       // ignore
     }
@@ -769,11 +844,33 @@ export const localRepo = {
     }
   },
 
+  async clearObjectivesStore(): Promise<void> {
+    try {
+      const db = await getDb();
+      await replaceStore(db, 'objectives', []);
+    } catch {
+      // ignore
+    }
+  },
+
   async saveProject(project: Project, queueItem?: SyncQueueItem): Promise<void> {
     try {
       const db = await getDb();
       const tasks: Promise<void>[] = [putOneInStore(db, 'projects', project)];
       if (queueItem) tasks.push(putOneInStore(db, 'sync_queue', queueItem));
+      await Promise.all(tasks);
+    } catch {
+      // ignore
+    }
+  },
+
+  async saveProjectsBatch(projects: Project[], queueItems?: SyncQueueItem[]): Promise<void> {
+    try {
+      const db = await getDb();
+      const tasks: Promise<void>[] = [putManyInStore(db, 'projects', projects)];
+      if (queueItems && queueItems.length > 0) {
+        tasks.push(putManyInStore(db, 'sync_queue', queueItems));
+      }
       await Promise.all(tasks);
     } catch {
       // ignore
@@ -1251,6 +1348,7 @@ export const localRepo = {
       objectiveId: r.objectiveId ?? null,
       startDate: r.startDate ?? null,
       endDate: r.endDate ?? null,
+      isFavorite: Boolean(r.isFavorite),
       order: typeof r.order === 'number' ? r.order : null,
     }));
     const normalizedBackupRules = payload.rules.map((rule) => ({
@@ -1259,18 +1357,22 @@ export const localRepo = {
         ? normalizeRecordType(rule.suggestRecordType)
         : null,
     }));
+    const migration = migrateObjectivesToProjects({
+      objectives: Array.isArray(payload.objectives) ? payload.objectives : [],
+      projects: payload.projects,
+      records: normalizedBackupRecords,
+      financeSnapshots: Array.isArray(payload.financeSnapshots) ? payload.financeSnapshots : [],
+    });
     const tasks: Promise<void>[] = [
       replaceStore(db, 'areas', payload.areas),
-      replaceStore(db, 'projects', payload.projects),
-      replaceStore(db, 'records', normalizedBackupRecords),
+      replaceStore(db, 'objectives', []),
+      replaceStore(db, 'projects', migration.projects),
+      replaceStore(db, 'records', migration.records),
       replaceStore(db, 'versions', payload.versions),
       replaceStore(db, 'rules', normalizedBackupRules),
       replaceStore(db, 'conflicts', []),
       putOneInStore(db, 'meta', { key: META_SEEDED_V1_KEY, value: nowIso }),
     ];
-    if (Array.isArray(payload.objectives)) {
-      tasks.push(replaceStore(db, 'objectives', payload.objectives));
-    }
     if (Array.isArray(payload.milestones)) {
       tasks.push(replaceStore(db, 'milestones', payload.milestones));
     }
@@ -1289,8 +1391,8 @@ export const localRepo = {
     if (Array.isArray(payload.reviews)) {
       tasks.push(replaceStore(db, 'reviews', payload.reviews));
     }
-    if (Array.isArray(payload.financeSnapshots)) {
-      tasks.push(replaceStore(db, 'finance_snapshots', payload.financeSnapshots));
+    if (Array.isArray(payload.financeSnapshots) || migration.changed) {
+      tasks.push(replaceStore(db, 'finance_snapshots', migration.financeSnapshots));
     }
     if (payload.financeHookConfig) {
       tasks.push(

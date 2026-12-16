@@ -23,14 +23,16 @@ export const ALL_MODULE_IDS: ModuleId[] = [
   'inicio',
   'entrada',
   'areas',
-  'objetivos',
   'projetos',
   'rotina',
   'biblioteca',
+  'acervo',
   'integracoes',
   'radar',
   'revisoes',
+  'revisoes_radar',
   'financeiro',
+  'compras',
   'alimentacao',
   'configuracoes',
 ];
@@ -55,8 +57,8 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     id: 'inicio-destaque',
     module: 'inicio',
     kind: 'dica',
-    title: 'Fixe seus atalhos em "Em destaque"',
-    body: 'No menu lateral, clique no ícone de lápis ao lado de "Em destaque" para adicionar, remover ou reordenar os projetos e áreas que você mais acessa.',
+    title: 'Marque favoritos com a estrela',
+    body: 'Qualquer projeto, área, hábito ou registro marcado com estrela fica fixado no topo e aparece automaticamente na seção Em destaque do menu e da tela Início.',
   },
 
   // Entrada
@@ -95,23 +97,14 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     body: 'Ao criar ou editar uma área, use a busca ou as categorias do seletor de ícones para identificá-la rapidamente no painel e na lista de destaques.',
   },
 
-  // Objetivos
+  // Projetos (unificados com Horizontes e Oportunidades)
   {
-    id: 'objetivos-progresso',
-    module: 'objetivos',
+    id: 'projetos-horizontes',
+    module: 'projetos',
     kind: 'dica',
-    title: 'Conecte projetos a um objetivo',
-    body: 'No modo automático, o progresso do objetivo acompanha os marcos concluídos dos projetos vinculados. Se preferir, alterne para progresso manual.',
+    title: 'Organize projetos por horizonte de prazo',
+    body: 'Use as abas Curto, Médio, Longo prazo e Contínuo para equilibrar entregas imediatas e frentes duradouras. Tarefas sem data ficam no projeto; tarefas com data vão para o dia e o calendário.',
   },
-  {
-    id: 'objetivos-oportunidades',
-    module: 'objetivos',
-    kind: 'atencao',
-    title: 'Separe oportunidades de compromissos',
-    body: 'Convites, propostas e editais podem ficar na aba Oportunidades com benefícios, riscos e prazo, antes de virarem projetos que consomem sua rotina.',
-  },
-
-  // Projetos
   {
     id: 'projetos-proxima-acao',
     module: 'projetos',
@@ -120,11 +113,11 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     body: 'Mesmo em projetos complexos com várias frentes, manter uma próxima ação clara evita a sensação de travamento quando você volta ao projeto dias depois.',
   },
   {
-    id: 'projetos-epistemico',
+    id: 'projetos-oportunidades',
     module: 'projetos',
     kind: 'atencao',
-    title: 'Separe fato, opinião e hipótese',
-    body: 'Em projetos editoriais ou de pesquisa, peça ao Assistente IA para sinalizar se um registro traz fato comprovado, interpretação, hipótese ou proposta, sem misturar apuração com suposição.',
+    title: 'Separe oportunidades de compromissos',
+    body: 'Convites, propostas e editais podem ficar na aba Oportunidades com benefícios, riscos e prazo, antes de virarem projetos que consomem sua rotina.',
   },
 
   // Tarefas e hábitos
@@ -281,6 +274,24 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     body: 'Use o botão de envio no cardápio da semana ou dentro de uma receita, desmarque o que já tem em casa e escolha a categoria destino sem envolver valores financeiros.',
   },
 
+  // Lista de Compras (Anotaí)
+  {
+    id: 'compras-listas-escopo',
+    module: 'compras',
+    kind: 'dica',
+    title: 'Listas compartilhadas e privadas por categoria',
+    body: 'Alterne entre categorias sincronizadas com o casal (Mercado, Casa, Feira) e listas individuais (Pessoal, Farmácia). Os itens são apenas checklist, sem valores ou impacto no saldo financeiro.',
+  },
+  {
+    id: 'compras-integracao-cardapio',
+    module: 'compras',
+    kind: 'dica',
+    title: 'Receba ingredientes do Cardápio e Receitas',
+    body: 'Ao planejar sua semana em Alimentação, envie os ingredientes faltantes direto para a categoria desejada aqui na Lista de Compras com apenas um toque.',
+    actionLabel: 'Abrir Alimentação',
+    targetModule: 'alimentacao',
+  },
+
   // Alimentação Planejada (Anotaí)
   {
     id: 'alimentacao-cardapio-flexivel',
@@ -303,7 +314,7 @@ export const CONTEXTUAL_TIPS: ContextualTip[] = [
     title: 'Cole receitas com IA e abasteça as compras',
     body: 'Use "Colar receita/texto" para estruturar receitas com sua chave Gemini antes de salvar e envie os ingredientes faltantes direto para qualquer categoria da Lista de Compras.',
     actionLabel: 'Abrir Lista de Compras',
-    targetModule: 'financeiro',
+    targetModule: 'compras',
   },
 
   // Configurações
@@ -328,6 +339,16 @@ function isTipAllowedForRole(tip: ContextualTip, role: UserRole): boolean {
   return true;
 }
 
+function matchesModuleTip(tipModule: ModuleId, targetModule: ModuleId): boolean {
+  if (targetModule === 'acervo') {
+    return tipModule === 'acervo' || tipModule === 'biblioteca' || tipModule === 'areas';
+  }
+  if (targetModule === 'revisoes_radar') {
+    return tipModule === 'revisoes_radar' || tipModule === 'revisoes' || tipModule === 'radar';
+  }
+  return tipModule === targetModule;
+}
+
 /** Returns the tips for a module that have not been dismissed by the user. */
 export function getVisibleTipsForModule(
   module: ModuleId,
@@ -336,13 +357,15 @@ export function getVisibleTipsForModule(
 ): ContextualTip[] {
   const dismissed = dismissedIds instanceof Set ? dismissedIds : new Set(dismissedIds);
   return CONTEXTUAL_TIPS.filter(
-    (tip) => tip.module === module && isTipAllowedForRole(tip, role) && !dismissed.has(tip.id)
+    (tip) => matchesModuleTip(tip.module, module) && isTipAllowedForRole(tip, role) && !dismissed.has(tip.id)
   );
 }
 
 /** Returns all tips authored for a given module regardless of dismissal. */
 export function getAllTipsForModule(module: ModuleId, role: UserRole = 'admin'): ContextualTip[] {
-  return CONTEXTUAL_TIPS.filter((tip) => tip.module === module && isTipAllowedForRole(tip, role));
+  return CONTEXTUAL_TIPS.filter(
+    (tip) => matchesModuleTip(tip.module, module) && isTipAllowedForRole(tip, role)
+  );
 }
 
 function matchesFinanceSubroute(tip: ContextualTip, normalizedSubroute: string): boolean {

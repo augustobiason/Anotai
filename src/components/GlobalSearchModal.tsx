@@ -10,7 +10,6 @@ import {
   Lock,
   Search,
   ShieldCheck,
-  Target,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -41,7 +40,6 @@ export function GlobalSearchModal() {
     setSearchOpen,
     setActiveModule,
     areas,
-    objectives,
     projects,
     habits,
     records,
@@ -106,21 +104,13 @@ export function GlobalSearchModal() {
   const matchedProjects = useMemo(() => {
     if (!qNorm) return projects.slice(0, 3);
     return projects
-      .filter((p) => normalizeText(`${p.name} ${p.purpose} ${p.fronts.join(' ')}`).includes(qNorm))
+      .filter((p) =>
+        normalizeText(`${p.name} ${p.purpose} ${p.indicatorLabel ?? ''} ${p.fronts.join(' ')}`).includes(
+          qNorm
+        )
+      )
       .slice(0, 4);
   }, [projects, qNorm]);
-
-  const matchedObjectives = useMemo(() => {
-    if (!qNorm) return [];
-    const tokens = qNorm.split(/\s+/).filter(Boolean);
-    return objectives
-      .filter((o) => {
-        if (!includeArchived && o.status === 'arquivado') return false;
-        const corpus = normalizeText(`${o.title} ${o.purpose} ${o.indicatorLabel}`);
-        return tokens.every((t) => corpus.includes(t));
-      })
-      .slice(0, 4);
-  }, [objectives, qNorm, includeArchived]);
 
   const matchedHabits = useMemo(() => {
     if (!qNorm) return [];
@@ -216,7 +206,6 @@ export function GlobalSearchModal() {
 
   const hasResults =
     matchedAreas.length > 0 ||
-    matchedObjectives.length > 0 ||
     matchedProjects.length > 0 ||
     matchedHabits.length > 0 ||
     matchedRecords.length > 0;
@@ -525,32 +514,6 @@ export function GlobalSearchModal() {
                           <span className="flex min-w-0 items-center gap-2.5">
                             <FolderKanban className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
                             <span className="truncate font-medium">{proj.name}</span>
-                          </span>
-                          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--muted-soft)]" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {matchedObjectives.length > 0 && (
-                <div>
-                  <p className="px-2.5 pb-1 text-xs font-medium text-[var(--muted)]">Objetivos</p>
-                  <ul>
-                    {matchedObjectives.map((obj) => (
-                      <li key={obj.id}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveModule('objetivos');
-                            setSearchOpen(false);
-                          }}
-                          className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-[var(--surface-subtle)]"
-                        >
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            <Target className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-                            <span className="truncate font-medium">{obj.title}</span>
                           </span>
                           <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--muted-soft)]" />
                         </button>

@@ -1,17 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CheckSquare,
+  Flame,
   ArrowDown,
   ArrowUp,
   FolderKanban,
   Plus,
   RotateCcw,
   Search,
+  ShoppingCart,
+  Star,
   Trash2,
   UtensilsCrossed,
   Wallet,
   X,
 } from 'lucide-react';
-import type { LifeArea, Project } from '../types/anotai';
+import type { Habit, KnowledgeRecord, LifeArea, Project } from '../types/anotai';
 import {
   featuredKey,
   resolveFeaturedEntries,
@@ -23,6 +27,8 @@ interface FeaturedEditorModalProps {
   entries: FeaturedEntryRef[];
   projects: Project[];
   areas: LifeArea[];
+  habits?: Habit[];
+  records?: KnowledgeRecord[];
   onAdd: (entry: FeaturedEntryRef) => void;
   onRemove: (entry: FeaturedEntryRef) => void;
   onMove: (entry: FeaturedEntryRef, direction: -1 | 1) => void;
@@ -34,6 +40,8 @@ export function FeaturedEditorModal({
   entries,
   projects,
   areas,
+  habits = [],
+  records = [],
   onAdd,
   onRemove,
   onMove,
@@ -52,8 +60,8 @@ export function FeaturedEditorModal({
 
   const pinnedSet = useMemo(() => new Set(entries.map(featuredKey)), [entries]);
   const resolvedPinned = useMemo(
-    () => resolveFeaturedEntries(entries, projects, areas),
-    [entries, projects, areas]
+    () => resolveFeaturedEntries(entries, projects, areas, habits, records),
+    [entries, projects, areas, habits, records]
   );
 
   const normalize = (v: string) =>
@@ -150,6 +158,11 @@ export function FeaturedEditorModal({
                             className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
                             strokeWidth={1.75}
                           />
+                        ) : item.kind === 'module' && item.id === 'compras' ? (
+                          <ShoppingCart
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                            strokeWidth={1.75}
+                          />
                         ) : item.kind === 'module' ? (
                           <Wallet
                             className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
@@ -159,6 +172,16 @@ export function FeaturedEditorModal({
                           <AreaIcon
                             icon={item.areaIcon}
                             className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          />
+                        ) : item.kind === 'habit' ? (
+                          <Flame
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                            strokeWidth={1.75}
+                          />
+                        ) : item.kind === 'record' ? (
+                          <CheckSquare
+                            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                            strokeWidth={1.75}
                           />
                         ) : (
                           <FolderKanban
@@ -207,6 +230,12 @@ export function FeaturedEditorModal({
                 })}
               </ul>
             )}
+            <p className="flex items-center gap-1.5 text-[11px] text-[var(--muted-soft)]">
+              <Star className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+              <span>
+                Itens marcados com estrela em Projetos, Tarefas, Áreas e Biblioteca também aparecem automaticamente em Em destaque.
+              </span>
+            </p>
           </section>
 
           {/* Search available items */}
@@ -229,12 +258,14 @@ export function FeaturedEditorModal({
           {/* Modules catalog */}
           {(!q ||
             normalize('painel financeiro').includes(q) ||
+            normalize('lista de compras').includes(q) ||
             normalize('alimentacao planejada').includes(q)) && (
             <section className="space-y-2">
               <h3 className="text-xs font-medium text-[var(--muted)]">Módulos</h3>
               <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
                 {[
                   { id: 'financeiro', label: 'Painel Financeiro', icon: Wallet },
+                  { id: 'compras', label: 'Lista de Compras', icon: ShoppingCart },
                   { id: 'alimentacao', label: 'Alimentação Planejada', icon: UtensilsCrossed },
                 ]
                   .filter((mod) => !q || normalize(mod.label).includes(q))

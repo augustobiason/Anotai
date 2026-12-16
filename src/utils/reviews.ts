@@ -161,7 +161,7 @@ export function buildDefaultReviewChecklist(periodType: ReviewPeriodType): Revie
     ];
   }
   return [
-    { id: 'chk-m-obj', label: 'Revisar avanço e horizonte dos objetivos ativos', done: false, targetModule: 'objetivos' },
+    { id: 'chk-m-obj', label: 'Revisar avanço e horizonte dos projetos ativos', done: false, targetModule: 'projetos' },
     { id: 'chk-m-proj', label: 'Encerrar, pausar ou ajustar projetos de longa duração', done: false, targetModule: 'projetos' },
     { id: 'chk-m-hab', label: 'Observar a constância gentil dos hábitos e rotina no mês', done: false, targetModule: 'rotina' },
     { id: 'chk-m-fin', label: 'Atualizar o resumo mensal na integração financeira', done: false },

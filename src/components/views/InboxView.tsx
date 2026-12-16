@@ -99,7 +99,6 @@ export function InboxView() {
   const {
     records,
     areas,
-    objectives,
     projects,
     rules,
     isOnline,
@@ -130,7 +129,6 @@ export function InboxView() {
   const [tags, setTags] = useState<TagItem[]>([]);
   const [areaId, setAreaId] = useState('');
   const [projectId, setProjectId] = useState('');
-  const [objectiveId, setObjectiveId] = useState('');
   const [showLinkRow, setShowLinkRow] = useState(false);
   const [showClassifyRow, setShowClassifyRow] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
@@ -501,7 +499,6 @@ export function InboxView() {
         : applyRule && liveSuggestion?.areaId
           ? [liveSuggestion.areaId]
           : [],
-      objectiveId: objectiveId || null,
       projectId: projectId || (applyRule && liveSuggestion?.projectId ? liveSuggestion.projectId : null),
       frontName: applyRule && liveSuggestion?.frontName ? liveSuggestion.frontName : null,
       epistemicType:
@@ -525,7 +522,6 @@ export function InboxView() {
     setTags([]);
     setAreaId('');
     setProjectId('');
-    setObjectiveId('');
     setAttachments([]);
     setShowLinkRow(false);
     setShowClassifyRow(false);
@@ -1142,7 +1138,7 @@ export function InboxView() {
               )}
 
               {showClassifyRow && (
-                <div className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2">
                   <div>
                     <label htmlFor="inbox-area" className="mb-1 block text-xs text-[var(--muted)]">
                       Área da vida
@@ -1177,26 +1173,6 @@ export function InboxView() {
                           {p.name}
                         </option>
                       ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="inbox-objective" className="mb-1 block text-xs text-[var(--muted)]">
-                      Objetivo
-                    </label>
-                    <select
-                      id="inbox-objective"
-                      value={objectiveId}
-                      onChange={(e) => setObjectiveId(e.target.value)}
-                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
-                    >
-                      <option value="">Nenhum</option>
-                      {objectives
-                        .filter((o) => o.status !== 'arquivado')
-                        .map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.title}
-                          </option>
-                        ))}
                     </select>
                   </div>
                 </div>

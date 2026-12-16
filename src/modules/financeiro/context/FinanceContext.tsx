@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { onIdTokenChanged } from 'firebase/auth';
 import { auth, FIREBASE_CONFIGURED } from '../../../lib/firebase';
 import { useAuth } from '../../../context/AuthContext';
 import { useGoogleWorkspace } from '../../../context/GoogleWorkspaceContext';
@@ -52,6 +53,7 @@ import {
 import { dupId, nowHM } from '../utils/format';
 import { migrateRow } from '../utils/financeRules';
 import { resolveCoupleSpaceForShopping } from '../services/shoppingSync';
+import { reconcileTransactionsByClientId } from '../utils/txSyncMerge';
 
 export interface BatchImportProgress {
   phase: 'preparing' | 'indexeddb' | 'firestore' | 'done';
@@ -135,7 +137,7 @@ interface FinanceContextValue {
   updateConfig: <K extends ConfigKey>(key: K, value: ConfigStoreMap[K]) => void;
   resetSandboxData: () => Promise<void>;
   clearLocalCache: () => Promise<void>;
-  syncNow: () => Promise<void>;
+  syncNow: (options?: { silent?: boolean }) => Promise<void>;
 
   // Navigation & Auth Integration
   navigateToAnotai: () => void;
@@ -240,6 +242,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const pushTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncingRef = useRef<boolean>(false);
+  const initialCloudSyncUidRef = useRef<string | null>(null);
 
   const txStateRef = useRef<Transaction[]>([]);
   const cfgStateRef = useRef<ConfigStoreMap>(configs);
@@ -339,27 +342,46 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }, 600);
   }, [isTestMode, flushPush]);
 
-  const syncFromCloud = useCallback(async () => {
-    if (isTestMode || !FIREBASE_CONFIGURED || !effectiveUser.uid) return;
-    if (!auth.currentUser || auth.currentUser.uid !== effectiveUser.uid) return;
+  const syncFromCloud = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
+      if (isTestMode || !FIREBASE_CONFIGURED || !authUser || !effectiveUser.uid) return;
+      if (effectiveUser.uid === SANDBOX_TEST_UID) return;
+      if (!auth.currentUser || auth.currentUser.uid !== effectiveUser.uid) return;
+      if (syncingRef.current) return;
 
-    setSyncStatus((prev) => ({ ...prev, state: 'syncing', message: 'Sincronizando...' }));
-    try {
-      await testFinanceFirestoreConnection();
-      if (auth.currentUser.emailVerified && effectiveUser.email) {
-        await publishEmailLookupIndex(
-          effectiveUser.uid,
-          effectiveUser.email,
-          effectiveUser.displayName,
-          isTestMode
-        );
+      if (pushTimerRef.current) {
+        window.clearTimeout(pushTimerRef.current);
+        pushTimerRef.current = null;
       }
 
-      const cloudData = await pullUserFinanceFromFirestore(effectiveUser.uid, isTestMode);
-      const meta = syncMetaRef.current;
+      syncingRef.current = true;
+      setSyncStatus((prev) => ({ ...prev, state: 'syncing', message: 'Sincronizando...' }));
+      try {
+        await testFinanceFirestoreConnection();
+        if (auth.currentUser.emailVerified && effectiveUser.email) {
+          await publishEmailLookupIndex(
+            effectiveUser.uid,
+            effectiveUser.email,
+            effectiveUser.displayName,
+            isTestMode
+          );
+        }
 
-      if (cloudData) {
-        knownDocIdsRef.current = cloudData.existingDocIds;
+        const cloudData = await pullUserFinanceFromFirestore(effectiveUser.uid, isTestMode);
+        if (!cloudData) {
+          setSyncStatus((prev) => ({
+            ...prev,
+            state: 'local',
+            message: 'Local-First (IndexedDB)',
+          }));
+          return;
+        }
+
+        const meta = syncMetaRef.current;
+        knownDocIdsRef.current = new Set(cloudData.existingDocIds);
+
+        // Merge configs (preserve dirty local configs; pull clean cloud configs)
         const nextConfigs = { ...cfgStateRef.current };
         for (const [k, v] of Object.entries(cloudData.configs) as Array<
           [ConfigKey, ConfigStoreMap[ConfigKey]]
@@ -371,35 +393,100 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
         setConfigs(nextConfigs);
 
-        if (
-          cloudData.transactions.length > 0 &&
-          meta.dirtyTxIds.length === 0 &&
-          meta.deletedTxIds.length === 0
-        ) {
-          await storeRef.current?.replaceAllTransactions(cloudData.transactions);
+        // Reconcile local transactions vs Firestore by clientId (`tx.id`):
+        // - Incorporates missing cloud documents locally
+        // - Schedules all pending/local-only transactions for batch upload (writeBatch)
+        const reconciliation = reconcileTransactionsByClientId({
+          localRows: txStateRef.current,
+          cloudRows: cloudData.transactions,
+          dirtyTxIds: meta.dirtyTxIds,
+          deletedTxIds: meta.deletedTxIds,
+        });
+
+        txStateRef.current = reconciliation.mergedTransactions;
+        setAllTransactions(reconciliation.mergedTransactions);
+        await storeRef.current?.replaceAllTransactions(reconciliation.mergedTransactions);
+
+        let pushedTxCount = 0;
+
+        if (auth.currentUser.emailVerified) {
+          for (const cfgKey of [...meta.dirtyConfigs]) {
+            await pushIndividualConfigToFirestore(
+              effectiveUser.uid,
+              cfgKey,
+              cfgStateRef.current[cfgKey],
+              isTestMode
+            );
+            meta.dirtyConfigs = meta.dirtyConfigs.filter((k) => k !== cfgKey);
+          }
+
+          if (
+            reconciliation.upsertRowsToPush.length > 0 ||
+            reconciliation.deleteIdsToPush.length > 0
+          ) {
+            await pushTransactionsBatchToFirestore(effectiveUser.uid, isTestMode, {
+              upsertRows: reconciliation.upsertRowsToPush,
+              deleteIds: reconciliation.deleteIdsToPush,
+              knownDocIds: knownDocIdsRef.current,
+              onBatchCommitted: async (evt) => {
+                const committedSet = new Set(evt.committedTxIds);
+                const deletedSet = new Set(evt.deletedTxIds);
+                meta.dirtyTxIds = meta.dirtyTxIds.filter((id) => !committedSet.has(id));
+                meta.deletedTxIds = meta.deletedTxIds.filter((id) => !deletedSet.has(id));
+                pushedTxCount += evt.committedTxIds.length + evt.deletedTxIds.length;
+                await storeRef.current?.saveSyncMeta(meta);
+              },
+            });
+          }
         }
+
+        const ts = nowHM();
+        meta.lastSyncedAt = ts;
+        await storeRef.current?.saveSyncMeta(meta);
+        initialCloudSyncUidRef.current = effectiveUser.uid;
+        setSyncStatus({ state: 'ok', message: `Firestore OK (${ts})`, lastSyncedAt: ts });
+
+        if (!silent) {
+          if (pushedTxCount > 0 || reconciliation.incorporatedFromCloudCount > 0) {
+            showToast(
+              `Sincronizado (${pushedTxCount} enviado(s), ${reconciliation.incorporatedFromCloudCount} incorporado(s)).`
+            );
+          } else {
+            showToast('Tudo já está atualizado com a nuvem.');
+          }
+        }
+
+        if (
+          meta.dirtyConfigs.length > 0 ||
+          meta.dirtyTxIds.length > 0 ||
+          meta.deletedTxIds.length > 0
+        ) {
+          schedulePush();
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Modo offline local';
+        setSyncStatus({
+          state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error',
+          message: msg,
+          lastSyncedAt: syncMetaRef.current.lastSyncedAt || '',
+        });
+        if (!silent) {
+          showToast(msg);
+        }
+      } finally {
+        syncingRef.current = false;
       }
-
-      const reloaded = await storeRef.current?.loadAll();
-      if (reloaded) {
-        setAllTransactions(reloaded.transactions);
-      }
-
-      const ts = nowHM();
-      meta.lastSyncedAt = ts;
-      await storeRef.current?.saveSyncMeta(meta);
-      setSyncStatus({ state: 'ok', message: `Firestore OK (${ts})`, lastSyncedAt: ts });
-
-      await flushPush();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Modo offline local';
-      setSyncStatus({
-        state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error',
-        message: msg,
-        lastSyncedAt: syncMetaRef.current.lastSyncedAt || '',
-      });
-    }
-  }, [isTestMode, effectiveUser.uid, effectiveUser.email, effectiveUser.displayName, flushPush]);
+    },
+    [
+      isTestMode,
+      authUser,
+      effectiveUser.uid,
+      effectiveUser.email,
+      effectiveUser.displayName,
+      schedulePush,
+      showToast,
+    ]
+  );
 
   useEffect(() => {
     let active = true;
@@ -478,7 +565,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       setReady(true);
 
-      await syncFromCloud();
+      await syncFromCloud({ silent: true });
 
       if (active && FIREBASE_CONFIGURED && auth.currentUser?.uid === effectiveUser.uid) {
         unsubSharesRef.current = subscribeIncomingShares(effectiveUser.uid, false, (items) => {
@@ -540,6 +627,34 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       store.close();
     };
   }, [effectiveUser.uid, inboxStorageUid, isTestMode, syncFromCloud]);
+
+  // Automatic sync when Firebase token settles or browser reconnects (never gated on localStorage toggles)
+  useEffect(() => {
+    initialCloudSyncUidRef.current = null;
+    if (isTestMode || !FIREBASE_CONFIGURED || !authUser || effectiveUser.uid === SANDBOX_TEST_UID) {
+      return;
+    }
+
+    const unsubToken = onIdTokenChanged(auth, (fbUser) => {
+      if (
+        fbUser &&
+        fbUser.uid === effectiveUser.uid &&
+        initialCloudSyncUidRef.current !== effectiveUser.uid
+      ) {
+        void syncFromCloud({ silent: true });
+      }
+    });
+
+    const onOnline = () => {
+      void syncFromCloud({ silent: true });
+    };
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      unsubToken();
+      window.removeEventListener('online', onOnline);
+    };
+  }, [isTestMode, authUser, effectiveUser.uid, syncFromCloud]);
 
   const persistTransactions = useCallback(
     (nextRows: Transaction[], dirtyIds: number[], deletedIds: number[] = []) => {

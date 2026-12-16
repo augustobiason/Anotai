@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import {
   isTaskRecordType,
   normalizeHabitDaysOfWeek,
   partitionRoutineItems,
+  sortWithFavoritesAndOrder,
   validateHabitInput,
 } from '../../utils/domain';
 import {
@@ -51,10 +53,12 @@ export function RoutineView() {
     createRecord,
     updateRecord,
     reorderRoutineTask,
+    toggleFavoriteRecord,
     setOpenRecordId,
     createHabit,
     updateHabit,
     reorderHabit,
+    toggleFavoriteHabit,
     deleteHabit,
     toggleHabitLog,
     notify,
@@ -113,34 +117,30 @@ export function RoutineView() {
   );
 
   const allActions = useMemo(() => {
-    return records
-      .filter((r) => {
-        if (r.status === 'arquivado' || r.archivedAt !== null) return false;
-        if (!isTaskRecordType(r.recordType)) return false;
-        if (actionStatus === 'abertas' && r.status !== 'ativo') return false;
-        if (actionStatus === 'aguardando' && r.status !== 'aguardando') return false;
-        if (actionStatus === 'concluidas' && r.status !== 'concluido') return false;
-        if (actionArea !== 'todas' && !r.areaIds.includes(actionArea)) return false;
-        if (actionProject !== 'todos' && r.projectId !== actionProject) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const da = a.startDate ?? a.scheduledDate ?? '9999-12-31';
-        const db = b.startDate ?? b.scheduledDate ?? '9999-12-31';
-        if (da !== db) return da.localeCompare(db);
-        return b.updatedAt.localeCompare(a.updatedAt);
-      });
+    const filtered = records.filter((r) => {
+      if (r.status === 'arquivado' || r.archivedAt !== null) return false;
+      if (!isTaskRecordType(r.recordType)) return false;
+      if (actionStatus === 'abertas' && r.status !== 'ativo') return false;
+      if (actionStatus === 'aguardando' && r.status !== 'aguardando') return false;
+      if (actionStatus === 'concluidas' && r.status !== 'concluido') return false;
+      if (actionArea !== 'todas' && !r.areaIds.includes(actionArea)) return false;
+      if (actionProject !== 'todos' && r.projectId !== actionProject) return false;
+      return true;
+    });
+    return sortWithFavoritesAndOrder(filtered, (a, b) => {
+      const da = a.startDate ?? a.scheduledDate ?? '9999-12-31';
+      const db = b.startDate ?? b.scheduledDate ?? '9999-12-31';
+      if (da !== db) return da.localeCompare(db);
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
   }, [records, actionStatus, actionArea, actionProject]);
 
   const activeHabits = useMemo(
     () =>
-      habits
-        .filter((h) => !h.archived && (showPausedHabits || !h.paused))
-        .sort(
-          (a, b) =>
-            (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
-            a.createdAt.localeCompare(b.createdAt)
-        ),
+      sortWithFavoritesAndOrder(
+        habits.filter((h) => !h.archived && (showPausedHabits || !h.paused)),
+        (a, b) => a.createdAt.localeCompare(b.createdAt)
+      ),
     [habits, showPausedHabits]
   );
 
@@ -303,15 +303,12 @@ export function RoutineView() {
 
   const scheduledHabitsToday = useMemo(
     () =>
-      habits
-        .filter(
+      sortWithFavoritesAndOrder(
+        habits.filter(
           (h) => !h.archived && !h.paused && isHabitScheduledOnYmd(h, todayYmd)
-        )
-        .sort(
-          (a, b) =>
-            (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
-            a.createdAt.localeCompare(b.createdAt)
         ),
+        (a, b) => a.createdAt.localeCompare(b.createdAt)
+      ),
     [habits, todayYmd]
   );
 
@@ -600,6 +597,23 @@ export function RoutineView() {
                                   {rec.scheduledTime}
                                 </span>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => void toggleFavoriteRecord(rec.id)}
+                                aria-label={
+                                  rec.isFavorite
+                                    ? `Remover "${rec.title}" dos favoritos`
+                                    : `Favoritar "${rec.title}"`
+                                }
+                                aria-pressed={Boolean(rec.isFavorite)}
+                                className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                                  rec.isFavorite
+                                    ? 'text-[var(--accent)]'
+                                    : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                                }`}
+                              >
+                                <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                              </button>
                               {partition.fixedToday.length > 1 && (
                                 <>
                                   <button
@@ -745,16 +759,33 @@ export function RoutineView() {
                               </p>
                             </div>
                           </div>
-                          <div className="ml-8 flex shrink-0 items-center gap-2 sm:ml-0">
+                          <div className="ml-8 flex shrink-0 items-center gap-1.5 sm:ml-0">
                             {!periodBadge && (
                               <button
                                 type="button"
                                 onClick={() => void handleMoveToDate(rec, tomorrowYmd, 'amanhã')}
-                                className="text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                                className="mr-0.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
                               >
                                 Passar para amanhã
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => void toggleFavoriteRecord(rec.id)}
+                              aria-label={
+                                rec.isFavorite
+                                  ? `Remover "${rec.title}" dos favoritos`
+                                  : `Favoritar "${rec.title}"`
+                              }
+                              aria-pressed={Boolean(rec.isFavorite)}
+                              className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                                rec.isFavorite
+                                  ? 'text-[var(--accent)]'
+                                  : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                              }`}
+                            >
+                              <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                            </button>
                             {partition.flexibleToday.length > 1 && (
                               <div className="flex items-center gap-0.5">
                                 <button
@@ -912,12 +943,35 @@ export function RoutineView() {
                               <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
                                 {stats.last7Count}/{stats.last7Target} sem
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => void toggleFavoriteHabit(habit.id)}
+                                aria-label={
+                                  habit.isFavorite
+                                    ? `Remover hábito "${habit.name}" dos favoritos`
+                                    : `Favoritar hábito "${habit.name}"`
+                                }
+                                aria-pressed={Boolean(habit.isFavorite)}
+                                className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                                  habit.isFavorite
+                                    ? 'text-[var(--accent)]'
+                                    : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                                }`}
+                              >
+                                <Star className={`h-3.5 w-3.5 ${habit.isFavorite ? 'fill-current' : ''}`} />
+                              </button>
                               {scheduledHabitsToday.length > 1 && (
                                 <div className="flex items-center gap-0.5">
                                   <button
                                     type="button"
                                     disabled={idx === 0}
-                                    onClick={() => void reorderHabit(habit.id, 'up')}
+                                    onClick={() =>
+                                      void reorderHabit(
+                                        habit.id,
+                                        'up',
+                                        scheduledHabitsToday.map((h) => h.id)
+                                      )
+                                    }
                                     aria-label={`Mover hábito "${habit.name}" para cima`}
                                     className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
                                   >
@@ -926,7 +980,13 @@ export function RoutineView() {
                                   <button
                                     type="button"
                                     disabled={idx === scheduledHabitsToday.length - 1}
-                                    onClick={() => void reorderHabit(habit.id, 'down')}
+                                    onClick={() =>
+                                      void reorderHabit(
+                                        habit.id,
+                                        'down',
+                                        scheduledHabitsToday.map((h) => h.id)
+                                      )
+                                    }
                                     aria-label={`Mover hábito "${habit.name}" para baixo`}
                                     className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
                                   >
@@ -980,6 +1040,7 @@ export function RoutineView() {
         <RoutineCalendar
           todayYmd={todayYmd}
           records={records}
+          projects={projects}
           habits={habits}
           habitLogs={habitLogs}
           calendarLinkedRecordIds={calendarLinkedRecordIds}
@@ -1066,9 +1127,10 @@ export function RoutineView() {
             </div>
           ) : (
             <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
-              {allActions.map((rec) => {
+              {allActions.map((rec, idx) => {
                 const done = rec.status === 'concluido';
                 const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                const orderedActionIds = allActions.map((a) => a.id);
                 return (
                   <li
                     key={rec.id}
@@ -1115,7 +1177,7 @@ export function RoutineView() {
                         </p>
                       </div>
                     </div>
-                    <div className="ml-8 flex shrink-0 items-center gap-3 text-xs sm:ml-0">
+                    <div className="ml-8 flex shrink-0 items-center gap-2 text-xs sm:ml-0">
                       {!done && rec.scheduledDate !== todayYmd && !periodBadge && (
                         <button
                           type="button"
@@ -1128,6 +1190,45 @@ export function RoutineView() {
                       <span className="font-mono-tabular text-[var(--muted-soft)]">
                         {periodBadge ?? (rec.scheduledDate ? formatShortDate(rec.scheduledDate) : 'Sem data')}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => void toggleFavoriteRecord(rec.id)}
+                        aria-label={
+                          rec.isFavorite
+                            ? `Remover "${rec.title}" dos favoritos`
+                            : `Favoritar "${rec.title}"`
+                        }
+                        aria-pressed={Boolean(rec.isFavorite)}
+                        className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                          rec.isFavorite
+                            ? 'text-[var(--accent)]'
+                            : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                      </button>
+                      {allActions.length > 1 && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => void reorderRoutineTask(rec.id, 'up', orderedActionIds)}
+                            aria-label={`Mover "${rec.title}" para cima`}
+                            className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === allActions.length - 1}
+                            onClick={() => void reorderRoutineTask(rec.id, 'down', orderedActionIds)}
+                            aria-label={`Mover "${rec.title}" para baixo`}
+                            className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </li>
                 );
@@ -1195,12 +1296,38 @@ export function RoutineView() {
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void toggleFavoriteHabit(habit.id)}
+                          aria-label={
+                            habit.isFavorite
+                              ? `Remover hábito "${habit.name}" dos favoritos`
+                              : `Favoritar hábito "${habit.name}"`
+                          }
+                          aria-pressed={Boolean(habit.isFavorite)}
+                          className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                            habit.isFavorite
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                          }`}
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${habit.isFavorite ? 'fill-current' : ''}`}
+                            strokeWidth={1.75}
+                          />
+                        </button>
                         {activeHabits.length > 1 && (
                           <>
                             <button
                               type="button"
                               disabled={idx === 0}
-                              onClick={() => void reorderHabit(habit.id, 'up')}
+                              onClick={() =>
+                                void reorderHabit(
+                                  habit.id,
+                                  'up',
+                                  activeHabits.map((h) => h.id)
+                                )
+                              }
                               aria-label={`Mover hábito "${habit.name}" para cima`}
                               className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-30"
                             >
@@ -1209,7 +1336,13 @@ export function RoutineView() {
                             <button
                               type="button"
                               disabled={idx === activeHabits.length - 1}
-                              onClick={() => void reorderHabit(habit.id, 'down')}
+                              onClick={() =>
+                                void reorderHabit(
+                                  habit.id,
+                                  'down',
+                                  activeHabits.map((h) => h.id)
+                                )
+                              }
                               aria-label={`Mover hábito "${habit.name}" para baixo`}
                               className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-30"
                             >

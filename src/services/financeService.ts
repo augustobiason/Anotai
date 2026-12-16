@@ -555,13 +555,14 @@ export async function listUserProfilesForAdmin(): Promise<UserProfileDoc[]> {
 
 export async function updateUserRoleAsAdmin(
   targetUid: string,
-  newRole: UserRole
-): Promise<void> {
+  newRole: UserRole,
+  customModules?: ModuleId[]
+): Promise<ModuleId[]> {
   if (isSandboxFinance(targetUid)) {
     throw new Error('Alterações de perfil na nuvem ficam desativadas no Modo de Teste.');
   }
   const safeUid = toFirestoreSafeId(targetUid, 'usr');
-  const modules = sanitizeModulesForRole(newRole);
+  const modules = sanitizeModulesForRole(newRole, customModules);
   const path = `users/${safeUid}`;
   try {
     await updateDoc(doc(db, 'users', safeUid), {
@@ -569,6 +570,7 @@ export async function updateUserRoleAsAdmin(
       modules,
       updatedAt: serverTimestamp(),
     });
+    return modules;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }

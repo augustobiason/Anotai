@@ -8,7 +8,9 @@ import type {
   KnowledgeRecord,
   LibraryFilters,
   LifeArea,
+  MonthlyFinanceSnapshot,
   Objective,
+  ObjectiveHorizon,
   Project,
   ProjectMilestone,
   RecordType,
@@ -20,6 +22,44 @@ import {
   RECORD_TYPE_LABELS,
 } from '../types/anotai';
 import { formatShortDate, parseFlexibleDate, shiftYmd } from './format';
+
+export function resolveProjectHorizon(
+  project: Pick<Project, 'horizon' | 'mode'>
+): ObjectiveHorizon {
+  if (
+    project.horizon === 'curto' ||
+    project.horizon === 'medio' ||
+    project.horizon === 'longo' ||
+    project.horizon === 'continuo'
+  ) {
+    return project.horizon;
+  }
+  return project.mode === 'continuo' ? 'continuo' : 'medio';
+}
+
+export function sortWithFavoritesAndOrder<
+  T extends {
+    isFavorite?: boolean;
+    isFeatured?: boolean;
+    order?: number | null;
+    updatedAt?: string;
+    createdAt?: string;
+    name?: string;
+  },
+>(items: T[], fallbackTiebreaker?: (a: T, b: T) => number): T[] {
+  return [...items].sort((a, b) => {
+    const favA = Boolean(a.isFavorite || a.isFeatured) ? 1 : 0;
+    const favB = Boolean(b.isFavorite || b.isFeatured) ? 1 : 0;
+    if (favA !== favB) return favB - favA;
+
+    const oa = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+    const ob = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+
+    if (fallbackTiebreaker) return fallbackTiebreaker(a, b);
+    return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
+  });
+}
 
 export function normalizeRecordType(rawType: RecordType | string | null | undefined): CanonicalRecordType {
   switch (rawType) {
@@ -382,7 +422,15 @@ export function filterRecords(
       }
       return true;
     })
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    .sort((a, b) => {
+      const favA = a.isFavorite ? 1 : 0;
+      const favB = b.isFavorite ? 1 : 0;
+      if (favA !== favB) return favB - favA;
+      const oa = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+      const ob = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
 }
 
 export function createVersionSnapshot(
@@ -523,6 +571,198 @@ export function getNextPendingProjectTask(
       return a.createdAt.localeCompare(b.createdAt);
     });
   return pending[0] ?? null;
+}
+
+export function computeProjectOverallProgress(
+  project: Pick<Project, 'id' | 'progressMode' | 'manualProgress'>,
+  records: KnowledgeRecord[],
+  legacyMilestones: ProjectMilestone[] = []
+): {
+  percent: number;
+  source: 'auto' | 'manual';
+  completed: number;
+  total: number;
+} {
+  const taskProg = computeProjectTaskProgress(project.id, records, legacyMilestones);
+  if (project.progressMode === 'manual') {
+    return {
+      percent: Math.max(0, Math.min(100, Math.round(project.manualProgress ?? 0))),
+      source: 'manual',
+      completed: taskProg.completed,
+      total: taskProg.total,
+    };
+  }
+  return {
+    percent: taskProg.percent,
+    source: 'auto',
+    completed: taskProg.completed,
+    total: taskProg.total,
+  };
+}
+
+export interface MigrateObjectivesResult {
+  projects: Project[];
+  records: KnowledgeRecord[];
+  financeSnapshots: MonthlyFinanceSnapshot[];
+  migratedObjectiveIds: string[];
+  createdOrUpdatedProjects: Project[];
+  updatedRecords: KnowledgeRecord[];
+  updatedFinanceSnapshots: MonthlyFinanceSnapshot[];
+  changed: boolean;
+}
+
+/**
+ * Idempotently migrates legacy Objectives into unified Projects:
+ * - If exactly 1 project already links to an objective (`objectiveId === obj.id`), enriches it with horizon/targetDate/indicator/progress without duplicating cards.
+ * - Otherwise creates a deterministic `proj_obj_${obj.id}` project preserving title, purpose, horizon, areas, status, and progress.
+ * - Reassigns records (`objectiveId` -> `projectId`) and monthly finance snapshots (`linkedObjectiveId` -> target project ID).
+ */
+export function migrateObjectivesToProjects(params: {
+  objectives: Objective[];
+  projects: Project[];
+  records: KnowledgeRecord[];
+  financeSnapshots?: MonthlyFinanceSnapshot[];
+}): MigrateObjectivesResult {
+  const { objectives, projects, records, financeSnapshots = [] } = params;
+  if (objectives.length === 0) {
+    return {
+      projects,
+      records,
+      financeSnapshots,
+      migratedObjectiveIds: [],
+      createdOrUpdatedProjects: [],
+      updatedRecords: [],
+      updatedFinanceSnapshots: [],
+      changed: false,
+    };
+  }
+
+  let nextProjects = projects.map((p) => ({ ...p, areaIds: [...p.areaIds], fronts: [...p.fronts] }));
+  let nextRecords = records.map((r) => ({ ...r }));
+  let nextSnapshots = financeSnapshots.map((s) => ({ ...s }));
+
+  const migratedObjectiveIds: string[] = [];
+  const touchedProjectIds = new Set<string>();
+  const touchedRecordIds = new Set<string>();
+  const touchedSnapshotIds = new Set<string>();
+  const objectiveTargetProject = new Map<string, string>();
+
+  let maxOrder = nextProjects.reduce(
+    (max, p) => (typeof p.order === 'number' && Number.isFinite(p.order) ? Math.max(max, p.order) : max),
+    0
+  );
+
+  for (const obj of objectives) {
+    migratedObjectiveIds.push(obj.id);
+    const deterministicId = obj.id.startsWith('obj-')
+      ? `proj-${obj.id.slice(4)}`
+      : `proj_obj_${obj.id}`;
+    const existingDeterministic = nextProjects.find(
+      (p) => p.id === `proj_obj_${obj.id}` || p.id === deterministicId
+    );
+    const linked = nextProjects.filter((p) => p.objectiveId === obj.id);
+
+    let targetProjectId: string;
+
+    if (linked.length === 1) {
+      const target = linked[0];
+      targetProjectId = target.id;
+      target.horizon = target.horizon ?? obj.horizon;
+      target.targetDate = target.targetDate ?? obj.targetDate ?? null;
+      target.indicatorLabel = target.indicatorLabel || obj.indicatorLabel || '';
+      target.progressMode = target.progressMode ?? obj.progressMode;
+      target.manualProgress = target.manualProgress ?? obj.manualProgress;
+      target.purpose = target.purpose || obj.purpose;
+      target.objectiveId = null;
+      if (target.isFavorite === undefined) {
+        target.isFavorite = Boolean(target.isFeatured);
+      }
+      touchedProjectIds.add(target.id);
+    } else if (existingDeterministic) {
+      targetProjectId = existingDeterministic.id;
+      existingDeterministic.horizon = existingDeterministic.horizon ?? obj.horizon;
+      existingDeterministic.targetDate = existingDeterministic.targetDate ?? obj.targetDate ?? null;
+      existingDeterministic.indicatorLabel =
+        existingDeterministic.indicatorLabel || obj.indicatorLabel || '';
+      existingDeterministic.progressMode = existingDeterministic.progressMode ?? obj.progressMode;
+      existingDeterministic.manualProgress = existingDeterministic.manualProgress ?? obj.manualProgress;
+      existingDeterministic.objectiveId = null;
+      if (existingDeterministic.isFavorite === undefined) {
+        existingDeterministic.isFavorite = Boolean(existingDeterministic.isFeatured);
+      }
+      touchedProjectIds.add(existingDeterministic.id);
+      for (const lp of linked) {
+        lp.horizon = lp.horizon ?? obj.horizon;
+        lp.objectiveId = null;
+        touchedProjectIds.add(lp.id);
+      }
+    } else {
+      targetProjectId = `proj_obj_${obj.id}`;
+      maxOrder += 1;
+      const created: Project = {
+        id: targetProjectId,
+        name: obj.title,
+        purpose: obj.purpose,
+        areaIds: [...obj.areaIds],
+        objectiveId: null,
+        horizon: obj.horizon,
+        targetDate: obj.targetDate ?? null,
+        progressMode: obj.progressMode ?? 'auto',
+        manualProgress: obj.manualProgress ?? 0,
+        indicatorLabel: obj.indicatorLabel ?? '',
+        order: maxOrder,
+        mode: obj.horizon === 'continuo' ? 'continuo' : 'simples',
+        status: obj.status,
+        nextAction: '',
+        fronts: [],
+        isFeatured: false,
+        isFavorite: false,
+        requiresEpistemicTag: false,
+        createdAt: obj.createdAt,
+        updatedAt: obj.updatedAt,
+      };
+      nextProjects.push(created);
+      touchedProjectIds.add(created.id);
+      for (const lp of linked) {
+        lp.horizon = lp.horizon ?? obj.horizon;
+        lp.objectiveId = null;
+        touchedProjectIds.add(lp.id);
+      }
+    }
+
+    objectiveTargetProject.set(obj.id, targetProjectId);
+  }
+
+  for (const rec of nextRecords) {
+    if (rec.objectiveId) {
+      const mapped = objectiveTargetProject.get(rec.objectiveId) ?? null;
+      rec.projectId = rec.projectId ?? mapped;
+      rec.objectiveId = null;
+      touchedRecordIds.add(rec.id);
+    }
+  }
+
+  for (const snap of nextSnapshots) {
+    if (snap.linkedObjectiveId && objectiveTargetProject.has(snap.linkedObjectiveId)) {
+      snap.linkedObjectiveId = objectiveTargetProject.get(snap.linkedObjectiveId) ?? null;
+      touchedSnapshotIds.add(snap.id);
+    }
+  }
+
+  return {
+    projects: nextProjects,
+    records: nextRecords,
+    financeSnapshots: nextSnapshots,
+    migratedObjectiveIds,
+    createdOrUpdatedProjects: nextProjects.filter((p) => touchedProjectIds.has(p.id)),
+    updatedRecords: nextRecords.filter((r) => touchedRecordIds.has(r.id)),
+    updatedFinanceSnapshots: nextSnapshots.filter((s) => touchedSnapshotIds.has(s.id)),
+    changed:
+      migratedObjectiveIds.length > 0 ||
+      touchedProjectIds.size > 0 ||
+      touchedRecordIds.size > 0 ||
+      touchedSnapshotIds.size > 0,
+  };
 }
 
 export function computeProjectMilestoneProgress(
@@ -679,12 +919,18 @@ export function partitionRoutineItems(
   }
 
   fixedToday.sort((a, b) => {
+    const favA = a.isFavorite ? 1 : 0;
+    const favB = b.isFavorite ? 1 : 0;
+    if (favA !== favB) return favB - favA;
     const oa = typeof a.order === 'number' ? a.order : Number.MAX_SAFE_INTEGER;
     const ob = typeof b.order === 'number' ? b.order : Number.MAX_SAFE_INTEGER;
     if (oa !== ob) return oa - ob;
     return (a.scheduledTime ?? '23:59').localeCompare(b.scheduledTime ?? '23:59');
   });
   flexibleToday.sort((a, b) => {
+    const favA = a.isFavorite ? 1 : 0;
+    const favB = b.isFavorite ? 1 : 0;
+    if (favA !== favB) return favB - favA;
     const oa = typeof a.order === 'number' ? a.order : Number.MAX_SAFE_INTEGER;
     const ob = typeof b.order === 'number' ? b.order : Number.MAX_SAFE_INTEGER;
     if (oa !== ob) return oa - ob;
@@ -978,7 +1224,7 @@ export function computeModerateAlerts(params: {
           title: `Oportunidade aguardando decisão`,
           detail: `"${opp.title}" — última revisão em ${formatShortDate(opp.updatedAt, now)}.`,
           actionLabel: 'Analisar',
-          targetModule: 'objetivos',
+          targetModule: 'projetos',
           targetId: opp.id,
         });
       }

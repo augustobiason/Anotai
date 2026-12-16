@@ -58,7 +58,6 @@ export function RecordDetailDrawer() {
     setOpenRecordId,
     records,
     areas,
-    objectives,
     projects,
     versions,
     rules,
@@ -93,7 +92,6 @@ export function RecordDetailDrawer() {
   const [content, setContent] = useState('');
   const [recordType, setRecordType] = useState<RecordType>('nota');
   const [areaIds, setAreaIds] = useState<string[]>([]);
-  const [objectiveId, setObjectiveId] = useState<string>('');
   const [projectId, setProjectId] = useState<string>('');
   const [frontName, setFrontName] = useState<string>('');
   const [epistemicType, setEpistemicType] = useState<EpistemicType>('nao_definido');
@@ -140,7 +138,6 @@ export function RecordDetailDrawer() {
     setContent(record.content);
     setRecordType(normalizeRecordType(record.recordType));
     setAreaIds(record.areaIds);
-    setObjectiveId(record.objectiveId ?? '');
     setProjectId(record.projectId ?? '');
     setFrontName(record.frontName ?? '');
     setEpistemicType(record.epistemicType);
@@ -360,7 +357,6 @@ export function RecordDetailDrawer() {
         content,
         recordType: finalType,
         areaIds,
-        objectiveId: objectiveId || null,
         projectId: projectId || null,
         frontName: frontName || null,
         epistemicType,
@@ -844,27 +840,6 @@ export function RecordDetailDrawer() {
                           {p.name}
                         </option>
                       ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="rec-objective" className="mb-1.5 block text-xs text-[var(--muted)]">
-                      Objetivo vinculado
-                    </label>
-                    <select
-                      id="rec-objective"
-                      value={objectiveId}
-                      onChange={(e) => setObjectiveId(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)]"
-                    >
-                      <option value="">Nenhum objetivo</option>
-                      {objectives
-                        .filter((o) => o.status !== 'arquivado')
-                        .map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.title}
-                          </option>
-                        ))}
                     </select>
                   </div>
 

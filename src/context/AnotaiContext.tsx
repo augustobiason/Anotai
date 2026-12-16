@@ -60,6 +60,7 @@ import {
   applyVersionRestore,
   createVersionSnapshot,
   deriveTitleFromCapture,
+  migrateObjectivesToProjects,
   normalizeHabitDaysOfWeek,
   normalizeRecordType,
 } from '../utils/domain';
@@ -105,6 +106,7 @@ import { useAuth } from './AuthContext';
 import {
   canAccessModule,
   getDefaultModuleForRole,
+  getDefaultPathForRole,
   moduleToPath,
   normalizePathname,
   pathToModule,
@@ -278,6 +280,7 @@ export interface CreateRecordInput {
   endDate?: string | null;
   dueDate?: string | null;
   order?: number | null;
+  isFavorite?: boolean;
 }
 
 export interface UpdateRecordPatch {
@@ -304,24 +307,14 @@ export interface UpdateRecordPatch {
   endDate?: string | null;
   dueDate?: string | null;
   order?: number | null;
+  isFavorite?: boolean;
 }
 
 export interface CreateAreaInput {
   name: string;
   description: string;
   icon: AreaIconKey;
-}
-
-export interface CreateObjectiveInput {
-  title: string;
-  purpose: string;
-  areaIds: string[];
-  horizon: ObjectiveHorizon;
-  status: ProjectStatus;
-  targetDate: string | null;
-  progressMode: 'auto' | 'manual';
-  manualProgress: number;
-  indicatorLabel: string;
+  isFavorite?: boolean;
 }
 
 export interface CreateProjectInput {
@@ -329,11 +322,18 @@ export interface CreateProjectInput {
   purpose: string;
   areaIds: string[];
   objectiveId?: string | null;
+  horizon?: ObjectiveHorizon;
+  targetDate?: string | null;
+  progressMode?: 'auto' | 'manual';
+  manualProgress?: number;
+  indicatorLabel?: string;
+  order?: number | null;
   mode: ProjectMode;
   status: ProjectStatus;
   nextAction?: string;
   fronts: string[];
   isFeatured?: boolean;
+  isFavorite?: boolean;
   requiresEpistemicTag?: boolean;
 }
 
@@ -354,6 +354,7 @@ export interface CreateHabitInput {
   daysOfWeek?: number[];
   preferredPeriod: Habit['preferredPeriod'];
   order?: number | null;
+  isFavorite?: boolean;
 }
 
 export interface QuickCaptureDefaults {
@@ -377,7 +378,12 @@ interface AnotaiContextValue {
   storageEngine: 'indexeddb' | 'memory';
   activeModule: ModuleId;
   setActiveModule: (module: ModuleId) => void;
-  objectivesInitialTab: 'objetivos' | 'oportunidades';
+  acervoTab: 'biblioteca' | 'areas';
+  setAcervoTab: (tab: 'biblioteca' | 'areas') => void;
+  reviewsRadarTab: 'revisoes' | 'radar';
+  setReviewsRadarTab: (tab: 'revisoes' | 'radar') => void;
+  projectsInitialTab: 'projetos' | 'oportunidades';
+  setProjectsInitialTab: (tab: 'projetos' | 'oportunidades') => void;
   openOpportunitiesView: () => void;
   integrationsTab: IntegrationsTabId;
   setIntegrationsTab: (tab: IntegrationsTabId) => void;
@@ -408,7 +414,6 @@ interface AnotaiContextValue {
   restoreModuleTips: (module: ModuleId) => void;
   restoreAllTips: () => void;
   areas: LifeArea[];
-  objectives: Objective[];
   projects: Project[];
   milestones: ProjectMilestone[];
   records: KnowledgeRecord[];
@@ -530,12 +535,12 @@ interface AnotaiContextValue {
   toggleRecordLink: (sourceId: string, targetId: string) => Promise<void>;
   createArea: (input: CreateAreaInput) => Promise<LifeArea>;
   updateArea: (id: string, patch: Partial<CreateAreaInput> & { archived?: boolean }) => Promise<void>;
-  reorderArea: (id: string, direction: 'up' | 'down') => Promise<void>;
-  createObjective: (input: CreateObjectiveInput) => Promise<Objective>;
-  updateObjective: (id: string, patch: Partial<CreateObjectiveInput>) => Promise<void>;
-  deleteObjective: (id: string) => Promise<void>;
+  reorderArea: (id: string, direction: 'up' | 'down', orderedIds?: string[]) => Promise<void>;
+  toggleFavoriteArea: (id: string) => Promise<void>;
   createProject: (input: CreateProjectInput) => Promise<Project>;
   updateProject: (id: string, patch: Partial<CreateProjectInput>) => Promise<void>;
+  reorderProject: (id: string, direction: 'up' | 'down', orderedIds: string[]) => Promise<void>;
+  toggleFavoriteProject: (id: string) => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
   createMilestone: (input: CreateMilestoneInput) => Promise<ProjectMilestone>;
   updateMilestone: (
@@ -549,7 +554,9 @@ interface AnotaiContextValue {
     id: string,
     patch: Partial<CreateHabitInput> & { paused?: boolean; archived?: boolean }
   ) => Promise<void>;
-  reorderHabit: (id: string, direction: 'up' | 'down') => Promise<void>;
+  reorderHabit: (id: string, direction: 'up' | 'down', orderedIds?: string[]) => Promise<void>;
+  toggleFavoriteHabit: (id: string) => Promise<void>;
+  toggleFavoriteRecord: (id: string) => Promise<void>;
   deleteHabit: (id: string) => Promise<void>;
   toggleHabitLog: (habitId: string, dateYmd: string, note?: string) => Promise<void>;
   createRule: (rule: Omit<AutoRule, 'id' | 'createdAt'>) => Promise<AutoRule>;
@@ -613,8 +620,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   );
 
   const [activeModule, setActiveModuleState] = useState<ModuleId>('inicio');
-  const [objectivesInitialTab, setObjectivesInitialTab] = useState<'objetivos' | 'oportunidades'>(
-    'objetivos'
+  const [acervoTab, setAcervoTab] = useState<'biblioteca' | 'areas'>('biblioteca');
+  const [reviewsRadarTab, setReviewsRadarTab] = useState<'revisoes' | 'radar'>('revisoes');
+  const [projectsInitialTab, setProjectsInitialTab] = useState<'projetos' | 'oportunidades'>(
+    'projetos'
   );
   const [integrationsTab, setIntegrationsTab] = useState<IntegrationsTabId>('calendar');
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
@@ -646,7 +655,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [areas, setAreas] = useState<LifeArea[]>([]);
-  const [objectives, setObjectives] = useState<Objective[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [milestones, setMilestones] = useState<ProjectMilestone[]>([]);
   const [records, setRecords] = useState<KnowledgeRecord[]>([]);
@@ -838,7 +846,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setVaultAutoLockMinutes(15);
     setEncryptedGeminiKey(null);
     setAreas([]);
-    setObjectives([]);
     setProjects([]);
     setMilestones([]);
     setRecords([]);
@@ -985,7 +992,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }
 
       setAreas(data.areas);
-      setObjectives(data.objectives);
       setProjects(data.projects);
       setMilestones([]);
       setRecords(finalRecords);
@@ -1067,19 +1073,30 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const pathname = stripAppBase(window.location.pathname);
       if (pathname === '/share-target') {
         if (userProfile.role === 'finance_only') {
-          const financeRoot = toAppPath('/financeiro');
-          if (window.location.pathname !== financeRoot) {
-            window.history.replaceState({}, '', financeRoot);
+          const partnerRoot = toAppPath(
+            getDefaultPathForRole(userProfile.role, userProfile.modules)
+          );
+          if (window.location.pathname !== partnerRoot) {
+            window.history.replaceState({}, '', partnerRoot);
             window.dispatchEvent(new PopStateEvent('popstate'));
           }
-          setActiveModuleState('financeiro');
+          setActiveModuleState(getDefaultModuleForRole(userProfile.role, userProfile.modules));
         }
         return;
+      }
+      const normalized = normalizePathname(pathname);
+      if (normalized === '/areas') {
+        setAcervoTab('areas');
+      } else if (normalized === '/biblioteca') {
+        setAcervoTab('biblioteca');
+      } else if (normalized === '/radar') {
+        setReviewsRadarTab('radar');
+      } else if (normalized === '/revisoes') {
+        setReviewsRadarTab('revisoes');
       }
       const requested = pathToModule(pathname);
       const authorized = resolveAuthorizedModule(userProfile, requested);
       setActiveModuleState(authorized);
-      const normalized = normalizePathname(pathname);
       const isAuthorizedFinanceSubpath =
         authorized === 'financeiro' &&
         (normalized === '/financeiro' || normalized.startsWith('/financeiro/'));
@@ -1574,42 +1591,57 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const navigateToModule = useCallback(
     (module: ModuleId) => {
+      let normalizedModule: ModuleId = module;
+      if (module === 'objetivos') {
+        normalizedModule = 'projetos';
+      } else if (module === 'areas' || module === 'biblioteca') {
+        setAcervoTab(module);
+        normalizedModule = 'acervo';
+      } else if (module === 'radar' || module === 'revisoes') {
+        setReviewsRadarTab(module);
+        normalizedModule = 'revisoes_radar';
+      }
       const target = userProfile
-        ? resolveAuthorizedModule(userProfile, module)
-        : module;
+        ? resolveAuthorizedModule(userProfile, normalizedModule)
+        : normalizedModule;
       setActiveModuleState(target);
       const nextPath = toAppPath(moduleToPath(target));
       if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
         window.history.pushState({}, '', nextPath);
         window.dispatchEvent(new PopStateEvent('popstate'));
       }
-      if (target === 'objetivos') setObjectivesInitialTab('objetivos');
-      if (target !== 'areas') setSelectedAreaId(null);
-      if (target !== 'projetos') setSelectedProjectId(null);
+      if (target !== 'acervo') setSelectedAreaId(null);
+      if (target !== 'projetos') {
+        setSelectedProjectId(null);
+        setProjectsInitialTab('projetos');
+      }
     },
     [userProfile]
   );
 
   const setActiveModule = useCallback(
     (module: ModuleId) => {
+      if (module === 'projetos' || module === 'objetivos') {
+        setProjectsInitialTab('projetos');
+      }
       navigateToModule(module);
     },
     [navigateToModule]
   );
 
   const openOpportunitiesView = useCallback(() => {
-    if (userProfile && !canAccessModule(userProfile, 'objetivos')) {
-      navigateToModule(getDefaultModuleForRole(userProfile.role));
+    if (userProfile && !canAccessModule(userProfile, 'projetos')) {
+      navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
       return;
     }
-    setObjectivesInitialTab('oportunidades');
-    navigateToModule('objetivos');
+    setProjectsInitialTab('oportunidades');
+    navigateToModule('projetos');
   }, [userProfile, navigateToModule]);
 
   const openIntegrations = useCallback(
     (tab: IntegrationsTabId = 'calendar') => {
       if (userProfile && !canAccessModule(userProfile, 'integracoes')) {
-        navigateToModule(getDefaultModuleForRole(userProfile.role));
+        navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
         return;
       }
       setIntegrationsTab(tab);
@@ -1621,7 +1653,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const openProjectWorkspace = useCallback(
     (projectId: string) => {
       if (userProfile && !canAccessModule(userProfile, 'projetos')) {
-        navigateToModule(getDefaultModuleForRole(userProfile.role));
+        navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
         return;
       }
       setSelectedProjectId(projectId);
@@ -1632,12 +1664,13 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const openAreaDetail = useCallback(
     (areaId: string) => {
-      if (userProfile && !canAccessModule(userProfile, 'areas')) {
-        navigateToModule(getDefaultModuleForRole(userProfile.role));
+      if (userProfile && !canAccessModule(userProfile, 'acervo')) {
+        navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
         return;
       }
+      setAcervoTab('areas');
       setSelectedAreaId(areaId);
-      navigateToModule('areas');
+      navigateToModule('acervo');
     },
     [userProfile, navigateToModule]
   );
@@ -1701,6 +1734,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         endDate,
         dueDate: input.dueDate ?? null,
         order: input.order ?? null,
+        isFavorite: Boolean(input.isFavorite),
         deviceId,
         version: 1,
         createdAt: now,
@@ -2093,6 +2127,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         description: input.description.trim(),
         icon: input.icon,
         order: maxOrder + 1,
+        isFavorite: Boolean(input.isFavorite),
         archived: false,
         createdAt: now,
         updatedAt: now,
@@ -2104,6 +2139,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         operation: 'create',
         baseVersion: 0,
         queuedAt: now,
+        deviceId,
       };
       setAreas((prev) => [...prev, area].sort((a, b) => a.order - b.order));
       setSyncQueue((prev) => [...prev, queueItem]);
@@ -2111,7 +2147,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       notify(`Área "${area.name}" criada.`, 'ok');
       return area;
     },
-    [areas, notify]
+    [areas, deviceId, notify]
   );
 
   const updateArea = useCallback(
@@ -2137,147 +2173,113 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         operation: 'update',
         baseVersion: 1,
         queuedAt: now,
+        deviceId,
       };
       setAreas((prev) => prev.map((a) => (a.id === id ? updated : a)));
       setSyncQueue((prev) => [...prev, queueItem]);
       await localRepo.saveArea(updated, queueItem);
       notify('Área atualizada.', 'ok');
     },
-    [areas, notify]
+    [areas, deviceId, notify]
   );
 
   const reorderArea = useCallback(
-    async (id: string, direction: 'up' | 'down'): Promise<void> => {
+    async (id: string, direction: 'up' | 'down', orderedIds?: string[]): Promise<void> => {
       const sorted = [...areas].sort((a, b) => a.order - b.order);
       const activeList = sorted.filter((a) => !a.archived);
-      const idx = activeList.findIndex((a) => a.id === id);
+      const sourceIds =
+        orderedIds && orderedIds.length > 0 ? orderedIds : activeList.map((a) => a.id);
+      const idx = sourceIds.indexOf(id);
       if (idx === -1) return;
       const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-      if (swapIdx < 0 || swapIdx >= activeList.length) return;
+      if (swapIdx < 0 || swapIdx >= sourceIds.length) return;
 
-      const temp = activeList[idx];
-      activeList[idx] = activeList[swapIdx];
-      activeList[swapIdx] = temp;
+      const reorderedIds = [...sourceIds];
+      const temp = reorderedIds[idx];
+      reorderedIds[idx] = reorderedIds[swapIdx];
+      reorderedIds[swapIdx] = temp;
 
-      const updatedActive = activeList.map((a, i) => ({ ...a, order: i + 1 }));
-      const archivedList = sorted.filter((a) => a.archived);
-      const merged = [...updatedActive, ...archivedList];
-      setAreas(merged);
-      await localRepo.saveAreasBatch(updatedActive);
-    },
-    [areas]
-  );
-
-  const createObjective = useCallback(
-    async (input: CreateObjectiveInput): Promise<Objective> => {
+      const areaById = new Map(activeList.map((a) => [a.id, a]));
       const now = new Date().toISOString();
-      const objective: Objective = {
-        id: createId('obj'),
-        title: input.title.trim(),
-        purpose: input.purpose.trim(),
-        areaIds: input.areaIds,
-        horizon: input.horizon,
-        status: input.status,
-        targetDate: input.targetDate || null,
-        progressMode: input.progressMode,
-        manualProgress: Math.max(0, Math.min(100, Math.round(input.manualProgress))),
-        indicatorLabel: input.indicatorLabel.trim(),
-        createdAt: now,
-        updatedAt: now,
-      };
-      const queueItem: SyncQueueItem = {
-        id: createId('sq'),
-        entityType: 'objective',
-        entityId: objective.id,
-        operation: 'create',
-        baseVersion: 0,
-        queuedAt: now,
-      };
-      setObjectives((prev) => [objective, ...prev]);
-      setSyncQueue((prev) => [...prev, queueItem]);
-      await localRepo.saveObjective(objective, queueItem);
-      notify(`Objetivo "${objective.title}" criado.`, 'ok');
-      return objective;
+      const updatedActive: LifeArea[] = [];
+      const queueItems: SyncQueueItem[] = [];
+
+      reorderedIds.forEach((aid, i) => {
+        const area = areaById.get(aid);
+        if (!area) return;
+        const nextArea: LifeArea = { ...area, order: i + 1, updatedAt: now };
+        updatedActive.push(nextArea);
+        queueItems.push({
+          id: createId('sq'),
+          entityType: 'area',
+          entityId: nextArea.id,
+          operation: 'update',
+          baseVersion: 1,
+          queuedAt: now,
+          deviceId,
+        });
+      });
+
+      const archivedList = sorted.filter((a) => a.archived);
+      setAreas([...updatedActive, ...archivedList]);
+      setSyncQueue((prev) => [...queueItems, ...prev]);
+      await localRepo.saveAreasBatch(updatedActive, queueItems);
     },
-    [notify]
+    [areas, deviceId]
   );
 
-  const updateObjective = useCallback(
-    async (id: string, patch: Partial<CreateObjectiveInput>): Promise<void> => {
-      const current = objectives.find((o) => o.id === id);
+  const toggleFavoriteArea = useCallback(
+    async (id: string): Promise<void> => {
+      const current = areas.find((a) => a.id === id);
       if (!current) return;
       const now = new Date().toISOString();
-      const updated: Objective = {
-        ...current,
-        ...patch,
-        title: patch.title !== undefined ? patch.title.trim() || current.title : current.title,
-        purpose: patch.purpose !== undefined ? patch.purpose.trim() : current.purpose,
-        indicatorLabel:
-          patch.indicatorLabel !== undefined
-            ? patch.indicatorLabel.trim()
-            : current.indicatorLabel,
-        manualProgress:
-          patch.manualProgress !== undefined
-            ? Math.max(0, Math.min(100, Math.round(patch.manualProgress)))
-            : current.manualProgress,
-        updatedAt: now,
-      };
+      const nextFav = !Boolean(current.isFavorite);
+      const updated: LifeArea = { ...current, isFavorite: nextFav, updatedAt: now };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
-        entityType: 'objective',
+        entityType: 'area',
         entityId: id,
         operation: 'update',
         baseVersion: 1,
         queuedAt: now,
+        deviceId,
       };
-      setObjectives((prev) =>
-        prev
-          .map((o) => (o.id === id ? updated : o))
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      );
+      setAreas((prev) => prev.map((a) => (a.id === id ? updated : a)));
       setSyncQueue((prev) => [...prev, queueItem]);
-      await localRepo.saveObjective(updated, queueItem);
-      notify('Objetivo atualizado.', 'ok');
+      await localRepo.saveArea(updated, queueItem);
+      if (!nextFav && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('anotai-featured-remove', { detail: { kind: 'area', id } })
+        );
+      }
+      notify(nextFav ? 'Área fixada nos favoritos.' : 'Área removida dos favoritos.', 'ok');
     },
-    [objectives, notify]
-  );
-
-  const deleteObjective = useCallback(
-    async (id: string): Promise<void> => {
-      const now = new Date().toISOString();
-      const queueItem: SyncQueueItem = {
-        id: createId('sq'),
-        entityType: 'objective',
-        entityId: id,
-        operation: 'delete',
-        baseVersion: 1,
-        queuedAt: now,
-      };
-      setObjectives((prev) => prev.filter((o) => o.id !== id));
-      setProjects((prev) =>
-        prev.map((p) => (p.objectiveId === id ? { ...p, objectiveId: null } : p))
-      );
-      setSyncQueue((prev) => [...prev, queueItem]);
-      await localRepo.deleteObjective(id, queueItem);
-      notify('Objetivo excluído.', 'neutral');
-    },
-    [notify]
+    [areas, deviceId, notify]
   );
 
   const createProject = useCallback(
     async (input: CreateProjectInput): Promise<Project> => {
       const now = new Date().toISOString();
+      const maxOrder = projects.reduce((acc, p) => Math.max(acc, p.order ?? 0), 0);
+      const starred = Boolean(input.isFavorite ?? input.isFeatured);
       const project: Project = {
         id: createId('proj'),
         name: input.name.trim(),
         purpose: input.purpose.trim(),
         areaIds: input.areaIds,
         objectiveId: input.objectiveId ?? null,
-        mode: input.mode,
+        horizon: input.horizon ?? (input.mode === 'continuo' ? 'continuo' : 'medio'),
+        targetDate: input.targetDate || null,
+        progressMode: input.progressMode ?? 'auto',
+        manualProgress: Math.max(0, Math.min(100, Math.round(input.manualProgress ?? 0))),
+        indicatorLabel: (input.indicatorLabel ?? '').trim(),
+        order: input.order ?? maxOrder + 1,
+        mode: input.horizon === 'continuo' ? 'continuo' : input.mode,
         status: input.status,
         nextAction: (input.nextAction ?? '').trim(),
         fronts: input.fronts.map((f) => f.trim()).filter(Boolean),
-        isFeatured: Boolean(input.isFeatured),
+        isFeatured: starred,
+        isFavorite: starred,
         requiresEpistemicTag: Boolean(input.requiresEpistemicTag),
         createdAt: now,
         updatedAt: now,
@@ -2289,6 +2291,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         operation: 'create',
         baseVersion: 0,
         queuedAt: now,
+        deviceId,
       };
       setProjects((prev) => [project, ...prev]);
       setSyncQueue((prev) => [...prev, queueItem]);
@@ -2296,7 +2299,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       notify(`Projeto "${project.name}" criado.`, 'ok');
       return project;
     },
-    [notify]
+    [projects, deviceId, notify]
   );
 
   const updateProject = useCallback(
@@ -2304,16 +2307,37 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const current = projects.find((p) => p.id === id);
       if (!current) return;
       const now = new Date().toISOString();
+      const wasStarred = Boolean(current.isFavorite || current.isFeatured);
+      const nextStarred =
+        patch.isFavorite !== undefined
+          ? Boolean(patch.isFavorite)
+          : patch.isFeatured !== undefined
+            ? Boolean(patch.isFeatured)
+            : wasStarred;
+      const nextHorizon = patch.horizon ?? current.horizon;
       const updated: Project = {
         ...current,
         ...patch,
         name: patch.name !== undefined ? patch.name.trim() || current.name : current.name,
         purpose: patch.purpose !== undefined ? patch.purpose.trim() : current.purpose,
         nextAction: patch.nextAction !== undefined ? patch.nextAction.trim() : current.nextAction,
+        horizon: nextHorizon,
+        targetDate: patch.targetDate !== undefined ? patch.targetDate : current.targetDate ?? null,
+        progressMode: patch.progressMode ?? current.progressMode ?? 'auto',
+        manualProgress:
+          patch.manualProgress !== undefined
+            ? Math.max(0, Math.min(100, Math.round(patch.manualProgress)))
+            : current.manualProgress ?? 0,
+        indicatorLabel:
+          patch.indicatorLabel !== undefined
+            ? patch.indicatorLabel.trim()
+            : current.indicatorLabel ?? '',
         fronts:
           patch.fronts !== undefined
             ? patch.fronts.map((f) => f.trim()).filter(Boolean)
             : current.fronts,
+        isFeatured: nextStarred,
+        isFavorite: nextStarred,
         updatedAt: now,
       };
       const queueItem: SyncQueueItem = {
@@ -2323,13 +2347,95 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         operation: 'update',
         baseVersion: 1,
         queuedAt: now,
+        deviceId,
       };
       setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
       setSyncQueue((prev) => [...prev, queueItem]);
       await localRepo.saveProject(updated, queueItem);
+      if (wasStarred && !nextStarred && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('anotai-featured-remove', { detail: { kind: 'project', id } })
+        );
+      }
       notify('Projeto atualizado.', 'ok');
     },
-    [projects, notify]
+    [projects, deviceId, notify]
+  );
+
+  const reorderProject = useCallback(
+    async (id: string, direction: 'up' | 'down', orderedIds: string[]): Promise<void> => {
+      const idx = orderedIds.indexOf(id);
+      if (idx === -1) return;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= orderedIds.length) return;
+
+      const reorderedIds = [...orderedIds];
+      const temp = reorderedIds[idx];
+      reorderedIds[idx] = reorderedIds[swapIdx];
+      reorderedIds[swapIdx] = temp;
+
+      const now = new Date().toISOString();
+      const projById = new Map(projects.map((p) => [p.id, p]));
+      const updatedProjects: Project[] = [];
+      const queueItems: SyncQueueItem[] = [];
+
+      reorderedIds.forEach((pid, i) => {
+        const proj = projById.get(pid);
+        if (!proj) return;
+        const nextProj: Project = { ...proj, order: i + 1, updatedAt: now };
+        updatedProjects.push(nextProj);
+        queueItems.push({
+          id: createId('sq'),
+          entityType: 'project',
+          entityId: nextProj.id,
+          operation: 'update',
+          baseVersion: 1,
+          queuedAt: now,
+          deviceId,
+        });
+      });
+
+      if (updatedProjects.length === 0) return;
+      const updatedMap = new Map(updatedProjects.map((p) => [p.id, p]));
+      setProjects((prev) => prev.map((p) => updatedMap.get(p.id) ?? p));
+      setSyncQueue((prev) => [...queueItems, ...prev]);
+      await localRepo.saveProjectsBatch(updatedProjects, queueItems);
+    },
+    [projects, deviceId]
+  );
+
+  const toggleFavoriteProject = useCallback(
+    async (id: string): Promise<void> => {
+      const current = projects.find((p) => p.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const nextFav = !Boolean(current.isFavorite || current.isFeatured);
+      const updated: Project = {
+        ...current,
+        isFavorite: nextFav,
+        isFeatured: nextFav,
+        updatedAt: now,
+      };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'project',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+      };
+      setProjects((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveProject(updated, queueItem);
+      if (!nextFav && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('anotai-featured-remove', { detail: { kind: 'project', id } })
+        );
+      }
+      notify(nextFav ? 'Projeto fixado nos favoritos.' : 'Projeto removido dos favoritos.', 'ok');
+    },
+    [projects, deviceId, notify]
   );
 
   const deleteProject = useCallback(
@@ -2543,6 +2649,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         paused: false,
         archived: false,
         order: input.order ?? maxOrder + 1,
+        isFavorite: Boolean(input.isFavorite),
         createdAt: now,
         updatedAt: now,
       };
@@ -2553,6 +2660,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         operation: 'create',
         baseVersion: 0,
         queuedAt: now,
+        deviceId,
       };
       setHabits((prev) => [...prev, habit]);
       setSyncQueue((prev) => [...prev, queueItem]);
@@ -2560,7 +2668,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       notify(`Hábito "${habit.name}" criado.`, 'ok');
       return habit;
     },
-    [habits, notify]
+    [habits, deviceId, notify]
   );
 
   const updateHabit = useCallback(
@@ -2600,52 +2708,116 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         operation: 'update',
         baseVersion: 1,
         queuedAt: now,
+        deviceId,
       };
       setHabits((prev) => prev.map((h) => (h.id === id ? updated : h)));
       setSyncQueue((prev) => [...prev, queueItem]);
       await localRepo.saveHabit(updated, queueItem);
     },
-    [habits]
+    [habits, deviceId]
   );
 
   const reorderHabit = useCallback(
-    async (id: string, direction: 'up' | 'down'): Promise<void> => {
+    async (id: string, direction: 'up' | 'down', orderedIds?: string[]): Promise<void> => {
       const sorted = [...habits].sort(
         (a, b) =>
           (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
           a.createdAt.localeCompare(b.createdAt)
       );
       const activeList = sorted.filter((h) => !h.archived);
-      const idx = activeList.findIndex((h) => h.id === id);
+      const sourceIds =
+        orderedIds && orderedIds.length > 0 ? orderedIds : activeList.map((h) => h.id);
+      const idx = sourceIds.indexOf(id);
       if (idx === -1) return;
       const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-      if (swapIdx < 0 || swapIdx >= activeList.length) return;
+      if (swapIdx < 0 || swapIdx >= sourceIds.length) return;
 
-      const temp = activeList[idx];
-      activeList[idx] = activeList[swapIdx];
-      activeList[swapIdx] = temp;
+      const reorderedIds = [...sourceIds];
+      const temp = reorderedIds[idx];
+      reorderedIds[idx] = reorderedIds[swapIdx];
+      reorderedIds[swapIdx] = temp;
 
+      const habitById = new Map(activeList.map((h) => [h.id, h]));
       const now = new Date().toISOString();
-      const updatedActive = activeList.map((h, i) => ({
-        ...h,
-        order: i + 1,
-        updatedAt: now,
-      }));
+      const updatedActive: Habit[] = [];
+      const queueItems: SyncQueueItem[] = [];
+
+      reorderedIds.forEach((hid, i) => {
+        const hab = habitById.get(hid);
+        if (!hab) return;
+        const nextHab: Habit = { ...hab, order: i + 1, updatedAt: now };
+        updatedActive.push(nextHab);
+        queueItems.push({
+          id: createId('sq'),
+          entityType: 'habit',
+          entityId: nextHab.id,
+          operation: 'update',
+          baseVersion: 1,
+          queuedAt: now,
+          deviceId,
+        });
+      });
+
       const archivedList = sorted.filter((h) => h.archived);
-      const queueItems: SyncQueueItem[] = updatedActive.map((h) => ({
-        id: createId('sq'),
-        entityType: 'habit',
-        entityId: h.id,
-        operation: 'update',
-        baseVersion: 1,
-        queuedAt: now,
-        deviceId,
-      }));
       setHabits([...updatedActive, ...archivedList]);
       setSyncQueue((prev) => [...queueItems, ...prev]);
       await localRepo.saveHabitsBatch(updatedActive, queueItems);
     },
     [habits, deviceId]
+  );
+
+  const toggleFavoriteHabit = useCallback(
+    async (id: string): Promise<void> => {
+      const current = habits.find((h) => h.id === id);
+      if (!current) return;
+      const now = new Date().toISOString();
+      const nextFav = !Boolean(current.isFavorite);
+      const updated: Habit = { ...current, isFavorite: nextFav, updatedAt: now };
+      const queueItem: SyncQueueItem = {
+        id: createId('sq'),
+        entityType: 'habit',
+        entityId: id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+      };
+      setHabits((prev) => prev.map((h) => (h.id === id ? updated : h)));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveHabit(updated, queueItem);
+      if (!nextFav && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('anotai-featured-remove', { detail: { kind: 'habit', id } })
+        );
+      }
+      notify(nextFav ? 'Hábito fixado nos favoritos.' : 'Hábito removido dos favoritos.', 'ok');
+    },
+    [habits, deviceId, notify]
+  );
+
+  const toggleFavoriteRecord = useCallback(
+    async (id: string): Promise<void> => {
+      const current = records.find((r) => r.id === id);
+      if (!current) return;
+      if (current.isLocked) {
+        setVaultModalMode('unlock');
+        notify('Desbloqueie o cofre para favoritar este registro sensível.', 'alert');
+        return;
+      }
+      const nextFav = !Boolean(current.isFavorite);
+      await updateRecord(
+        id,
+        { isFavorite: nextFav },
+        nextFav ? 'Fixado nos favoritos' : 'Removido dos favoritos'
+      );
+      if (!nextFav && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('anotai-featured-remove', { detail: { kind: 'record', id } })
+        );
+      }
+      notify(nextFav ? 'Item fixado nos favoritos.' : 'Item removido dos favoritos.', 'ok');
+    },
+    [records, updateRecord, notify]
   );
 
   const deleteHabit = useCallback(
@@ -2903,12 +3075,16 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setOpenRecordId(null);
     setCaptureOpen(false);
     if (userProfile && !canAccessModule(userProfile, 'configuracoes')) {
-      if (typeof window !== 'undefined') {
-        const targetPath = toAppPath('/financeiro/configuracoes?tab=geral&focus=ia');
-        window.history.pushState({}, '', targetPath);
-        window.dispatchEvent(new PopStateEvent('popstate'));
+      if (canAccessModule(userProfile, 'financeiro')) {
+        if (typeof window !== 'undefined') {
+          const targetPath = toAppPath('/financeiro/configuracoes?tab=geral&focus=ia');
+          window.history.pushState({}, '', targetPath);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
+        setActiveModuleState('financeiro');
+        return;
       }
-      navigateToModule(getDefaultModuleForRole(userProfile.role));
+      navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
       return;
     }
     setSettingsFocusSection('ia');
@@ -3051,7 +3227,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     const baseGenerated = generateLocalRadarSignals({
       records,
       projects,
-      objectives,
+      objectives: [],
       areas,
       existingRadarItems: radarItems,
     });
@@ -3072,16 +3248,15 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       [...generated, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     );
     return generated.length;
-  }, [records, projects, objectives, areas, radarItems, userProfile?.role, financeBridgeSnapshot, refreshFinanceBridge]);
+  }, [records, projects, areas, radarItems, userProfile?.role, financeBridgeSnapshot, refreshFinanceBridge]);
 
   const openReviewsTab = useCallback(
     (tab: 'semanal' | 'mensal' | 'historico' | 'financas') => {
       setReviewsInitialTab(tab);
-      setActiveModuleState('revisoes');
-      setSelectedAreaId(null);
-      setSelectedProjectId(null);
+      setReviewsRadarTab('revisoes');
+      navigateToModule('revisoes_radar');
     },
-    []
+    [navigateToModule]
   );
 
   const saveReview = useCallback(
@@ -3400,7 +3575,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         includesDecryptedSensitive: exportDecrypted,
         vaultMetadata: vaultMetadata ?? null,
         areas,
-        objectives,
+        objectives: [],
         projects,
         milestones,
         records: exportRecords,
@@ -3424,7 +3599,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       deviceLabel,
       vaultMetadata,
       areas,
-      objectives,
       projects,
       milestones,
       records,
@@ -3482,17 +3656,19 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         ),
       ]);
 
+      const migratedBackup = migrateObjectivesToProjects({
+        objectives: Array.isArray(payload.objectives) ? payload.objectives : [],
+        projects: payload.projects,
+        records: hydratedRecords,
+        financeSnapshots: Array.isArray(payload.financeSnapshots) ? payload.financeSnapshots : [],
+      });
+
       setAreas([...payload.areas].sort((a, b) => a.order - b.order));
-      if (Array.isArray(payload.objectives)) {
-        setObjectives(
-          [...payload.objectives].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        );
-      }
-      setProjects(payload.projects);
+      setProjects(migratedBackup.projects);
       if (Array.isArray(payload.milestones)) {
         setMilestones([...payload.milestones].sort((a, b) => a.order - b.order));
       }
-      setRecords(hydratedRecords.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      setRecords(migratedBackup.records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
       setVersions(hydratedVersions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       if (Array.isArray(payload.habits)) setHabits(payload.habits);
       if (Array.isArray(payload.habitLogs)) setHabitLogs(payload.habitLogs);
@@ -3519,9 +3695,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           [...payload.reviews].sort((a, b) => b.startDate.localeCompare(a.startDate))
         );
       }
-      if (Array.isArray(payload.financeSnapshots)) {
+      if (Array.isArray(payload.financeSnapshots) || migratedBackup.changed) {
         setFinanceSnapshots(
-          [...payload.financeSnapshots].sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+          [...migratedBackup.financeSnapshots].sort((a, b) => b.monthKey.localeCompare(a.monthKey))
         );
       }
       if (payload.financeHookConfig) {
@@ -3687,7 +3863,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           a.description === b.description &&
           a.icon === b.icon &&
           a.order === b.order &&
-          a.archived === b.archived,
+          a.archived === b.archived &&
+          Boolean(a.isFavorite) === Boolean(b.isFavorite),
         isCloudSync
           ? { dirtyIds: dirtyIdsForType('area'), lastSyncedAt: cloudContext?.lastSyncedAt }
           : undefined
@@ -3704,48 +3881,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         await localRepo.saveAreasBatch([...areaMerge.toAdd, ...areaMerge.toUpdate]);
       }
 
-      const objMerge = planTimestampEntityMerge(
-        objectives,
-        (payload.objectives ?? []).filter((o) => !deletedObjectiveIds.has(o.id)),
-        (a, b) =>
-          a.title === b.title &&
-          a.purpose === b.purpose &&
-          a.status === b.status &&
-          a.horizon === b.horizon &&
-          a.manualProgress === b.manualProgress &&
-          a.targetDate === b.targetDate,
-        isCloudSync
-          ? { dirtyIds: dirtyIdsForType('objective'), lastSyncedAt: cloudContext?.lastSyncedAt }
-          : undefined
-      );
-      objMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
-      for (const obj of [...objMerge.toAdd, ...objMerge.toUpdate]) {
-        addedOther += 1;
-        await localRepo.saveObjective(
-          obj,
-          isCloudSync
-            ? undefined
-            : {
-                id: createId('sq'),
-                entityType: 'objective',
-                entityId: obj.id,
-                operation: 'create',
-                baseVersion: 0,
-                queuedAt: nowIso,
-                deviceId,
-                summary: `Mesclado de ${sourceLabel}`,
-              }
-        );
-      }
-      if (objMerge.toAdd.length > 0 || objMerge.toUpdate.length > 0) {
-        const updMap = new Map(objMerge.toUpdate.map((o) => [o.id, o]));
-        setObjectives((prev) =>
-          [...prev.map((o) => updMap.get(o.id) ?? o), ...objMerge.toAdd].sort((a, b) =>
-            b.updatedAt.localeCompare(a.updatedAt)
-          )
-        );
-      }
-
       const projMerge = planTimestampEntityMerge(
         projects,
         payload.projects.filter((p) => !deletedProjectIds.has(p.id)),
@@ -3754,7 +3889,13 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           a.purpose === b.purpose &&
           a.status === b.status &&
           a.nextAction === b.nextAction &&
-          a.objectiveId === b.objectiveId &&
+          a.horizon === b.horizon &&
+          (a.targetDate ?? null) === (b.targetDate ?? null) &&
+          (a.progressMode ?? 'auto') === (b.progressMode ?? 'auto') &&
+          (a.manualProgress ?? 0) === (b.manualProgress ?? 0) &&
+          (a.indicatorLabel ?? '') === (b.indicatorLabel ?? '') &&
+          (a.order ?? null) === (b.order ?? null) &&
+          Boolean(a.isFavorite || a.isFeatured) === Boolean(b.isFavorite || b.isFeatured) &&
           a.fronts.join('|') === b.fronts.join('|'),
         isCloudSync
           ? { dirtyIds: dirtyIdsForType('project'), lastSyncedAt: cloudContext?.lastSyncedAt }
@@ -3779,9 +3920,64 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
               }
         );
       }
+      const projUpdMap = new Map(projMerge.toUpdate.map((p) => [p.id, p]));
+      const mergedProjectsSnapshot = [
+        ...projects.map((p) => projUpdMap.get(p.id) ?? p),
+        ...projMerge.toAdd,
+      ];
       if (projMerge.toAdd.length > 0 || projMerge.toUpdate.length > 0) {
-        const updMap = new Map(projMerge.toUpdate.map((p) => [p.id, p]));
-        setProjects((prev) => [...prev.map((p) => updMap.get(p.id) ?? p), ...projMerge.toAdd]);
+        setProjects(mergedProjectsSnapshot);
+      }
+
+      const incomingObjectives = (payload.objectives ?? []).filter(
+        (o) => !deletedObjectiveIds.has(o.id)
+      );
+      if (incomingObjectives.length > 0) {
+        const objMigration = migrateObjectivesToProjects({
+          objectives: incomingObjectives,
+          projects: mergedProjectsSnapshot,
+          records: [
+            ...inMemoryToAdd,
+            ...records.map((r) => ffInMemoryById.get(r.id) ?? r),
+          ],
+          financeSnapshots,
+        });
+        if (objMigration.createdOrUpdatedProjects.length > 0) {
+          const migProjQ: SyncQueueItem[] = isCloudSync
+            ? objMigration.createdOrUpdatedProjects.map((p) => ({
+                id: createId('sq'),
+                entityType: 'project',
+                entityId: p.id,
+                operation: 'update',
+                baseVersion: 1,
+                queuedAt: nowIso,
+                deviceId,
+              }))
+            : [];
+          await localRepo.saveProjectsBatch(objMigration.createdOrUpdatedProjects, migProjQ);
+          setProjects(objMigration.projects);
+          if (migProjQ.length > 0) {
+            setSyncQueue((prev) => [...migProjQ, ...prev]);
+          }
+          addedOther += objMigration.createdOrUpdatedProjects.length;
+        }
+        if (isCloudSync && objMigration.migratedObjectiveIds.length > 0) {
+          for (const objId of objMigration.migratedObjectiveIds) {
+            const delObjQ: SyncQueueItem = {
+              id: createId('sq'),
+              entityType: 'objective',
+              entityId: objId,
+              operation: 'delete',
+              baseVersion: 1,
+              queuedAt: nowIso,
+              deviceId,
+            };
+            await localRepo.deleteObjective(objId, delObjQ);
+            setSyncQueue((prev) => [delObjQ, ...prev]);
+          }
+        } else {
+          await localRepo.clearObjectivesStore();
+        }
       }
 
       const incomingMilestones = (payload.milestones ?? []).filter((m) => !deletedMilestoneIds.has(m.id));
@@ -3878,6 +4074,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
             JSON.stringify(normalizeHabitDaysOfWeek(b.daysOfWeek)) &&
           a.paused === b.paused &&
           a.archived === b.archived &&
+          Boolean(a.isFavorite) === Boolean(b.isFavorite) &&
           (a.order ?? null) === (b.order ?? null),
         isCloudSync
           ? { dirtyIds: dirtyIdsForType('habit'), lastSyncedAt: cloudContext?.lastSyncedAt }
@@ -4106,7 +4303,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     [
       records,
       areas,
-      objectives,
       projects,
       milestones,
       habits,
@@ -4239,7 +4435,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       ? await localRepo.resetToSandboxSeed()
       : await localRepo.resetToEmpty();
     setAreas(fresh.areas);
-    setObjectives(fresh.objectives);
     setProjects(fresh.projects);
     setMilestones(fresh.milestones);
     setRecords(fresh.records);
@@ -4299,7 +4494,12 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       storageEngine,
       activeModule,
       setActiveModule,
-      objectivesInitialTab,
+      acervoTab,
+      setAcervoTab,
+      reviewsRadarTab,
+      setReviewsRadarTab,
+      projectsInitialTab,
+      setProjectsInitialTab,
       openOpportunitiesView,
       integrationsTab,
       setIntegrationsTab,
@@ -4330,7 +4530,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       restoreModuleTips,
       restoreAllTips,
       areas,
-      objectives,
       projects,
       milestones,
       records,
@@ -4426,11 +4625,11 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       createArea,
       updateArea,
       reorderArea,
-      createObjective,
-      updateObjective,
-      deleteObjective,
+      toggleFavoriteArea,
       createProject,
       updateProject,
+      reorderProject,
+      toggleFavoriteProject,
       deleteProject,
       createMilestone,
       updateMilestone,
@@ -4439,6 +4638,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       createHabit,
       updateHabit,
       reorderHabit,
+      toggleFavoriteHabit,
+      toggleFavoriteRecord,
       deleteHabit,
       toggleHabitLog,
       createRule,
@@ -4465,7 +4666,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       storageEngine,
       activeModule,
       setActiveModule,
-      objectivesInitialTab,
+      acervoTab,
+      reviewsRadarTab,
+      projectsInitialTab,
       openOpportunitiesView,
       integrationsTab,
       openIntegrations,
@@ -4491,7 +4694,6 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       restoreModuleTips,
       restoreAllTips,
       areas,
-      objectives,
       projects,
       milestones,
       records,
@@ -4584,11 +4786,11 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       createArea,
       updateArea,
       reorderArea,
-      createObjective,
-      updateObjective,
-      deleteObjective,
+      toggleFavoriteArea,
       createProject,
       updateProject,
+      reorderProject,
+      toggleFavoriteProject,
       deleteProject,
       createMilestone,
       updateMilestone,
@@ -4597,6 +4799,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       createHabit,
       updateHabit,
       reorderHabit,
+      toggleFavoriteHabit,
+      toggleFavoriteRecord,
       deleteHabit,
       toggleHabitLog,
       createRule,

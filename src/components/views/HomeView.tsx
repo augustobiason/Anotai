@@ -13,6 +13,8 @@ import {
   Eye,
   EyeOff,
   FileAudio,
+  FileText,
+  Flame,
   FolderKanban,
   ImagePlus,
   Inbox,
@@ -25,8 +27,9 @@ import {
   Send,
   SlidersHorizontal,
   Square,
+  Star,
   Tag,
-  Target,
+  Utensils,
   Wallet,
   X,
 } from 'lucide-react';
@@ -36,6 +39,7 @@ import type {
   DashboardBlockColSpan,
   DashboardBlockId,
   FinanceQualitativeStatus,
+  ModuleId,
   RecordAttachment,
 } from '../../types/anotai';
 import {
@@ -50,7 +54,7 @@ import {
 import {
   computeHabitStats,
   computeModerateAlerts,
-  computeObjectiveProgress,
+  computeProjectOverallProgress,
   computeProjectTaskProgress,
   extractFirstSafeUrl,
   extractUrlHostname,
@@ -59,8 +63,18 @@ import {
   isHabitScheduledOnYmd,
   matchAutoRules,
   partitionRoutineItems,
+  resolveProjectHorizon,
+  sortWithFavoritesAndOrder,
   validateCaptureInput,
 } from '../../utils/domain';
+import {
+  FEATURED_CHANGED_EVENT,
+  FEATURED_STORAGE_KEY,
+  getDefaultFeaturedEntries,
+  parseStoredFeaturedEntries,
+  resolveAutoFeaturedEntries,
+  type FeaturedEntryRef,
+} from '../../utils/featured';
 import {
   createId,
   formatBytes,
@@ -120,7 +134,6 @@ const CLICKABLE_SECTION_CLASS =
 export function HomeView() {
   const {
     areas,
-    objectives,
     projects,
     milestones,
     records,
@@ -152,7 +165,7 @@ export function HomeView() {
     getMonthlyFinanceBridgeSummary,
     notify,
   } = useAnotai();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
 
   const currentFinanceSummary = useMemo(
     () => (isAdmin ? getMonthlyFinanceBridgeSummary(currentFinanceMonthKey) : null),
@@ -230,10 +243,52 @@ export function HomeView() {
     };
   }, [attachMenuOpen]);
 
-  const activeAreas = useMemo(() => areas.filter((a) => !a.archived), [areas]);
-  const activeObjectives = useMemo(
-    () => objectives.filter((o) => o.status === 'em_desenvolvimento'),
-    [objectives]
+  const featuredStorageKey = user?.uid
+    ? `${FEATURED_STORAGE_KEY}_${user.uid}`
+    : FEATURED_STORAGE_KEY;
+  const [customFeatured, setCustomFeatured] = useState<FeaturedEntryRef[] | null>(() => {
+    try {
+      return parseStoredFeaturedEntries(window.localStorage.getItem(featuredStorageKey));
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const syncFeatured = () => {
+      try {
+        setCustomFeatured(
+          parseStoredFeaturedEntries(window.localStorage.getItem(featuredStorageKey))
+        );
+      } catch {
+        setCustomFeatured(null);
+      }
+    };
+    syncFeatured();
+    window.addEventListener(FEATURED_CHANGED_EVENT, syncFeatured);
+    window.addEventListener('storage', syncFeatured);
+    return () => {
+      window.removeEventListener(FEATURED_CHANGED_EVENT, syncFeatured);
+      window.removeEventListener('storage', syncFeatured);
+    };
+  }, [featuredStorageKey]);
+
+  const resolvedFeatured = useMemo(
+    () =>
+      resolveAutoFeaturedEntries({
+        customEntries:
+          customFeatured !== null ? customFeatured : getDefaultFeaturedEntries(projects),
+        projects,
+        areas,
+        habits,
+        records,
+      }),
+    [customFeatured, projects, areas, habits, records]
+  );
+
+  const activeAreas = useMemo(
+    () => sortWithFavoritesAndOrder(areas.filter((a) => !a.archived), (a, b) => a.order - b.order),
+    [areas]
   );
 
   const inboxItems = useMemo(
@@ -266,20 +321,27 @@ export function HomeView() {
 
   const featuredProjects = useMemo(
     () =>
-      projects
-        .filter((p) => p.isFeatured && p.status !== 'arquivado')
-        .sort((a, b) => {
+      sortWithFavoritesAndOrder(
+        projects.filter((p) => Boolean(p.isFavorite || p.isFeatured) && p.status !== 'arquivado'),
+        (a, b) => {
           if (a.slug === 'politica-avare') return -1;
           if (b.slug === 'politica-avare') return 1;
           return a.createdAt.localeCompare(b.createdAt);
-        }),
+        }
+      ),
     [projects]
   );
 
-  const activeProjectsCount = useMemo(
-    () => projects.filter((p) => p.status === 'em_desenvolvimento').length,
+  const activeProjectsList = useMemo(
+    () =>
+      sortWithFavoritesAndOrder(
+        projects.filter((p) => p.status === 'em_desenvolvimento'),
+        (a, b) => a.createdAt.localeCompare(b.createdAt)
+      ),
     [projects]
   );
+
+  const activeProjectsCount = activeProjectsList.length;
 
   const activeHabits = useMemo(
     () => habits.filter((h) => !h.archived && !h.paused),
@@ -928,15 +990,15 @@ export function HomeView() {
 
               <button
                 type="button"
-                onClick={() => setActiveModule('objetivos')}
+                onClick={() => setActiveModule('projetos')}
                 className="group rounded-lg p-2 text-left transition-colors hover:bg-[var(--surface-subtle)]/70"
               >
                 <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                  <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="truncate">Objetivos ativos</span>
+                  <Star className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">Em destaque</span>
                 </div>
                 <p className="font-mono-tabular mt-1.5 text-2xl font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                  {activeObjectives.length}
+                  {resolvedFeatured.length}
                 </p>
               </button>
 
@@ -1323,9 +1385,13 @@ export function HomeView() {
                           !rec.isFlexible &&
                           (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime));
                         const done = rec.status === 'concluido';
+                        const projName = rec.projectId
+                          ? projectById.get(rec.projectId)?.name
+                          : null;
                         return (
                           <div
                             key={rec.id}
+                            title={projName ? `${projName}: ${rec.title}` : rec.title}
                             className={`truncate rounded px-1.5 py-0.5 text-[11px] leading-tight ${
                               done
                                 ? 'bg-[var(--surface-subtle)] text-[var(--muted-soft)] line-through'
@@ -1338,6 +1404,11 @@ export function HomeView() {
                               <span className="font-mono-tabular">{rec.scheduledTime} </span>
                             ) : null}
                             {rec.title}
+                            {projName ? (
+                              <span className="ml-1 text-[10px] text-[var(--muted)]">
+                                · {projName}
+                              </span>
+                            ) : null}
                           </div>
                         );
                       })}
@@ -1463,12 +1534,21 @@ export function HomeView() {
                                 >
                                   {rec.title}
                                 </button>
-                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--muted)]">
                                   <span>
                                     {isFixed ? 'Horário fixo' : 'Tarefa flexível'}
                                     {taskAreas ? ` · ${taskAreas}` : ''}
-                                    {taskProject ? ` · ${taskProject}` : ''}
                                   </span>
+                                  {taskProject && (
+                                    <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--foreground)]">
+                                      <FolderKanban
+                                        className="h-2.5 w-2.5 shrink-0 text-[var(--accent)]"
+                                        strokeWidth={1.75}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="max-w-[160px] truncate">{taskProject}</span>
+                                    </span>
+                                  )}
                                   {periodBadge && (
                                     <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
                                       · {periodBadge}
@@ -1681,7 +1761,9 @@ export function HomeView() {
                         r.archivedAt === null
                     ).length;
                     const taskProg = computeProjectTaskProgress(proj.id, records);
+                    const overallProg = computeProjectOverallProgress(proj, records, milestones);
                     const nextTask = getNextPendingProjectTask(proj.id, records);
+                    const horizon = resolveProjectHorizon(proj);
                     return (
                       <button
                         key={proj.id}
@@ -1690,11 +1772,21 @@ export function HomeView() {
                         className="group block w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] sm:p-5"
                       >
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <h3 className="font-display text-lg font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                            {proj.name}
-                          </h3>
+                          <span className="inline-flex items-center gap-1.5">
+                            {proj.isFavorite && (
+                              <Star
+                                className="h-3.5 w-3.5 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
+                                strokeWidth={1.75}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <h3 className="font-display text-lg font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                              {proj.name}
+                            </h3>
+                          </span>
                           <span className="text-xs text-[var(--muted)]">
-                            {PROJECT_MODE_LABELS[proj.mode]} · {PROJECT_STATUS_LABELS[proj.status]}
+                            {OBJECTIVE_HORIZON_LABELS[horizon]} · {PROJECT_MODE_LABELS[proj.mode]} ·{' '}
+                            {PROJECT_STATUS_LABELS[proj.status]}
                           </span>
                         </div>
                         <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
@@ -1708,6 +1800,7 @@ export function HomeView() {
                             {nextTask ? nextTask.title : 'Nenhuma tarefa pendente'}
                           </span>
                           <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
+                            {overallProg.percent}% ·{' '}
                             {taskProg.total > 0 ? `${taskProg.completed}/${taskProg.total} tarefas · ` : ''}
                             {count} {count === 1 ? 'registro' : 'registros'}
                           </span>
@@ -1726,47 +1819,55 @@ export function HomeView() {
           <section
             key={id}
             {...getCardNavProps(
-              () => setActiveModule('objetivos'),
-              'Objetivos em foco — abrir Objetivos'
+              () => setActiveModule('projetos'),
+              'Projetos por horizonte — abrir Projetos'
             )}
             className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
           >
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Objetivos em foco</h2>
+              <h2 className="font-display text-xl font-semibold">Projetos por horizonte</h2>
               <button
                 type="button"
-                onClick={() => setActiveModule('objetivos')}
+                onClick={() => setActiveModule('projetos')}
                 className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
               >
-                Ver objetivos
+                Ver projetos
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
-            {activeObjectives.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--muted)]">Nenhum objetivo ativo no momento.</p>
+            {activeProjectsList.length === 0 ? (
+              <p className="py-6 text-sm text-[var(--muted)]">Nenhum projeto ativo no momento.</p>
             ) : (
               <div
                 className={`mt-4 grid grid-cols-1 gap-3 ${
                   colSpan === 2 ? 'sm:grid-cols-2' : ''
                 }`}
               >
-                {activeObjectives.slice(0, 4).map((obj) => {
-                  const prog = computeObjectiveProgress(obj, projects, records);
+                {activeProjectsList.slice(0, 4).map((proj) => {
+                  const prog = computeProjectOverallProgress(proj, records, milestones);
+                  const horizon = resolveProjectHorizon(proj);
                   return (
                     <button
-                      key={obj.id}
+                      key={proj.id}
                       type="button"
-                      onClick={() => setActiveModule('objetivos')}
+                      onClick={() => openProjectWorkspace(proj.id)}
                       className="group rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)]"
                     >
                       <div className="flex items-baseline justify-between gap-2 text-xs text-[var(--muted)]">
-                        <span>{OBJECTIVE_HORIZON_LABELS[obj.horizon]}</span>
+                        <span>{OBJECTIVE_HORIZON_LABELS[horizon]}</span>
                         <span className="font-mono-tabular text-[var(--muted-soft)]">
-                          {obj.targetDate ? `Meta ${formatShortDate(obj.targetDate)}` : 'Contínuo'}
+                          {proj.targetDate ? `Meta ${formatShortDate(proj.targetDate)}` : 'Contínuo'}
                         </span>
                       </div>
-                      <p className="mt-1 font-display text-base font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                        {obj.title}
+                      <p className="mt-1 flex items-center gap-1.5 font-display text-base font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                        {proj.isFavorite && (
+                          <Star
+                            className="h-3.5 w-3.5 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{proj.name}</span>
                       </p>
                       <div className="mt-3 flex items-center gap-3">
                         <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
@@ -2002,6 +2103,94 @@ export function HomeView() {
           <span className="hidden sm:inline">Personalizar</span>
         </button>
       </header>
+
+      {/* Em destaque strip (syncs custom pins + Starred favorites across the app) */}
+      {resolvedFeatured.length > 0 && (
+        <section
+          aria-label="Em destaque"
+          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 sm:px-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+            <div className="flex items-center gap-2">
+              <Star
+                className="h-3.5 w-3.5 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                Em destaque
+              </h2>
+            </div>
+            <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
+              {resolvedFeatured.length}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {resolvedFeatured.map((entry) => {
+              const handleOpenFeatured = () => {
+                if (entry.kind === 'project') {
+                  openProjectWorkspace(entry.id);
+                } else if (entry.kind === 'area') {
+                  openAreaDetail(entry.id);
+                } else if (entry.kind === 'habit') {
+                  setActiveModule('rotina');
+                } else if (entry.kind === 'record') {
+                  setOpenRecordId(entry.id);
+                } else {
+                  setActiveModule(entry.id as ModuleId);
+                }
+              };
+              return (
+                <button
+                  key={entry.key}
+                  type="button"
+                  onClick={handleOpenFeatured}
+                  className="group flex min-h-[46px] items-center justify-between gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    {entry.kind === 'area' ? (
+                      <AreaIcon
+                        icon={entry.areaIcon ?? 'compass'}
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                      />
+                    ) : entry.kind === 'habit' ? (
+                      <Flame className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                    ) : entry.kind === 'record' ? (
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                    ) : entry.kind === 'module' ? (
+                      entry.id === 'alimentacao' ? (
+                        <Utensils className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                      ) : (
+                        <Wallet className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                      )
+                    ) : (
+                      <FolderKanban
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                        strokeWidth={1.75}
+                      />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                        {entry.label}
+                      </span>
+                      <span className="block truncate text-[10px] text-[var(--muted)]">
+                        {entry.meta}
+                      </span>
+                    </span>
+                  </span>
+                  {entry.isStarred && (
+                    <Star
+                      className="h-3 w-3 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {visibleBlocks.length === 0 ? (
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center">

@@ -357,6 +357,7 @@ export function serializeRecordForCloud(ownerUid: string, rec: KnowledgeRecord) 
     startDate: clampOptStr(rec.startDate, 20),
     endDate: clampOptStr(rec.endDate, 20),
     dueDate: clampOptStr(rec.dueDate, 20),
+    isFavorite: Boolean(rec.isFavorite),
     order: clampOptNum(rec.order, 0, 1_000_000),
     deviceId: clampStr(rec.deviceId, 128),
     version: clampInt(rec.version, 1, 100000, 1),
@@ -399,6 +400,7 @@ export function deserializeRecordFromCloud(raw: Record<string, unknown>): Knowle
     startDate: typeof raw.startDate === 'string' ? raw.startDate : null,
     endDate: typeof raw.endDate === 'string' ? raw.endDate : null,
     dueDate: typeof raw.dueDate === 'string' ? raw.dueDate : null,
+    isFavorite: Boolean(raw.isFavorite),
     order: typeof raw.order === 'number' ? raw.order : null,
     deviceId: typeof raw.deviceId === 'string' && raw.deviceId ? raw.deviceId : undefined,
     version: typeof raw.version === 'number' ? raw.version : 1,
@@ -419,6 +421,7 @@ export function serializeAreaForCloud(ownerUid: string, area: LifeArea) {
       description: clampStr(area.description, 1000),
       icon: safeAreaIcon(area.icon),
       order: clampInt(area.order, 0, 1000, 0),
+      isFavorite: Boolean(area.isFavorite),
       archived: Boolean(area.archived),
       clientCreatedAt: clampStr(area.createdAt, 40),
       clientUpdatedAt: clampStr(area.updatedAt, 40),
@@ -433,6 +436,7 @@ export function deserializeAreaFromCloud(raw: Record<string, unknown>): LifeArea
     description: String(raw.description ?? ''),
     icon: safeAreaIcon(raw.icon),
     order: typeof raw.order === 'number' ? raw.order : 0,
+    isFavorite: Boolean(raw.isFavorite),
     archived: Boolean(raw.archived),
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
@@ -480,6 +484,16 @@ export function deserializeObjectiveFromCloud(raw: Record<string, unknown>): Obj
 
 export function serializeProjectForCloud(ownerUid: string, proj: Project) {
   const safeId = toFirestoreSafeId(proj.id, 'proj');
+  const horizon: Project['horizon'] =
+    proj.horizon === 'curto' ||
+    proj.horizon === 'medio' ||
+    proj.horizon === 'longo' ||
+    proj.horizon === 'continuo'
+      ? proj.horizon
+      : proj.mode === 'continuo'
+        ? 'continuo'
+        : 'medio';
+  const starred = Boolean(proj.isFavorite || proj.isFeatured);
   return {
     docId: safeId,
     docData: {
@@ -490,11 +504,18 @@ export function serializeProjectForCloud(ownerUid: string, proj: Project) {
       purpose: clampStr(proj.purpose, 2000),
       areaIds: clampStrList(proj.areaIds, 20, 128),
       objectiveId: clampOptStr(proj.objectiveId, 128),
+      horizon,
+      targetDate: clampOptStr(proj.targetDate, 20),
+      progressMode: proj.progressMode === 'manual' ? 'manual' : 'auto',
+      manualProgress: clampOptNum(proj.manualProgress, 0, 100) ?? 0,
+      indicatorLabel: clampStr(proj.indicatorLabel, 200),
+      order: clampOptNum(proj.order, 0, 1_000_000),
       mode: proj.mode,
       status: proj.status,
       nextAction: clampStr(proj.nextAction, 500),
       fronts: clampStrList(proj.fronts, 25, 120),
-      isFeatured: Boolean(proj.isFeatured),
+      isFeatured: starred,
+      isFavorite: starred,
       requiresEpistemicTag: Boolean(proj.requiresEpistemicTag),
       clientCreatedAt: clampStr(proj.createdAt, 40),
       clientUpdatedAt: clampStr(proj.updatedAt, 40),
@@ -503,6 +524,18 @@ export function serializeProjectForCloud(ownerUid: string, proj: Project) {
 }
 
 export function deserializeProjectFromCloud(raw: Record<string, unknown>): Project {
+  const mode = (raw.mode as Project['mode']) ?? 'simples';
+  const rawHorizon = raw.horizon;
+  const horizon: Project['horizon'] =
+    rawHorizon === 'curto' ||
+    rawHorizon === 'medio' ||
+    rawHorizon === 'longo' ||
+    rawHorizon === 'continuo'
+      ? rawHorizon
+      : mode === 'continuo'
+        ? 'continuo'
+        : 'medio';
+  const starred = Boolean(raw.isFavorite ?? raw.isFeatured);
   return {
     id: String(raw.id ?? ''),
     slug: typeof raw.slug === 'string' && raw.slug ? raw.slug : undefined,
@@ -510,11 +543,18 @@ export function deserializeProjectFromCloud(raw: Record<string, unknown>): Proje
     purpose: String(raw.purpose ?? ''),
     areaIds: Array.isArray(raw.areaIds) ? raw.areaIds.map(String) : [],
     objectiveId: typeof raw.objectiveId === 'string' ? raw.objectiveId : null,
-    mode: (raw.mode as Project['mode']) ?? 'simples',
+    horizon,
+    targetDate: typeof raw.targetDate === 'string' ? raw.targetDate : null,
+    progressMode: raw.progressMode === 'manual' ? 'manual' : 'auto',
+    manualProgress: typeof raw.manualProgress === 'number' ? raw.manualProgress : 0,
+    indicatorLabel: typeof raw.indicatorLabel === 'string' ? raw.indicatorLabel : '',
+    order: typeof raw.order === 'number' ? raw.order : null,
+    mode,
     status: (raw.status as Project['status']) ?? 'em_desenvolvimento',
     nextAction: String(raw.nextAction ?? ''),
     fronts: Array.isArray(raw.fronts) ? raw.fronts.map(String) : [],
-    isFeatured: Boolean(raw.isFeatured),
+    isFeatured: starred,
+    isFavorite: starred,
     requiresEpistemicTag: Boolean(raw.requiresEpistemicTag),
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
@@ -583,6 +623,7 @@ export function serializeHabitForCloud(ownerUid: string, h: Habit) {
       preferredPeriod: h.preferredPeriod,
       paused: Boolean(h.paused),
       archived: Boolean(h.archived),
+      isFavorite: Boolean(h.isFavorite),
       order: clampOptNum(h.order, 0, 1_000_000),
       clientCreatedAt: clampStr(h.createdAt, 40),
       clientUpdatedAt: clampStr(h.updatedAt, 40),
@@ -614,6 +655,7 @@ export function deserializeHabitFromCloud(raw: Record<string, unknown>): Habit {
     preferredPeriod: (raw.preferredPeriod as Habit['preferredPeriod']) ?? 'qualquer',
     paused: Boolean(raw.paused),
     archived: Boolean(raw.archived),
+    isFavorite: Boolean(raw.isFavorite),
     order: typeof raw.order === 'number' ? raw.order : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),

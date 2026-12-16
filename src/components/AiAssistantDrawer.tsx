@@ -71,7 +71,6 @@ export function AiAssistantDrawer() {
     records,
     areas,
     projects,
-    objectives,
     isOnline,
     createRecord,
     setOpenRecordId,
@@ -255,14 +254,7 @@ export function AiAssistantDrawer() {
           nextAction: p.nextAction,
           status: p.status,
         })),
-        objectives: objectives
-          .filter((o) => o.status !== 'arquivado')
-          .map((o) => ({
-            id: o.id,
-            title: o.title,
-            horizon: o.horizon,
-            status: o.status,
-          })),
+        objectives: [],
       });
 
       setMessages((prev) => [

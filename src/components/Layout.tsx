@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   BookMarked,
   CalendarCheck2,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Cloud,
   CloudOff,
-  Compass,
+  Flame,
   FlaskConical,
   FolderKanban,
   Home,
@@ -19,12 +22,12 @@ import {
   Pencil,
   Plug,
   Plus,
-  Radar,
   RefreshCw,
   Search,
   Settings,
+  ShoppingCart,
+  Star,
   Sun,
-  Target,
   Unlock,
   UtensilsCrossed,
   Wallet,
@@ -40,12 +43,14 @@ import {
   addFeaturedEntry,
   getDefaultFeaturedEntries,
   moveFeaturedEntry,
+  notifyFeaturedChanged,
   parseStoredFeaturedEntries,
   removeFeaturedEntry,
-  resolveFeaturedEntries,
+  resolveAutoFeaturedEntries,
+  type FeaturedEntryKind,
   type FeaturedEntryRef,
 } from '../utils/featured';
-import { canAccessModule } from '../utils/rbac';
+import { canAccessModule, getAllowedPartnerModules } from '../utils/rbac';
 import { AreaIcon } from './AreaIcon';
 import { ContextualTipsPopup } from './ContextualTipsPopup';
 import { FeaturedEditorModal } from './FeaturedEditorModal';
@@ -61,49 +66,76 @@ interface NavItem {
   tooltip?: string;
 }
 
+interface NavGroup {
+  id: 'fluxo_diario' | 'vida_casa' | 'direcao_acervo';
+  label: string;
+  collapsible?: boolean;
+  items: NavItem[];
+}
+
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    id: 'fluxo_diario',
+    label: 'Fluxo Diário',
+    items: [
+      { id: 'inicio', label: 'Início', icon: Home },
+      { id: 'entrada', label: 'Entrada', icon: Inbox },
+      { id: 'rotina', label: 'Tarefas e hábitos', icon: CalendarCheck2 },
+    ],
+  },
+  {
+    id: 'vida_casa',
+    label: 'Vida & Casa',
+    items: [
+      { id: 'financeiro', label: 'Painel Financeiro', icon: Wallet },
+      { id: 'compras', label: 'Compras', icon: ShoppingCart },
+      { id: 'alimentacao', label: 'Alimentação', icon: UtensilsCrossed },
+    ],
+  },
+  {
+    id: 'direcao_acervo',
+    label: 'Direção & Acervo',
+    collapsible: true,
+    items: [
+      { id: 'projetos', label: 'Projetos', icon: FolderKanban },
+      { id: 'acervo', label: 'Acervo', icon: BookMarked },
+      { id: 'revisoes_radar', label: 'Revisões e Radar', icon: ClipboardList },
+    ],
+  },
+];
+
 export const NAV_ITEMS: NavItem[] = [
-  { id: 'inicio', label: 'Início', icon: Home },
-  { id: 'entrada', label: 'Entrada', icon: Inbox },
-  { id: 'financeiro', label: 'Painel Financeiro', icon: Wallet },
-  { id: 'alimentacao', label: 'Alimentação', icon: UtensilsCrossed },
-  { id: 'rotina', label: 'Tarefas e hábitos', icon: CalendarCheck2 },
-  { id: 'objetivos', label: 'Objetivos', icon: Target },
-  { id: 'projetos', label: 'Projetos', icon: FolderKanban },
-  { id: 'areas', label: 'Áreas da vida', icon: Compass },
-  { id: 'biblioteca', label: 'Biblioteca', icon: BookMarked },
-  { id: 'radar', label: 'Radar', icon: Radar },
-  { id: 'revisoes', label: 'Revisões', icon: ClipboardList },
+  ...NAV_GROUPS.flatMap((g) => g.items),
   { id: 'integracoes', label: 'Integrações', icon: Plug },
   { id: 'configuracoes', label: 'Configurações', icon: Settings },
 ];
 
-const MOBILE_MENU_MODULE_IDS: ModuleId[] = [
-  'inicio',
-  'entrada',
-  'financeiro',
-  'alimentacao',
-  'rotina',
-  'objetivos',
-  'projetos',
-  'biblioteca',
-  'radar',
-  'revisoes',
-  'integracoes',
-  'configuracoes',
-];
+const SIDEBAR_DIRECTION_OPEN_KEY = 'anotai_sidebar_dir_open_v1';
+
+const PARTNER_MODULE_META: Record<
+  string,
+  { label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }
+> = {
+  financeiro: { label: 'Painel Financeiro', icon: Wallet },
+  compras: { label: 'Compras', icon: ShoppingCart },
+  alimentacao: { label: 'Alimentação', icon: UtensilsCrossed },
+};
 
 const MODULE_TITLES: Record<ModuleId, string> = {
   inicio: 'Início',
   entrada: 'Entrada',
-  areas: 'Áreas da vida',
-  objetivos: 'Objetivos',
+  areas: 'Acervo',
+  objetivos: 'Projetos',
   projetos: 'Projetos',
   rotina: 'Tarefas e hábitos',
-  biblioteca: 'Biblioteca',
+  biblioteca: 'Acervo',
+  acervo: 'Acervo',
   integracoes: 'Integrações',
-  radar: 'Radar',
-  revisoes: 'Revisões',
+  radar: 'Revisões e Radar',
+  revisoes: 'Revisões e Radar',
+  revisoes_radar: 'Revisões e Radar',
   financeiro: 'Painel Financeiro',
+  compras: 'Lista de Compras',
   alimentacao: 'Alimentação Planejada',
   configuracoes: 'Configurações',
 };
@@ -122,6 +154,8 @@ export function Layout({ children }: LayoutProps) {
     setSelectedProjectId,
     areas,
     projects,
+    habits,
+    records,
     inboxCount,
     externalRefs,
     pendingRadarCount,
@@ -142,6 +176,7 @@ export function Layout({ children }: LayoutProps) {
     dismissTip: handleDismissTip,
     restoreModuleTips: handleRestoreModuleTips,
     setSearchOpen,
+    setOpenRecordId,
     openQuickCapture,
     openProjectWorkspace,
     openAreaDetail,
@@ -154,6 +189,26 @@ export function Layout({ children }: LayoutProps) {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [featuredEditorOpen, setFeaturedEditorOpen] = useState(false);
+  const [directionOpen, setDirectionOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_DIRECTION_OPEN_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleDirectionOpen = () => {
+    setDirectionOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_DIRECTION_OPEN_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const featuredStorageKey = user?.uid
     ? `${FEATURED_STORAGE_KEY}_${user.uid}`
@@ -178,10 +233,38 @@ export function Layout({ children }: LayoutProps) {
     }
   }, [featuredStorageKey]);
 
+  useEffect(() => {
+    const onRemoveFeatured = (e: Event) => {
+      const detail = (e as CustomEvent<{ kind?: FeaturedEntryKind; id?: string }>).detail;
+      if (!detail?.kind || !detail?.id) return;
+      const target: FeaturedEntryRef = { kind: detail.kind, id: detail.id };
+      setCustomFeatured((prev) => {
+        const base = prev !== null ? prev : getDefaultFeaturedEntries(projects);
+        const next = removeFeaturedEntry(base, target);
+        if (next.length === base.length && prev !== null) return prev;
+        try {
+          window.localStorage.setItem(featuredStorageKey, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        notifyFeaturedChanged();
+        return next;
+      });
+    };
+    window.addEventListener('anotai-featured-remove', onRemoveFeatured);
+    return () => window.removeEventListener('anotai-featured-remove', onRemoveFeatured);
+  }, [featuredStorageKey, projects]);
+
   const activeFeaturedRefs =
     customFeatured !== null ? customFeatured : getDefaultFeaturedEntries(projects);
 
-  const resolvedFeatured = resolveFeaturedEntries(activeFeaturedRefs, projects, areas);
+  const resolvedFeatured = resolveAutoFeaturedEntries({
+    customEntries: activeFeaturedRefs,
+    projects,
+    areas,
+    habits,
+    records,
+  });
 
   const persistFeatured = (next: FeaturedEntryRef[] | null) => {
     setCustomFeatured(next);
@@ -194,6 +277,7 @@ export function Layout({ children }: LayoutProps) {
     } catch {
       // Ignore storage quota / private-mode errors
     }
+    notifyFeaturedChanged();
   };
 
   const handleToggleTipsMode = () => {
@@ -220,13 +304,6 @@ export function Layout({ children }: LayoutProps) {
     ? projects.find((p) => p.id === selectedProjectId)
     : null;
 
-  const coreNav = NAV_ITEMS.filter(
-    (i) => !i.stage && i.id !== 'integracoes' && i.id !== 'configuracoes'
-  );
-  const mobileNav = MOBILE_MENU_MODULE_IDS.map((id) => NAV_ITEMS.find((i) => i.id === id)).filter(
-    (item): item is NavItem => Boolean(item)
-  );
-  const plannedNav = NAV_ITEMS.filter((i) => Boolean(i.stage));
   const pinnedProjectIds = new Set(
     resolvedFeatured.filter((f) => f.kind === 'project').map((f) => f.id)
   );
@@ -239,27 +316,54 @@ export function Layout({ children }: LayoutProps) {
     return <>{children}</>;
   }
 
-  // Clean isolated shell for finance_only accounts (no Anotaí sidebar, mobile tab bar, capture, search, or AI drawer)
+  // Clean isolated shell for non-admin partner accounts (only permitted modules top bar)
   if (isFinanceOnly) {
+    const allowedPartnerModules = getAllowedPartnerModules(userProfile).filter(
+      (id) => id === 'financeiro' || id === 'compras' || id === 'alimentacao'
+    );
+
     return (
       <div className="flex min-h-screen flex-col bg-[var(--background)] text-[var(--foreground)]">
         <header className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm">
           <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="font-display text-lg font-semibold tracking-tight text-[var(--foreground)]">
+            <div className="flex min-w-0 items-center gap-4">
+              <span className="shrink-0 font-display text-lg font-semibold tracking-tight text-[var(--foreground)]">
                 Anotaí
               </span>
-              <span className="text-[var(--muted-soft)]" aria-hidden="true">
-                ·
-              </span>
-              <span className="truncate text-xs font-medium text-[var(--accent)]">
-                Painel Financeiro
-              </span>
+              {allowedPartnerModules.length > 0 && (
+                <nav
+                  aria-label="Módulos permitidos"
+                  className="hidden items-center gap-1 sm:flex"
+                >
+                  {allowedPartnerModules.map((modId) => {
+                    const meta = PARTNER_MODULE_META[modId];
+                    if (!meta) return null;
+                    const ModIcon = meta.icon;
+                    const isActive = activeModule === modId;
+                    return (
+                      <button
+                        key={modId}
+                        type="button"
+                        onClick={() => setActiveModule(modId)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs transition-colors ${
+                          isActive
+                            ? 'bg-[var(--surface)] font-semibold text-[var(--accent)] ring-1 ring-[var(--border)]'
+                            : 'font-medium text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                        }`}
+                      >
+                        <ModIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                        <span>{meta.label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
               {user && (
-                <div className="hidden text-right sm:block">
+                <div className="hidden text-right md:block">
                   <p className="max-w-[180px] truncate text-xs font-medium text-[var(--foreground)]">
                     {user.displayName}
                   </p>
@@ -291,6 +395,36 @@ export function Layout({ children }: LayoutProps) {
               </button>
             </div>
           </div>
+
+          {allowedPartnerModules.length > 0 && (
+            <nav
+              aria-label="Módulos permitidos no celular"
+              className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border)] px-4 py-1.5 sm:hidden"
+            >
+              {allowedPartnerModules.map((modId) => {
+                const meta = PARTNER_MODULE_META[modId];
+                if (!meta) return null;
+                const ModIcon = meta.icon;
+                const isActive = activeModule === modId;
+                return (
+                  <button
+                    key={modId}
+                    type="button"
+                    onClick={() => setActiveModule(modId)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs transition-colors ${
+                      isActive
+                        ? 'bg-[var(--surface)] font-semibold text-[var(--accent)] ring-1 ring-[var(--border)]'
+                        : 'font-medium text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    <ModIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>{meta.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
         </header>
 
         {!isOnline && (
@@ -472,75 +606,96 @@ export function Layout({ children }: LayoutProps) {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label="Navegação principal">
-          <ul className="space-y-0.5">
-            {coreNav.map((item) => {
-              const Icon = item.icon;
-              const viewingPinnedProject =
-                activeModule === 'projetos' &&
-                selectedProjectId != null &&
-                pinnedProjectIds.has(selectedProjectId);
-              const viewingPinnedArea =
-                activeModule === 'areas' &&
-                selectedAreaId != null &&
-                pinnedAreaIds.has(selectedAreaId);
-              const isActive =
-                !item.disabled &&
-                activeModule === item.id &&
-                !(item.id === 'projetos' && viewingPinnedProject) &&
-                !(item.id === 'areas' && viewingPinnedArea);
+          <div className="space-y-5">
+            {NAV_GROUPS.map((group) => {
+              const isCollapsed = group.collapsible && !directionOpen;
               return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    disabled={item.disabled}
-                    aria-disabled={item.disabled ? 'true' : undefined}
-                    aria-current={isActive ? 'page' : undefined}
-                    title={item.tooltip}
-                    onClick={() => {
-                      if (!item.disabled) setActiveModule(item.id);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors ${
-                      item.disabled
-                        ? 'cursor-not-allowed font-medium text-[var(--muted)] opacity-55'
-                        : isActive
-                          ? 'bg-[var(--surface)] font-semibold text-[var(--accent)]'
-                          : 'font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 truncate">
-                      <Icon
-                        className={`h-4 w-4 shrink-0 ${
-                          isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-                        }`}
-                        strokeWidth={1.75}
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.badge && (
-                      <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--background)]/70 px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-soft)]">
-                        {item.badge}
-                      </span>
-                    )}
-                    {item.id === 'entrada' && inboxCount > 0 && (
-                      <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                        {inboxCount}
-                      </span>
-                    )}
-                    {item.id === 'integracoes' && externalRefs.length > 0 && (
-                      <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                        {externalRefs.length}
-                      </span>
-                    )}
-                    {item.id === 'radar' && pendingRadarCount > 0 && (
-                      <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                        {pendingRadarCount}
-                      </span>
-                    )}
-                  </button>
-                </li>
+                <div key={group.id}>
+                  {group.collapsible ? (
+                    <button
+                      type="button"
+                      onClick={toggleDirectionOpen}
+                      aria-expanded={directionOpen}
+                      className="flex w-full items-center justify-between px-3 pb-1.5 text-xs font-medium text-[var(--muted-soft)] transition-colors hover:text-[var(--foreground)]"
+                    >
+                      <span>{group.label}</span>
+                      {directionOpen ? (
+                        <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      )}
+                    </button>
+                  ) : (
+                    <p className="px-3 pb-1.5 text-xs font-medium text-[var(--muted-soft)]">
+                      {group.label}
+                    </p>
+                  )}
+
+                  {!isCollapsed && (
+                    <ul className="space-y-0.5">
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        const viewingPinnedProject =
+                          activeModule === 'projetos' &&
+                          selectedProjectId != null &&
+                          pinnedProjectIds.has(selectedProjectId);
+                        const viewingPinnedArea =
+                          activeModule === 'acervo' &&
+                          selectedAreaId != null &&
+                          pinnedAreaIds.has(selectedAreaId);
+                        const isActive =
+                          !item.disabled &&
+                          activeModule === item.id &&
+                          !(item.id === 'projetos' && viewingPinnedProject) &&
+                          !(item.id === 'acervo' && viewingPinnedArea);
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              disabled={item.disabled}
+                              aria-disabled={item.disabled ? 'true' : undefined}
+                              aria-current={isActive ? 'page' : undefined}
+                              title={item.tooltip}
+                              onClick={() => {
+                                if (!item.disabled) setActiveModule(item.id);
+                              }}
+                              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors ${
+                                item.disabled
+                                  ? 'cursor-not-allowed font-medium text-[var(--muted)] opacity-55'
+                                  : isActive
+                                    ? 'bg-[var(--surface)] font-semibold text-[var(--accent)]'
+                                    : 'font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 truncate">
+                                <Icon
+                                  className={`h-4 w-4 shrink-0 ${
+                                    isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                                  }`}
+                                  strokeWidth={1.75}
+                                />
+                                <span className="truncate">{item.label}</span>
+                              </span>
+                              {item.id === 'entrada' && inboxCount > 0 && (
+                                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                                  {inboxCount}
+                                </span>
+                              )}
+                              {item.id === 'revisoes_radar' && pendingRadarCount > 0 && (
+                                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                                  {pendingRadarCount}
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               );
             })}
-          </ul>
+          </div>
 
           <div className="mt-6 border-t border-[var(--border)] pt-4">
             <div className="flex items-center justify-between px-3 pb-1.5">
@@ -572,10 +727,13 @@ export function Layout({ children }: LayoutProps) {
                       activeModule === 'projetos' &&
                       selectedProjectId === entry.id) ||
                     (entry.kind === 'area' &&
-                      activeModule === 'areas' &&
+                      activeModule === 'acervo' &&
                       selectedAreaId === entry.id) ||
+                    (entry.kind === 'habit' && activeModule === 'rotina') ||
                     (entry.kind === 'module' &&
-                      (entry.id === 'financeiro' || entry.id === 'alimentacao') &&
+                      (entry.id === 'financeiro' ||
+                        entry.id === 'compras' ||
+                        entry.id === 'alimentacao') &&
                       activeModule === entry.id);
                   return (
                     <li key={entry.key}>
@@ -584,11 +742,16 @@ export function Layout({ children }: LayoutProps) {
                         onClick={() => {
                           if (entry.kind === 'module') {
                             if (entry.id === 'financeiro') setActiveModule('financeiro');
+                            else if (entry.id === 'compras') setActiveModule('compras');
                             else if (entry.id === 'alimentacao') setActiveModule('alimentacao');
                           } else if (entry.kind === 'project') {
                             openProjectWorkspace(entry.id);
-                          } else {
+                          } else if (entry.kind === 'area') {
                             openAreaDetail(entry.id);
+                          } else if (entry.kind === 'habit') {
+                            setActiveModule('rotina');
+                          } else {
+                            setOpenRecordId(entry.id);
                           }
                         }}
                         className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
@@ -600,6 +763,14 @@ export function Layout({ children }: LayoutProps) {
                         <span className="flex min-w-0 items-center gap-2">
                           {entry.kind === 'module' && entry.id === 'financeiro' && (
                             <Wallet
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          {entry.kind === 'module' && entry.id === 'compras' && (
+                            <ShoppingCart
                               className={`h-3.5 w-3.5 shrink-0 ${
                                 isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
                               }`}
@@ -622,10 +793,43 @@ export function Layout({ children }: LayoutProps) {
                               }`}
                             />
                           )}
+                          {entry.kind === 'project' && (
+                            <FolderKanban
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          {entry.kind === 'habit' && (
+                            <Flame
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          {entry.kind === 'record' && (
+                            <CheckSquare
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isEntryActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                          )}
                           <span className="truncate">{entry.label}</span>
                         </span>
-                        <span className="font-mono-tabular shrink-0 text-[11px] text-[var(--muted-soft)]">
-                          {entry.meta}
+                        <span className="flex shrink-0 items-center gap-1">
+                          {entry.isStarred && (
+                            <Star
+                              className="h-2.5 w-2.5 fill-current text-[var(--accent)]"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
+                            {entry.meta}
+                          </span>
                         </span>
                       </button>
                     </li>
@@ -634,40 +838,6 @@ export function Layout({ children }: LayoutProps) {
               </ul>
             )}
           </div>
-
-          {plannedNav.length > 0 && (
-            <div className="mt-6 border-t border-[var(--border)] pt-4">
-              <p className="px-3 pb-1.5 text-xs text-[var(--muted-soft)]">Próximas etapas</p>
-              <ul className="space-y-0.5">
-                {plannedNav.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeModule === item.id;
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => setActiveModule(item.id)}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors ${
-                          isActive
-                            ? 'bg-[var(--surface)] font-medium text-[var(--foreground)]'
-                            : 'text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5 truncate">
-                          <Icon className="h-4 w-4 shrink-0 opacity-75" strokeWidth={1.75} />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
-                          E{item.stage}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
         </nav>
 
         <div className="space-y-0.5 border-t border-[var(--border)] p-3">
@@ -699,17 +869,6 @@ export function Layout({ children }: LayoutProps) {
             </button>
           )}
           <PWAInstallButton variant="sidebar" />
-          <button
-            type="button"
-            onClick={() => openAiAssistant()}
-            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
-          >
-            <MessageSquareText
-              className="h-4 w-4 shrink-0 text-[var(--accent)]"
-              strokeWidth={1.75}
-            />
-            <span className="truncate">Assistente IA</span>
-          </button>
           <button
             type="button"
             onClick={() => setActiveModule('integracoes')}
@@ -872,6 +1031,15 @@ export function Layout({ children }: LayoutProps) {
             )}
             <button
               type="button"
+              onClick={() => openAiAssistant()}
+              title="Abrir Assistente IA"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
+            >
+              <MessageSquareText className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+              <span>Assistente IA</span>
+            </button>
+            <button
+              type="button"
               onClick={handleToggleTipsMode}
               aria-pressed={tipsEnabled}
               title={tipsEnabled ? 'Desativar modo de dicas' : 'Ativar modo de dicas contextuais'}
@@ -947,6 +1115,14 @@ export function Layout({ children }: LayoutProps) {
                 )}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => openAiAssistant()}
+              aria-label="Abrir Assistente IA"
+              className="flex h-11 w-9 items-center justify-center rounded-lg text-[var(--accent)] hover:bg-[var(--surface-subtle)]"
+            >
+              <MessageSquareText className="h-4 w-4" strokeWidth={1.75} />
+            </button>
             <button
               type="button"
               onClick={handleToggleTipsMode}
@@ -1042,7 +1218,7 @@ export function Layout({ children }: LayoutProps) {
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (64px; total fixed with 52px top = 116px ≈ 13.7% <= 15% cap) */}
+      {/* Mobile Bottom Tab Bar (5 items: Início, Tarefas, +, Financeiro, Menu) */}
       <nav
         aria-label="Navegação móvel"
         className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md lg:hidden"
@@ -1066,16 +1242,17 @@ export function Layout({ children }: LayoutProps) {
             type="button"
             onClick={() => {
               setMoreOpen(false);
-              setActiveModule('entrada');
+              setActiveModule('rotina');
             }}
-            className={`relative flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
-              activeModule === 'entrada' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+            className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
+              activeModule === 'rotina' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
             }`}
           >
-            <Inbox className="h-5 w-5" strokeWidth={activeModule === 'entrada' ? 2.1 : 1.75} />
-            <span className="text-[10px] font-medium">
-              Entrada{inboxCount > 0 ? ` (${inboxCount})` : ''}
-            </span>
+            <CalendarCheck2
+              className="h-5 w-5"
+              strokeWidth={activeModule === 'rotina' ? 2.1 : 1.75}
+            />
+            <span className="text-[10px] font-medium">Tarefas</span>
           </button>
 
           <div className="flex items-center justify-center">
@@ -1093,17 +1270,17 @@ export function Layout({ children }: LayoutProps) {
             type="button"
             onClick={() => {
               setMoreOpen(false);
-              setActiveModule('projetos');
+              setActiveModule('financeiro');
             }}
             className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
-              activeModule === 'projetos' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+              activeModule === 'financeiro' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
             }`}
           >
-            <FolderKanban
+            <Wallet
               className="h-5 w-5"
-              strokeWidth={activeModule === 'projetos' ? 2.1 : 1.75}
+              strokeWidth={activeModule === 'financeiro' ? 2.1 : 1.75}
             />
-            <span className="text-[10px] font-medium">Projetos</span>
+            <span className="text-[10px] font-medium">Financeiro</span>
           </button>
 
           <button
@@ -1115,18 +1292,18 @@ export function Layout({ children }: LayoutProps) {
             }`}
           >
             <Menu className="h-5 w-5" strokeWidth={1.75} />
-            <span className="text-[10px] font-medium">Mais</span>
+            <span className="text-[10px] font-medium">Menu</span>
           </button>
         </div>
       </nav>
 
-      {/* Mobile "Mais" Bottom Sheet */}
+      {/* Mobile "Menu" Bottom Sheet */}
       {moreOpen && (
         <div
           className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-[2px] lg:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="Todos os módulos"
+          aria-label="Menu do Anotaí"
           onClick={() => setMoreOpen(false)}
         >
           <div
@@ -1135,7 +1312,7 @@ export function Layout({ children }: LayoutProps) {
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
             <div className="flex items-center justify-between pb-3">
-              <h2 className="font-display text-base font-semibold">Módulos do Anotaí</h2>
+              <h2 className="font-display text-base font-semibold">Menu do Anotaí</h2>
               <button
                 type="button"
                 onClick={() => setMoreOpen(false)}
@@ -1145,10 +1322,13 @@ export function Layout({ children }: LayoutProps) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="max-h-[72vh] overflow-y-auto">
-              <div className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-3">
+            <div className="max-h-[75vh] space-y-4 overflow-y-auto pr-0.5">
+              {/* Em destaque / Favoritos at the top */}
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-3">
                 <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[var(--muted)]">Em destaque</span>
+                  <span className="text-[11px] font-medium text-[var(--muted)]">
+                    Favoritos e Em destaque
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -1175,17 +1355,28 @@ export function Layout({ children }: LayoutProps) {
                           setMoreOpen(false);
                           if (entry.kind === 'module') {
                             if (entry.id === 'financeiro') setActiveModule('financeiro');
+                            else if (entry.id === 'compras') setActiveModule('compras');
                             else if (entry.id === 'alimentacao') setActiveModule('alimentacao');
                           } else if (entry.kind === 'project') {
                             openProjectWorkspace(entry.id);
-                          } else {
+                          } else if (entry.kind === 'area') {
                             openAreaDetail(entry.id);
+                          } else if (entry.kind === 'habit') {
+                            setActiveModule('rotina');
+                          } else {
+                            setOpenRecordId(entry.id);
                           }
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]"
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)]"
                       >
                         {entry.kind === 'module' && entry.id === 'financeiro' && (
                           <Wallet className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                        )}
+                        {entry.kind === 'module' && entry.id === 'compras' && (
+                          <ShoppingCart
+                            className="h-3 w-3 text-[var(--accent)]"
+                            strokeWidth={1.75}
+                          />
                         )}
                         {entry.kind === 'module' && entry.id === 'alimentacao' && (
                           <UtensilsCrossed
@@ -1199,139 +1390,187 @@ export function Layout({ children }: LayoutProps) {
                             className="h-3 w-3 text-[var(--accent)]"
                           />
                         )}
+                        {entry.kind === 'project' && (
+                          <FolderKanban className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                        )}
+                        {entry.kind === 'habit' && (
+                          <Flame className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                        )}
+                        {entry.kind === 'record' && (
+                          <CheckSquare className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                        )}
                         <span>{entry.label}</span>
+                        {entry.isStarred && (
+                          <Star
+                            className="h-2.5 w-2.5 fill-current text-[var(--accent)]"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                        )}
                       </button>
                     ))}
                   </div>
                 )}
               </div>
-              <ul className="divide-y divide-[var(--border)]">
-              <li>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    openAiAssistant();
-                  }}
-                  className="flex min-h-[48px] w-full items-center justify-between gap-3 py-2.5 text-left text-sm font-medium text-[var(--foreground)]"
-                >
-                  <span className="flex items-center gap-3">
-                    <MessageSquareText
-                      className="h-4 w-4 text-[var(--accent)]"
-                      strokeWidth={1.75}
-                    />
-                    <span>Assistente IA</span>
-                  </span>
-                  <span className="text-xs text-[var(--muted)]">Abrir</span>
-                </button>
-              </li>
-              {mobileNav.map((item) => {
-                const Icon = item.icon;
-                const isActive = !item.disabled && activeModule === item.id;
-                return (
-                  <li key={item.id}>
+
+              {/* 3 Navigation Blocks */}
+              {NAV_GROUPS.map((group) => (
+                <section key={group.id} className="space-y-1">
+                  <p className="text-[11px] font-medium text-[var(--muted-soft)]">{group.label}</p>
+                  <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--background)] px-3">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = !item.disabled && activeModule === item.id;
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            disabled={item.disabled}
+                            onClick={() => {
+                              if (item.disabled) return;
+                              setActiveModule(item.id);
+                              setMoreOpen(false);
+                            }}
+                            className={`flex min-h-[46px] w-full items-center justify-between gap-3 py-2 text-left text-sm ${
+                              isActive
+                                ? 'font-semibold text-[var(--accent)]'
+                                : 'text-[var(--foreground)]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-3">
+                              <Icon
+                                className={`h-4 w-4 ${isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}
+                                strokeWidth={1.75}
+                              />
+                              <span>{item.label}</span>
+                            </span>
+                            {item.id === 'entrada' && inboxCount > 0 && (
+                              <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                                {inboxCount}
+                              </span>
+                            )}
+                            {item.id === 'revisoes_radar' && pendingRadarCount > 0 && (
+                              <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                                {pendingRadarCount}
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+
+              {/* Integrações & Configurações */}
+              <section className="space-y-1">
+                <p className="text-[11px] font-medium text-[var(--muted-soft)]">Sistema</p>
+                <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--background)] px-3">
+                  <li>
                     <button
                       type="button"
-                      disabled={item.disabled}
-                      aria-disabled={item.disabled ? 'true' : undefined}
-                      title={item.tooltip}
                       onClick={() => {
-                        if (item.disabled) return;
-                        setActiveModule(item.id);
+                        setActiveModule('integracoes');
                         setMoreOpen(false);
                       }}
-                      className={`flex min-h-[48px] w-full items-center justify-between gap-3 py-2.5 text-left text-sm ${
-                        item.disabled
-                          ? 'cursor-not-allowed text-[var(--muted)] opacity-55'
-                          : isActive
-                            ? 'font-semibold text-[var(--accent)]'
-                            : 'text-[var(--foreground)]'
+                      className={`flex min-h-[46px] w-full items-center justify-between gap-3 py-2 text-left text-sm ${
+                        activeModule === 'integracoes'
+                          ? 'font-semibold text-[var(--accent)]'
+                          : 'text-[var(--foreground)]'
                       }`}
                     >
                       <span className="flex items-center gap-3">
-                        <Icon
-                          className={`h-4 w-4 ${isActive ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}
+                        <Plug
+                          className={`h-4 w-4 ${
+                            activeModule === 'integracoes'
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--muted)]'
+                          }`}
                           strokeWidth={1.75}
                         />
-                        <span>{item.label}</span>
+                        <span>Integrações</span>
                       </span>
-                      {item.badge && (
-                        <span className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-soft)]">
-                          {item.badge}
-                        </span>
-                      )}
-                      {item.id === 'entrada' && inboxCount > 0 && (
-                        <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                          {inboxCount}
-                        </span>
-                      )}
-                      {item.id === 'integracoes' && externalRefs.length > 0 && (
+                      {externalRefs.length > 0 && (
                         <span className="font-mono-tabular text-xs text-[var(--muted)]">
                           {externalRefs.length}
                         </span>
                       )}
-                      {item.id === 'radar' && pendingRadarCount > 0 && (
-                        <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                          {pendingRadarCount}
-                        </span>
-                      )}
-                      {item.id === 'configuracoes' && pendingConflictsCount > 0 && (
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveModule('configuracoes');
+                        setMoreOpen(false);
+                      }}
+                      className={`flex min-h-[46px] w-full items-center justify-between gap-3 py-2 text-left text-sm ${
+                        activeModule === 'configuracoes'
+                          ? 'font-semibold text-[var(--accent)]'
+                          : 'text-[var(--foreground)]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Settings
+                          className={`h-4 w-4 ${
+                            activeModule === 'configuracoes'
+                              ? 'text-[var(--accent)]'
+                              : 'text-[var(--muted)]'
+                          }`}
+                          strokeWidth={1.75}
+                        />
+                        <span>Configurações</span>
+                      </span>
+                      {pendingConflictsCount > 0 && (
                         <span className="font-mono-tabular text-xs font-medium text-[var(--status-warn)]">
                           {pendingConflictsCount}
                         </span>
                       )}
-                      {item.stage && (
-                        <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
-                          Etapa {item.stage}
-                        </span>
-                      )}
                     </button>
                   </li>
-                );
-              })}
+                </ul>
+              </section>
+
               {(firebaseConfigured || isTestMode) && user && (
-                <li>
-                  <div className="flex min-h-[52px] items-center justify-between gap-3 py-2.5">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-[var(--foreground)]">
-                        {user.displayName}
-                      </p>
-                      <p className="truncate text-[11px] text-[var(--muted)]">
-                        {isTestMode ? 'Dados fictícios locais (sem nuvem)' : user.email}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {!isTestMode && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMoreOpen(false);
-                            void syncNow();
-                          }}
-                          disabled={syncing || !isOnline}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] disabled:opacity-50"
-                        >
-                          <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
-                          {syncing ? 'Sincronizando' : 'Sincronizar'}
-                        </button>
-                      )}
+                <div className="flex min-h-[52px] items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-[var(--foreground)]">
+                      {user.displayName}
+                    </p>
+                    <p className="truncate text-[11px] text-[var(--muted)]">
+                      {isTestMode ? 'Dados fictícios locais (sem nuvem)' : user.email}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {!isTestMode && (
                       <button
                         type="button"
-                        aria-label={isTestMode ? 'Sair do teste' : 'Sair da conta'}
                         onClick={() => {
                           setMoreOpen(false);
-                          void signOutSafely();
+                          void syncNow();
                         }}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)]"
+                        disabled={syncing || !isOnline}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] disabled:opacity-50"
                       >
-                        <LogOut className="h-3.5 w-3.5" />
-                        {isTestMode && <span>Sair do teste</span>}
+                        <Cloud className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        {syncing ? 'Sincronizando' : 'Sincronizar'}
                       </button>
-                    </div>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={isTestMode ? 'Sair do teste' : 'Sair da conta'}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void signOutSafely();
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)]"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      {isTestMode && <span>Sair do teste</span>}
+                    </button>
                   </div>
-                </li>
+                </div>
               )}
-            </ul>
             </div>
           </div>
         </div>
@@ -1343,6 +1582,8 @@ export function Layout({ children }: LayoutProps) {
           entries={activeFeaturedRefs}
           projects={projects}
           areas={areas}
+          habits={habits}
+          records={records}
           onAdd={(entry) => persistFeatured(addFeaturedEntry(activeFeaturedRefs, entry))}
           onRemove={(entry) => persistFeatured(removeFeaturedEntry(activeFeaturedRefs, entry))}
           onMove={(entry, dir) =>

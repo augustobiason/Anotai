@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onIdTokenChanged } from 'firebase/auth';
+import { useAuth } from '../../../context/AuthContext';
 import { auth, FIREBASE_CONFIGURED } from '../../../lib/firebase';
-import { useFinance } from '../context/FinanceContext';
+import { SANDBOX_TEST_UID } from '../../../utils/rbac';
+import { fetchPartnerLinkHint } from '../../alimentacao/services/mealSync';
+import type { PartnerLink } from '../types/finance';
 import {
   deleteShoppingCatalogCloud,
   deleteShoppingCategoryCloud,
@@ -70,10 +73,26 @@ function mergeScopeWithPending<T extends { id: string; isShared: boolean }>(
   return Array.from(byId.values());
 }
 
-export function useShoppingList() {
-  const { user, partnerLink, isTestMode, showToast } = useFinance();
+export function useShoppingList(onToast?: (message: string) => void) {
+  const { user: authUser, isTestMode } = useAuth();
+  const effectiveUid = isTestMode ? SANDBOX_TEST_UID : authUser?.uid || '';
+  const user = useMemo(
+    () => ({
+      uid: effectiveUid,
+      displayName: authUser?.displayName || authUser?.email || 'Usuário',
+      email: authUser?.email || '',
+    }),
+    [authUser?.displayName, authUser?.email, effectiveUid]
+  );
+  const showToast = useCallback(
+    (msg: string) => {
+      onToast?.(msg);
+    },
+    [onToast]
+  );
 
   const [ready, setReady] = useState(false);
+  const [partnerLink, setPartnerLink] = useState<PartnerLink | null>(null);
   const [rawCategories, setRawCategories] = useState<ShoppingCategory[]>([]);
   const [items, setItems] = useState<ShoppingItem[]>([]);
   const [catalog, setCatalog] = useState<ShoppingCatalogEntry[]>([]);
@@ -245,6 +264,7 @@ export function useShoppingList() {
 
   // Effect 1: Initialize IndexedDB cache + attach personal Firestore listeners
   useEffect(() => {
+    if (!user.uid) return;
     let active = true;
     let unsubPersonal: (() => void) | null = null;
     let unsubToken: (() => void) | null = null;
@@ -360,16 +380,18 @@ export function useShoppingList() {
 
   // Effect 2: Live couple space discovery & provisioning (PC + mobile real-time discovery)
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !user.uid) return;
     if (isTestMode) {
       coupleIdRef.current = 'couple_sandbox_casal';
       setCoupleId('couple_sandbox_casal');
+      setPartnerLink(null);
       return;
     }
     if (!FIREBASE_CONFIGURED) return;
 
     let active = true;
     let unsubSpace: (() => void) | null = null;
+    let activeHint: PartnerLink | null = partnerLink;
 
     const applyCoupleId = (nextId: string | null) => {
       if (!active) return;
@@ -379,7 +401,7 @@ export function useShoppingList() {
           setCoupleId(nextId);
           void storeRef.current?.saveCachedCoupleId(nextId);
         }
-      } else if (!partnerLink) {
+      } else if (!activeHint) {
         if (coupleIdRef.current !== '') {
           coupleIdRef.current = '';
           setCoupleId('');
@@ -388,20 +410,28 @@ export function useShoppingList() {
       }
     };
 
-    const bindSpaceDiscovery = () => {
+    const bindSpaceDiscovery = (hint: PartnerLink | null) => {
       if (!active || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
       if (!unsubSpace) {
-        unsubSpace = subscribeCoupleSpaceForShopping(user.uid, partnerLink, false, applyCoupleId);
+        unsubSpace = subscribeCoupleSpaceForShopping(user.uid, hint, false, applyCoupleId);
       }
-      void resolveCoupleSpaceForShopping(user.uid, partnerLink, false)
+      void resolveCoupleSpaceForShopping(user.uid, hint, false)
         .then((fetched) => applyCoupleId(fetched))
         .catch(() => {});
     };
 
-    bindSpaceDiscovery();
+    void fetchPartnerLinkHint(user.uid, false).then((remotePartner) => {
+      if (!active) return;
+      if (remotePartner) {
+        activeHint = remotePartner;
+        setPartnerLink(remotePartner);
+      }
+      bindSpaceDiscovery(activeHint);
+    });
+
     const unsubToken = onIdTokenChanged(auth, (fbUser) => {
       if (active && fbUser && fbUser.uid === user.uid) {
-        bindSpaceDiscovery();
+        bindSpaceDiscovery(activeHint);
       }
     });
 
@@ -410,7 +440,7 @@ export function useShoppingList() {
       unsubToken();
       if (unsubSpace) unsubSpace();
     };
-  }, [ready, user.uid, partnerLink, isTestMode]);
+  }, [ready, user.uid, isTestMode]);
 
   // Effect 3: Subscribe to couple-shared shopping collections whenever coupleId is ready
   useEffect(() => {

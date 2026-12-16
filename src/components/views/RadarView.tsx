@@ -63,13 +63,12 @@ const PRIORITY_ORDER: Record<RadarItem['priority'], number> = {
   baixa: 2,
 };
 
-export function RadarView() {
+export function RadarView({ embedded = false }: { embedded?: boolean } = {}) {
   const {
     radarItems,
     records,
     areas,
     projects,
-    objectives,
     isOnline,
     addRadarItems,
     updateRadarItemStatus,
@@ -241,14 +240,7 @@ export function RadarView() {
             requiresEpistemicTag: p.requiresEpistemicTag,
             areaIds: p.areaIds,
           })),
-        objectives: objectives
-          .filter((o) => o.status !== 'arquivado')
-          .map((o) => ({
-            id: o.id,
-            title: o.title,
-            horizon: o.horizon,
-            status: o.status,
-          })),
+        objectives: [],
         existingTitles: radarItems
           .filter((item) => item.status !== 'ignorada')
           .map((item) => item.title)
@@ -302,14 +294,20 @@ export function RadarView() {
 
   return (
     <div className="space-y-8">
-      <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-        <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight">Radar</h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Sinais locais e sugestões de conexões, lacunas, pautas e oportunidades com justificativa
-            rastreável. Nenhuma sugestão altera sua base sem sua aprovação.
-          </p>
-        </div>
+      <header
+        className={`flex flex-col justify-between gap-4 lg:flex-row lg:items-end ${
+          embedded ? 'lg:justify-end' : ''
+        }`}
+      >
+        {!embedded && (
+          <div>
+            <h1 className="font-display text-3xl font-semibold tracking-tight">Radar</h1>
+            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+              Sinais locais e sugestões de conexões, lacunas, pautas e oportunidades com justificativa
+              rastreável. Nenhuma sugestão altera sua base sem sua aprovação.
+            </p>
+          </div>
+        )}
 
         {/* Desktop: all actions inline */}
         <div className="hidden flex-wrap items-center gap-2 sm:flex lg:self-auto">

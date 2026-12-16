@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Star,
   X,
 } from 'lucide-react';
 import { useAnotai } from '../../context/AnotaiContext';
@@ -18,7 +19,7 @@ import {
   PROJECT_STATUS_LABELS,
   RECORD_TYPE_LABELS,
 } from '../../types/anotai';
-import { validateAreaInput } from '../../utils/domain';
+import { sortWithFavoritesAndOrder, validateAreaInput } from '../../utils/domain';
 import { formatShortDate } from '../../utils/format';
 import {
   AREA_ICON_CATEGORY_LABELS,
@@ -27,7 +28,7 @@ import {
   type AreaIconCategory,
 } from '../AreaIcon';
 
-export function AreasView() {
+export function AreasView({ embedded = false }: { embedded?: boolean } = {}) {
   const {
     areas,
     projects,
@@ -41,6 +42,7 @@ export function AreasView() {
     createArea,
     updateArea,
     reorderArea,
+    toggleFavoriteArea,
   } = useAnotai();
 
   const [showArchived, setShowArchived] = useState(false);
@@ -51,11 +53,15 @@ export function AreasView() {
   const [icon, setIcon] = useState<AreaIconKey>('folder');
   const [error, setError] = useState('');
 
-  const sortedAreas = useMemo(() => [...areas].sort((a, b) => a.order - b.order), [areas]);
+  const sortedAreas = useMemo(
+    () => sortWithFavoritesAndOrder(areas, (a, b) => a.order - b.order),
+    [areas]
+  );
   const visibleAreas = useMemo(
     () => sortedAreas.filter((a) => (showArchived ? a.archived : !a.archived)),
     [sortedAreas, showArchived]
   );
+  const visibleAreaIds = useMemo(() => visibleAreas.map((a) => a.id), [visibleAreas]);
 
   const selectedArea = useMemo(
     () => areas.find((a) => a.id === selectedAreaId) ?? null,
@@ -143,6 +149,20 @@ export function AreasView() {
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => void toggleFavoriteArea(selectedArea.id)}
+                aria-label={selectedArea.isFavorite ? 'Remover dos favoritos' : 'Favoritar área'}
+                aria-pressed={Boolean(selectedArea.isFavorite)}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                  selectedArea.isFavorite
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                <Star className={`h-3.5 w-3.5 ${selectedArea.isFavorite ? 'fill-current' : ''}`} />
+                {selectedArea.isFavorite ? 'Favorita' : 'Favoritar'}
+              </button>
               <button
                 type="button"
                 onClick={() => openEdit(selectedArea)}
@@ -263,14 +283,20 @@ export function AreasView() {
 
   return (
     <div className="space-y-8">
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight">Áreas da vida</h1>
-          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Estrutura principal do Anotaí. Personalize, reordene ou crie novas áreas conforme suas
-            prioridades evoluírem.
-          </p>
-        </div>
+      <header
+        className={`flex flex-col justify-between gap-4 sm:flex-row sm:items-end ${
+          embedded ? 'sm:justify-end' : ''
+        }`}
+      >
+        {!embedded && (
+          <div>
+            <h1 className="font-display text-3xl font-semibold tracking-tight">Áreas da vida</h1>
+            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+              Estrutura principal do Anotaí. Personalize, reordene ou crie novas áreas conforme suas
+              prioridades evoluírem.
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg bg-[var(--surface-subtle)] p-1">
             <button
@@ -362,8 +388,25 @@ export function AreasView() {
                     <>
                       <button
                         type="button"
+                        onClick={() => void toggleFavoriteArea(area.id)}
+                        aria-label={
+                          area.isFavorite
+                            ? `Remover "${area.name}" dos favoritos`
+                            : `Favoritar "${area.name}"`
+                        }
+                        aria-pressed={Boolean(area.isFavorite)}
+                        className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+                          area.isFavorite
+                            ? 'text-[var(--accent)]'
+                            : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${area.isFavorite ? 'fill-current' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
                         disabled={index === 0}
-                        onClick={() => void reorderArea(area.id, 'up')}
+                        onClick={() => void reorderArea(area.id, 'up', visibleAreaIds)}
                         aria-label={`Mover "${area.name}" para cima`}
                         className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-30"
                       >
@@ -372,7 +415,7 @@ export function AreasView() {
                       <button
                         type="button"
                         disabled={index === visibleAreas.length - 1}
-                        onClick={() => void reorderArea(area.id, 'down')}
+                        onClick={() => void reorderArea(area.id, 'down', visibleAreaIds)}
                         aria-label={`Mover "${area.name}" para baixo`}
                         className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-30"
                       >

@@ -48,11 +48,16 @@ import { POSTGRES_SCHEMA_SQL } from '../../data/postgresSchemaSql';
 import type {
   AiAutonomyLevel,
   AnotaiBackupPayload,
+  ModuleId,
   RecordType,
   ThemePreference,
   UserProfileDoc,
   UserRole,
 } from '../../types/anotai';
+import {
+  DEFAULT_PARTNER_MODULES,
+  PARTNER_ASSIGNABLE_MODULES,
+} from '../../utils/rbac';
 import {
   AI_AUTONOMY_LABELS,
   EPISTEMIC_LABELS,
@@ -1889,17 +1894,23 @@ function AdminRbacUsersSection({
       return;
     }
     const nextRole: UserRole = profile.role === 'admin' ? 'finance_only' : 'admin';
+    const nextModules =
+      nextRole === 'admin' ? undefined : [...DEFAULT_PARTNER_MODULES];
     setUpdatingUid(profile.ownerUid);
     setError('');
     try {
-      await updateUserRoleAsAdmin(profile.ownerUid, nextRole);
+      const savedModules = await updateUserRoleAsAdmin(
+        profile.ownerUid,
+        nextRole,
+        nextModules
+      );
       setProfiles((prev) =>
         prev.map((p) =>
           p.ownerUid === profile.ownerUid
             ? {
                 ...p,
                 role: nextRole,
-                modules: nextRole === 'admin' ? p.modules : ['financeiro'],
+                modules: savedModules,
               }
             : p
         )
@@ -1907,11 +1918,49 @@ function AdminRbacUsersSection({
       notify(
         nextRole === 'admin'
           ? 'Acesso completo liberado em workspace isolado para esta conta.'
-          : 'Conta restringida ao Painel Financeiro.',
+          : 'Conta configurada com acesso restrito aos módulos permitidos.',
         'ok'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível alterar o perfil.');
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const handleTogglePartnerModule = async (profile: UserProfileDoc, modId: ModuleId) => {
+    if (profile.ownerUid === currentUid || profile.role === 'admin') return;
+    const currentSet = new Set<ModuleId>(profile.modules);
+    if (currentSet.has(modId)) {
+      if (currentSet.size <= 1) {
+        notify('Mantenha pelo menos um módulo permitido para esta conta.', 'neutral');
+        return;
+      }
+      currentSet.delete(modId);
+    } else {
+      currentSet.add(modId);
+    }
+    const nextModules = PARTNER_ASSIGNABLE_MODULES.map((m) => m.id).filter((id) =>
+      currentSet.has(id)
+    );
+    setUpdatingUid(profile.ownerUid);
+    setError('');
+    try {
+      const savedModules = await updateUserRoleAsAdmin(
+        profile.ownerUid,
+        'finance_only',
+        nextModules
+      );
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.ownerUid === profile.ownerUid
+            ? { ...p, modules: savedModules }
+            : p
+        )
+      );
+      notify('Permissões de módulos atualizadas.', 'ok');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível atualizar os módulos.');
     } finally {
       setUpdatingUid(null);
     }
@@ -1929,8 +1978,8 @@ function AdminRbacUsersSection({
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
               Cada conta autenticada possui um banco IndexedDB próprio e coleções separadas em{' '}
               <span className="font-mono-tabular">users/&#123;uid&#125;</span>. Novos cadastros
-              entram como <span className="font-medium text-[var(--foreground)]">Financeiro restrito</span>{' '}
-              por padrão e podem ser promovidos quando necessário.
+              entram como perfil restrito (por padrão: Painel Financeiro, Compras e Alimentação)
+              e podem ter módulos ajustados ou acesso completo liberado pelo administrador.
             </p>
           </div>
         </div>
@@ -1976,7 +2025,7 @@ function AdminRbacUsersSection({
         {profiles.length === 0 ? (
           <p className="text-xs text-[var(--muted)]">
             Nenhum perfil adicional carregado ainda. Assim que outra pessoa entrar com o Google, ela
-            receberá automaticamente o perfil restrito ao Painel Financeiro.
+            receberá automaticamente o perfil restrito aos módulos compartilhados.
           </p>
         ) : (
           <div className="divide-y divide-[var(--border)]">
@@ -1985,41 +2034,68 @@ function AdminRbacUsersSection({
               return (
                 <div
                   key={p.ownerUid}
-                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1"
+                  className="space-y-2.5 py-3 first:pt-1 last:pb-1"
                 >
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="truncate text-xs font-semibold text-[var(--foreground)]">
-                      {p.displayName} {isSelf ? '(você)' : ''}
-                    </p>
-                    <p className="font-mono-tabular truncate text-[11px] text-[var(--muted)]">
-                      {p.email || 'Sem e-mail registrado'} · UID: {p.ownerUid}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                        p.role === 'admin'
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
-                      }`}
-                    >
-                      {p.role === 'admin' ? 'Admin (Acesso total)' : 'Painel Financeiro apenas'}
-                    </span>
-                    {!isSelf && (
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleRole(p)}
-                        disabled={updatingUid === p.ownerUid}
-                        className="inline-flex min-h-[30px] items-center rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-60"
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="truncate text-xs font-semibold text-[var(--foreground)]">
+                        {p.displayName} {isSelf ? '(você)' : ''}
+                      </p>
+                      <p className="font-mono-tabular truncate text-[11px] text-[var(--muted)]">
+                        {p.email || 'Sem e-mail registrado'} · UID: {p.ownerUid}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                          p.role === 'admin'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
+                        }`}
                       >
-                        {updatingUid === p.ownerUid
-                          ? 'Salvando...'
-                          : p.role === 'admin'
-                            ? 'Restringir ao Painel Financeiro'
-                            : 'Liberar Anotaí isolado'}
-                      </button>
-                    )}
+                        {p.role === 'admin' ? 'Admin (Acesso total)' : 'Acesso restrito por módulos'}
+                      </span>
+                      {!isSelf && (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleRole(p)}
+                          disabled={updatingUid === p.ownerUid}
+                          className="inline-flex min-h-[30px] items-center rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-60"
+                        >
+                          {updatingUid === p.ownerUid
+                            ? 'Salvando...'
+                            : p.role === 'admin'
+                              ? 'Restringir módulos'
+                              : 'Liberar Anotaí isolado'}
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {!isSelf && p.role !== 'admin' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <span className="text-[11px] text-[var(--muted)]">Módulos liberados:</span>
+                      {PARTNER_ASSIGNABLE_MODULES.map((mod) => {
+                        const checked = p.modules.includes(mod.id);
+                        return (
+                          <button
+                            key={mod.id}
+                            type="button"
+                            disabled={updatingUid === p.ownerUid}
+                            onClick={() => void handleTogglePartnerModule(p, mod.id)}
+                            aria-pressed={checked}
+                            className={`inline-flex min-h-[28px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                              checked
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:text-[var(--foreground)]'
+                            }`}
+                          >
+                            {checked && <Check className="h-3 w-3" strokeWidth={2} />}
+                            <span>{mod.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}

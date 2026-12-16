@@ -46,7 +46,12 @@ import {
   partitionRecordsForAi,
   sanitizeRecordForAiPayload,
 } from '../../utils/aiPrivacy';
-import { computeObjectiveProgress, isSafeUrl } from '../../utils/domain';
+import {
+  computeProjectOverallProgress,
+  isSafeUrl,
+  resolveProjectHorizon,
+  sortWithFavoritesAndOrder,
+} from '../../utils/domain';
 import { downloadTextFile, formatShortDate, toYmd } from '../../utils/format';
 import {
   SAMPLE_FINANCE_CSV_TEMPLATE,
@@ -101,7 +106,7 @@ function parseNumericInput(raw: string): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
-export function ReviewsView() {
+export function ReviewsView({ embedded = false }: { embedded?: boolean } = {}) {
   const {
     reviews,
     reviewsInitialTab,
@@ -117,7 +122,6 @@ export function ReviewsView() {
     getMonthlyFinanceBridgeSummary,
     records,
     areas,
-    objectives,
     projects,
     milestones,
     habits,
@@ -126,6 +130,7 @@ export function ReviewsView() {
     isOnline,
     createRecord,
     setActiveModule,
+    openProjectWorkspace,
     openAiAssistant,
     openAiSettings,
     notify,
@@ -218,15 +223,17 @@ export function ReviewsView() {
     [habits, habitLogs, activeWindow]
   );
 
-  const activeObjectivesProgress = useMemo(
+  const activeProjectsProgress = useMemo(
     () =>
-      objectives
-        .filter((o) => o.status !== 'arquivado')
-        .map((obj) => ({
-          objective: obj,
-          progress: computeObjectiveProgress(obj, projects, records),
-        })),
-    [objectives, projects, records]
+      sortWithFavoritesAndOrder(
+        projects.filter((p) => p.status !== 'arquivado'),
+        (a, b) => a.createdAt.localeCompare(b.createdAt)
+      ).map((project) => ({
+        project,
+        horizon: resolveProjectHorizon(project),
+        progress: computeProjectOverallProgress(project, records, milestones),
+      })),
+    [projects, records, milestones]
   );
 
   const linkedFinanceMonthKey =
@@ -515,10 +522,10 @@ export function ReviewsView() {
           decisoes: liveMetrics.decisionsLogged,
           radarTratado: liveMetrics.radarResolvedCount,
         },
-        objectives: activeObjectivesProgress.slice(0, 10).map((item) => ({
-          title: item.objective.title,
+        objectives: activeProjectsProgress.slice(0, 10).map((item) => ({
+          title: item.project.name,
           progress: item.progress.percent,
-          status: item.objective.status,
+          status: item.project.status,
         })),
         records: sanitized,
       });
@@ -727,17 +734,24 @@ export function ReviewsView() {
   return (
     <div className="space-y-7">
       {/* Header + responsive action bar */}
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--foreground)]">
-            Revisões
-          </h1>
-          <p className="mt-1.5 text-sm text-[var(--muted)]">
-            Fechamentos semanais e mensais sem pressa, histórico de evolução e indicadores financeiros leves.
-          </p>
-        </div>
+      {(!embedded || isEditorTab) && (
+        <header
+          className={`flex flex-col justify-between gap-4 sm:flex-row sm:items-end ${
+            embedded ? 'sm:justify-end' : ''
+          }`}
+        >
+          {!embedded && (
+            <div>
+              <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--foreground)]">
+                Revisões
+              </h1>
+              <p className="mt-1.5 text-sm text-[var(--muted)]">
+                Fechamentos semanais e mensais sem pressa, histórico de evolução e indicadores financeiros leves.
+              </p>
+            </div>
+          )}
 
-        {isEditorTab && (
+          {isEditorTab && (
           <div className="shrink-0">
             {/* Desktop: all actions inline */}
             <div className="hidden flex-wrap items-center gap-2 sm:flex">
@@ -856,7 +870,8 @@ export function ReviewsView() {
             </div>
           </div>
         )}
-      </header>
+        </header>
+      )}
 
       {/* Scroll-safe underline tab bar */}
       <div
@@ -1064,33 +1079,37 @@ export function ReviewsView() {
           {/* Monthly deep-dive blocks */}
           {editorPeriodType === 'mensal' && (
             <div className="grid gap-6 lg:grid-cols-2">
-              {/* Objectives evolution */}
+              {/* Projects & horizons evolution */}
               <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
                 <div className="flex items-baseline justify-between gap-2">
                   <h2 className="font-display text-base font-semibold">
-                    Evolução dos objetivos
+                    Evolução dos projetos
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setActiveModule('objetivos')}
+                    onClick={() => setActiveModule('projetos')}
                     className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
                   >
                     Abrir
                     <ArrowUpRight className="h-3 w-3" />
                   </button>
                 </div>
-                {activeObjectivesProgress.length === 0 ? (
-                  <p className="text-sm text-[var(--muted)]">Nenhum objetivo ativo cadastrado.</p>
+                {activeProjectsProgress.length === 0 ? (
+                  <p className="text-sm text-[var(--muted)]">Nenhum projeto ativo cadastrado.</p>
                 ) : (
                   <ul className="space-y-3">
-                    {activeObjectivesProgress.map(({ objective, progress }) => (
-                      <li key={objective.id} className="space-y-1">
+                    {activeProjectsProgress.map(({ project, horizon, progress }) => (
+                      <li key={project.id} className="space-y-1">
                         <div className="flex items-baseline justify-between gap-3 text-xs">
-                          <span className="truncate font-medium text-[var(--foreground)]">
-                            {objective.title}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openProjectWorkspace(project.id)}
+                            className="truncate text-left font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                          >
+                            {project.name}
+                          </button>
                           <span className="font-mono-tabular shrink-0 text-[var(--muted)]">
-                            {progress.percent}% · {OBJECTIVE_HORIZON_LABELS[objective.horizon]}
+                            {progress.percent}% · {OBJECTIVE_HORIZON_LABELS[horizon]}
                           </span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--surface-subtle)]">
@@ -2181,7 +2200,7 @@ export function ReviewsView() {
                   htmlFor="fin-objective"
                   className="block text-xs font-medium text-[var(--foreground)]"
                 >
-                  Objetivo vinculado (opcional)
+                  Projeto vinculado (opcional)
                 </label>
                 <select
                   id="fin-objective"
@@ -2190,11 +2209,11 @@ export function ReviewsView() {
                   className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)] focus:border-[var(--accent)] focus:outline-none"
                 >
                   <option value="">Nenhum</option>
-                  {objectives
-                    .filter((o) => o.status !== 'arquivado')
-                    .map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.title}
+                  {projects
+                    .filter((p) => p.status !== 'arquivado')
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
                       </option>
                     ))}
                 </select>
@@ -2287,8 +2306,12 @@ export function ReviewsView() {
             ) : (
               <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)]">
                 {sortedFinanceSnapshots.map((snap) => {
-                  const linkedObj = snap.linkedObjectiveId
-                    ? objectives.find((o) => o.id === snap.linkedObjectiveId)
+                  const linkedProj = snap.linkedObjectiveId
+                    ? projects.find(
+                        (p) =>
+                          p.id === snap.linkedObjectiveId ||
+                          p.id === `proj_obj_${snap.linkedObjectiveId}`
+                      )
                     : null;
                   return (
                     <li
@@ -2337,9 +2360,9 @@ export function ReviewsView() {
                             )}
                         </p>
 
-                        {linkedObj && (
+                        {linkedProj && (
                           <p className="text-xs text-[var(--muted)]">
-                            Objetivo: {linkedObj.title}
+                            Projeto: {linkedProj.name}
                           </p>
                         )}
                         {snap.note && (

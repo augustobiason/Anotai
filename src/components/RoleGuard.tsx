@@ -28,7 +28,7 @@ export function RoleGuard({
     Boolean(user && userProfile) && canAccessModule(userProfile, requiredModule);
 
   const targetFallback: ModuleId = userProfile
-    ? fallbackModule ?? getDefaultModuleForRole(userProfile.role)
+    ? fallbackModule ?? getDefaultModuleForRole(userProfile.role, userProfile.modules)
     : 'financeiro';
 
   useEffect(() => {
@@ -66,7 +66,7 @@ export function RoleGuard({
             Redirecionando para área autorizada
           </p>
           <p className="text-xs leading-relaxed text-[var(--muted)]">
-            Seu perfil possui acesso exclusivo ao Painel Financeiro.
+            Seu perfil possui acesso exclusivo aos módulos autorizados para esta conta.
           </p>
         </div>
       </div>

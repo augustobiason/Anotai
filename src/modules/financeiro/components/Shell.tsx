@@ -12,6 +12,7 @@ import {
   List,
   LogOut,
   Menu,
+  MessageSquareText,
   Moon,
   PanelLeft,
   Plus,
@@ -23,8 +24,13 @@ import {
   Sun,
   Target,
   UtensilsCrossed,
+  Wallet,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../../context/AuthContext';
+import { useAnotai as useHostAnotai } from '../../../context/AnotaiContext';
+import type { ModuleId } from '../../../types/anotai';
+import { getAllowedPartnerModules } from '../../../utils/rbac';
 import { useFinance } from '../context/FinanceContext';
 import type { AnalysisPeriod } from '../types/finance';
 import { smartDefaultAP } from '../utils/analytics';
@@ -45,9 +51,15 @@ const ROUTE_TITLES: Record<string, string> = {
   '/financeiro/comparativo': 'Comparativo mensal',
   '/financeiro/insights': 'Insights e assinaturas',
   '/financeiro/ia': 'Assistente de IA',
-  '/financeiro/compras': 'Lista de Compras',
-  '/financeiro/alimentacao': 'Alimentação Planejada',
   '/financeiro/configuracoes': 'Configurações',
+};
+
+const PARTNER_TOP_BAR_LABELS: Partial<
+  Record<ModuleId, { label: string; icon: React.ComponentType<{ size?: number; className?: string }> }>
+> = {
+  financeiro: { label: 'Painel Financeiro', icon: Wallet },
+  compras: { label: 'Compras', icon: ShoppingCart },
+  alimentacao: { label: 'Alimentação', icon: UtensilsCrossed },
 };
 
 interface ShellProps {
@@ -71,6 +83,13 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
     toast,
     dismissToast,
   } = useFinance();
+
+  const { userProfile } = useAuth();
+  const { openAiAssistant, setActiveModule, openQuickCapture } = useHostAnotai();
+  const allowedPartnerModules = getAllowedPartnerModules(userProfile).filter(
+    (mod) => mod === 'financeiro' || mod === 'compras' || mod === 'alimentacao'
+  );
+  const showPartnerTopModules = role !== 'admin' && allowedPartnerModules.length > 1;
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -110,13 +129,6 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
 
   const currentPath = location.pathname.replace(/\/+$/, '') || '/financeiro';
   const pageTitle = ROUTE_TITLES[currentPath] || 'Painel Financeiro';
-  const isOverviewOrShopping =
-    currentPath === '/financeiro' ||
-    currentPath === '/financeiro/compras' ||
-    currentPath === '/financeiro/alimentacao';
-  const isNonLedgerSubroute =
-    currentPath === '/financeiro/compras' ||
-    currentPath === '/financeiro/alimentacao';
 
   const openSearch = () => {
     navigate('/financeiro/lancamentos?focus=search');
@@ -124,8 +136,6 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
 
   const navItems = [
     { to: '/financeiro', label: 'Visão geral', icon: LayoutDashboard, end: true },
-    { to: '/financeiro/compras', label: 'Lista de compras', icon: ShoppingCart },
-    { to: '/financeiro/alimentacao', label: 'Alimentação', icon: UtensilsCrossed },
     {
       to: '/financeiro/lancamentos',
       label: 'Lançamentos',
@@ -146,6 +156,26 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
         : syncStatus.state === 'error' || syncStatus.state === 'offline'
           ? 'syncchip error'
           : 'syncchip';
+
+  const syncChipShortLabel =
+    syncStatus.state === 'syncing'
+      ? 'Sync...'
+      : syncStatus.state === 'offline'
+        ? 'Offline'
+        : syncStatus.state === 'error'
+          ? 'Erro'
+          : syncStatus.state === 'ok'
+            ? syncStatus.lastSyncedAt || 'OK'
+            : 'Sync';
+
+  const renderSyncIcon = (size = 11) => {
+    if (isTestMode) return <FlaskConical size={size} />;
+    if (syncStatus.state === 'syncing') return <RefreshCw size={size} className="animate-spin" />;
+    if (syncStatus.state === 'offline' || syncStatus.state === 'error') {
+      return <CloudOff size={size} />;
+    }
+    return <Cloud size={size} />;
+  };
 
   return (
     <div className="anotai-shell">
@@ -269,22 +299,31 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
                 </button>
               </div>
               <div className="mt-2 flex items-center justify-between gap-1">
-                <span className={syncChipClass} title={syncStatus.message}>
-                  {isTestMode ? (
-                    <FlaskConical size={11} />
-                  ) : syncStatus.state === 'offline' || syncStatus.state === 'error' ? (
-                    <CloudOff size={11} />
-                  ) : (
-                    <Cloud size={11} />
-                  )}
-                  <span className="truncate max-w-[140px]">
-                    {isTestMode ? 'Sandbox Local' : syncStatus.message}
+                {isTestMode ? (
+                  <span className={syncChipClass} title={syncStatus.message}>
+                    {renderSyncIcon(11)}
+                    <span className="truncate max-w-[140px]">Sandbox Local</span>
                   </span>
-                </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void syncNow()}
+                    disabled={syncStatus.state === 'syncing'}
+                    title={`${syncStatus.message} · Clique para sincronizar e mesclar agora`}
+                    aria-label={`Status da sincronização: ${syncStatus.message}. Clique para sincronizar`}
+                    className={`${syncChipClass} cursor-pointer transition-opacity hover:opacity-85 disabled:cursor-default`}
+                  >
+                    {renderSyncIcon(11)}
+                    <span className="truncate max-w-[140px] font-mono-tabular">
+                      {syncStatus.message}
+                    </span>
+                  </button>
+                )}
                 {!isTestMode && (
                   <button
                     type="button"
                     onClick={() => void syncNow()}
+                    disabled={syncStatus.state === 'syncing'}
                     className="icon-square-btn icon-square-btn--xs"
                     title="Sincronizar agora"
                     aria-label="Sincronizar com Firestore"
@@ -327,6 +366,48 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {showPartnerTopModules && (
+              <nav
+                aria-label="Módulos permitidos"
+                className="flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] p-0.5"
+              >
+                {allowedPartnerModules.map((modId) => {
+                  const meta = PARTNER_TOP_BAR_LABELS[modId];
+                  if (!meta) return null;
+                  const ModIcon = meta.icon;
+                  const isActive = modId === 'financeiro';
+                  return (
+                    <button
+                      key={modId}
+                      type="button"
+                      onClick={() => setActiveModule(modId)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                        isActive
+                          ? 'bg-[var(--surface)] font-semibold text-[var(--accent)] shadow-[var(--sh)]'
+                          : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                      }`}
+                    >
+                      <ModIcon size={13} />
+                      <span>{meta.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+            {!isTestMode && (
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                disabled={syncStatus.state === 'syncing'}
+                title={`${syncStatus.message} · Clique para sincronizar e mesclar agora`}
+                aria-label={`Status da sincronização: ${syncStatus.message}`}
+                className={`${syncChipClass} cursor-pointer whitespace-nowrap transition-opacity hover:opacity-85 disabled:cursor-default`}
+              >
+                {renderSyncIcon(12)}
+                <span className="font-mono-tabular">{syncStatus.message}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleShowTips}
@@ -341,8 +422,18 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               <Lightbulb size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>Dicas</span>
             </button>
-            {!isNonLedgerSubroute && (
-              <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
+            <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
+            {role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => openAiAssistant()}
+                aria-label="Abrir Assistente IA"
+                title="Abrir Assistente IA"
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+              >
+                <MessageSquareText size={14} className="text-[var(--accent)]" strokeWidth={1.75} />
+                <span>Assistente IA</span>
+              </button>
             )}
           </div>
         </header>
@@ -370,13 +461,28 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {!isTestMode && (
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                disabled={syncStatus.state === 'syncing'}
+                title={`${syncStatus.message} · Clique para sincronizar e mesclar agora`}
+                aria-label={`Status da sincronização: ${syncStatus.message}`}
+                className="flex min-h-[44px] items-center px-1"
+              >
+                <span className={`${syncChipClass} font-mono-tabular whitespace-nowrap`}>
+                  {renderSyncIcon(11)}
+                  <span>{syncChipShortLabel}</span>
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleShowTips}
               aria-pressed={showTips}
               aria-label={showTips ? 'Desativar modo de dicas' : 'Ativar modo de dicas'}
               title={showTips ? 'Desativar modo de dicas' : 'Ativar modo de dicas'}
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-md)] transition-colors ${
+              className={`flex h-11 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] transition-colors ${
                 showTips
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                   : 'text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
@@ -387,16 +493,27 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             <button
               type="button"
               onClick={toggleTheme}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              className="flex h-11 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
               aria-label="Alternar tema"
             >
               {isDark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
+            {role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => openAiAssistant()}
+                aria-label="Abrir Assistente IA"
+                title="Abrir Assistente IA"
+                className="flex h-11 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
+              >
+                <MessageSquareText size={17} strokeWidth={1.85} />
+              </button>
+            )}
             {role === 'finance_only' && (
               <button
                 type="button"
                 onClick={() => void signOut()}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                className="flex h-11 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                 aria-label="Sair da conta"
                 title="Sair"
               >
@@ -406,68 +523,48 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
           </div>
         </header>
 
-        {/* Mobile Period Strip */}
-        {!isNonLedgerSubroute && (
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 lg:hidden">
-            <span className="text-[11px] font-medium text-[var(--muted)] truncate">
-              Período de análise
-            </span>
-            <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
-          </div>
+        {/* Partner Mobile Top Module Switcher */}
+        {showPartnerTopModules && (
+          <nav
+            aria-label="Módulos permitidos"
+            className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2 lg:hidden"
+          >
+            {allowedPartnerModules.map((modId) => {
+              const meta = PARTNER_TOP_BAR_LABELS[modId];
+              if (!meta) return null;
+              const ModIcon = meta.icon;
+              const isActive = modId === 'financeiro';
+              return (
+                <button
+                  key={modId}
+                  type="button"
+                  onClick={() => setActiveModule(modId)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    isActive
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:text-[var(--foreground)]'
+                  }`}
+                >
+                  <ModIcon size={14} />
+                  <span>{meta.label}</span>
+                </button>
+              );
+            })}
+          </nav>
         )}
+
+        {/* Mobile Period Strip */}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 lg:hidden">
+          <span className="text-[11px] font-medium text-[var(--muted)] truncate">
+            Período de análise
+          </span>
+          <AnalysisPeriodPopover ap={ap} onChange={setAp} allRows={allTransactions} />
+        </div>
 
         {/* Main View Area */}
         <main className="anotai-main">
-          {isOverviewOrShopping && (
-            <div className="mb-4 flex items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-              <nav
-                aria-label="Subnavegação do painel financeiro"
-                className="seg max-w-full overflow-x-auto"
-              >
-                <NavLink
-                  to="/financeiro"
-                  end
-                  className={({ isActive }) =>
-                    `inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                      isActive
-                        ? 'bg-[var(--surface)] font-semibold text-[var(--foreground)] shadow-[var(--sh)]'
-                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                    }`
-                  }
-                >
-                  <LayoutDashboard size={14} />
-                  <span>Visão Geral</span>
-                </NavLink>
-                <NavLink
-                  to="/financeiro/compras"
-                  className={({ isActive }) =>
-                    `inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                      isActive
-                        ? 'bg-[var(--surface)] font-semibold text-[var(--foreground)] shadow-[var(--sh)]'
-                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                    }`
-                  }
-                >
-                  <ShoppingCart size={14} />
-                  <span>Lista de Compras</span>
-                </NavLink>
-                <NavLink
-                  to="/financeiro/alimentacao"
-                  className={({ isActive }) =>
-                    `inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[var(--radius-sm)] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                      isActive
-                        ? 'bg-[var(--surface)] font-semibold text-[var(--foreground)] shadow-[var(--sh)]'
-                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                    }`
-                  }
-                >
-                  <UtensilsCrossed size={14} />
-                  <span>Alimentação</span>
-                </NavLink>
-              </nav>
-            </div>
-          )}
-          {!isNonLedgerSubroute && <AnalysisPeriodNotice ap={ap} />}
+          <AnalysisPeriodNotice ap={ap} />
           <Outlet
             context={
               {
@@ -569,17 +666,30 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             </div>
 
             {role === 'admin' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  navigateToAnotai();
-                }}
-                className="anotai-back-btn mb-3"
-              >
-                <ArrowLeft size={15} className="text-[var(--accent)]" />
-                <span>Anotaí (Início)</span>
-              </button>
+              <div className="mb-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    navigateToAnotai();
+                  }}
+                  className="anotai-back-btn flex-1"
+                >
+                  <ArrowLeft size={15} className="text-[var(--accent)]" />
+                  <span>Anotaí (Início)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openQuickCapture();
+                  }}
+                  className="btn btn-secondary btn--sm shrink-0"
+                >
+                  <Plus size={14} />
+                  <span>Captura Anotaí</span>
+                </button>
+              </div>
             )}
 
             <form
@@ -653,10 +763,24 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               </NavLink>
             </div>
 
-            <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3">
+            <div className="mt-4 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold">{user.displayName}</div>
-                <div className="truncate text-xs text-[var(--muted)]">{syncStatus.message}</div>
+                {isTestMode ? (
+                  <div className="truncate text-xs text-[var(--muted)]">{syncStatus.message}</div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void syncNow()}
+                    disabled={syncStatus.state === 'syncing'}
+                    className="mt-0.5 inline-flex max-w-full items-center gap-1.5 text-left text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                  >
+                    <span className={`${syncChipClass} font-mono-tabular max-w-full`}>
+                      {renderSyncIcon(11)}
+                      <span className="truncate">{syncStatus.message}</span>
+                    </span>
+                  </button>
+                )}
               </div>
               <button
                 type="button"
