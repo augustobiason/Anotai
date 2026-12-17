@@ -20,9 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
-import { canAccessModule, toAppPath } from '../../utils/rbac';
 import type { ShoppingCategory } from '../financeiro/types/shopping';
 import { MealSlotModal } from './components/MealSlotModal';
 import { RecipeDetailModal } from './components/RecipeDetailModal';
@@ -59,7 +57,6 @@ type ActiveTab = 'cardapio' | 'receitas';
 export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
   onToast,
 }) => {
-  const { userProfile } = useAuth();
   const { openAiSettings } = useAnotai();
   const {
     ready,
@@ -184,15 +181,7 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
   }, [effectiveHomeTerms, recipeSearch, recipes, selectedCategory]);
 
   const handleOpenAiSettings = () => {
-    if (canAccessModule(userProfile, 'configuracoes')) {
-      openAiSettings();
-      return;
-    }
-    if (canAccessModule(userProfile, 'financeiro')) {
-      const target = toAppPath('/financeiro/configuracoes?tab=geral&focus=ia');
-      window.history.pushState({}, '', target);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }
+    openAiSettings();
   };
 
   const handleAddHomeTerm = () => {

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
   Check,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 import { GoogleCalendarSelector } from '../../../../components/GoogleCalendarSelector';
 import { MissingGeminiKeyNotice } from '../../../../components/MissingGeminiKeyNotice';
+import { useAnotai } from '../../../../context/AnotaiContext';
 import { useGoogleWorkspace } from '../../../../context/GoogleWorkspaceContext';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
 import {
@@ -121,7 +121,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     selectedCalendarIds,
     loadGoogleCalendars,
   } = useGoogleWorkspace();
-  const navigate = useNavigate();
+  const { openAiSettings } = useAnotai();
   const geminiKey = useGeminiKeyStatus(user.uid);
 
   const [tab, setTab] = useState<'manual' | 'ai' | 'file' | 'paste'>(initialTab);
@@ -167,7 +167,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
   const openFinanceAiSettings = () => {
     onClose();
-    navigate('/financeiro/configuracoes?tab=geral&focus=ia');
+    openAiSettings();
   };
 
   // Tab 2: File Import (Excel/XLSX, CSV, OFX, PDF Santander)
@@ -1487,7 +1487,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       </select>
                     </label>
                     <div className="flex items-end pb-2 text-xs text-[var(--muted)]">
-                      Configurável em Configurações → Bancos
+                      Configurável em Ajustes do Financeiro → Bancos / Contas
                     </div>
                   </div>
 

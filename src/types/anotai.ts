@@ -200,6 +200,7 @@ export interface LifeArea {
   order: number;
   isFavorite?: boolean;
   archived: boolean;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -215,6 +216,7 @@ export interface Objective {
   progressMode: 'auto' | 'manual';
   manualProgress: number; // 0-100
   indicatorLabel: string;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -239,6 +241,7 @@ export interface Project {
   isFeatured: boolean;
   isFavorite?: boolean;
   requiresEpistemicTag: boolean;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -253,6 +256,7 @@ export interface ProjectMilestone {
   completed: boolean;
   completedAt: string | null;
   order: number;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -271,6 +275,7 @@ export interface Habit {
   archived: boolean;
   isFavorite?: boolean;
   order?: number | null;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -280,7 +285,9 @@ export interface HabitLog {
   habitId: string;
   date: string; // YYYY-MM-DD
   note?: string;
+  deletedAt?: number | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface EncryptedEnvelope {
@@ -348,6 +355,7 @@ export interface KnowledgeRecord {
   order?: number | null;
   deviceId?: string;
   version: number;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -424,7 +432,9 @@ export interface AutoRule {
   suggestRecordType: RecordType | null;
   suggestEpistemicType: EpistemicType | null;
   suggestTags: string[];
+  deletedAt?: number | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type DashboardBlockId =
@@ -485,6 +495,7 @@ export interface ExternalRef {
   recordId: string | null;
   projectId: string | null;
   lastSyncedAt: string;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -557,6 +568,7 @@ export interface RadarItem {
   projectId: string | null;
   suggestedRecordType: Exclude<RecordType, 'entrada' | 'compromisso'>;
   convertedRecordId: string | null;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -675,6 +687,7 @@ export interface PeriodicReview {
   rhythmNote: 'leve' | 'equilibrado' | 'intenso' | 'disperso' | '';
   linkedFinanceMonth: string | null; // YYYY-MM
   completedAt: string | null;
+  deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -702,6 +715,7 @@ export interface MonthlyFinanceSnapshot {
   note: string;
   privacyLevel: 'restrito' | 'pessoal';
   importedVia: 'manual' | 'json' | 'csv';
+  deletedAt?: number | null;
   updatedAt: string;
   createdAt: string;
 }

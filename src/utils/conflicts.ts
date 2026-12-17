@@ -102,10 +102,25 @@ export interface ConflictDetectionOptions {
   currentDeviceId?: string;
 }
 
-export function parseTimestampMs(iso: string | null | undefined): number {
-  if (!iso || typeof iso !== 'string') return 0;
-  const ms = Date.parse(iso);
+export function parseTimestampMs(val: string | number | null | undefined): number {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : 0;
+  }
+  if (!val || typeof val !== 'string') return 0;
+  const ms = Date.parse(val);
   return Number.isFinite(ms) ? ms : 0;
+}
+
+export function effectiveEntityTimestampMs(entity: {
+  updatedAt?: string | null;
+  createdAt?: string | null;
+  deletedAt?: number | null;
+}): number {
+  return Math.max(
+    parseTimestampMs(entity.updatedAt),
+    parseTimestampMs(entity.createdAt),
+    typeof entity.deletedAt === 'number' && Number.isFinite(entity.deletedAt) ? entity.deletedAt : 0
+  );
 }
 
 export function compareIsoTimestamps(
@@ -131,13 +146,7 @@ export interface ConflictDetectionReport {
  * Compares incoming records (from backup JSON or Firestore cloud sync) against local
  * records WITHOUT ever silently overwriting divergent changes.
  *
- * When cloud sync metadata (`dirtyRecordIds`) is provided:
- * - One-sided offline local edits (where remote updatedAt <= lastSyncedAt and remote version
- *   did not advance past the local edit's baseVersion) stay local to be pushed cleanly.
- * - Clean remote edits (where local was untouched since lastSyncedAt and incoming.updatedAt >
- *   local.updatedAt) fast-forward safely while keeping a RecordVersion backup.
- * - Any real bidirectional divergence (edited offline on mobile AND edited elsewhere before sync,
- *   or ambiguous history without lastSyncedAt) creates a SyncConflict preserving both snapshots.
+ * Respects `deletedAt` tombstones so stale offline caches never resurrect deleted items.
  */
 export function detectRecordConflicts(
   localRecords: KnowledgeRecord[],
@@ -162,6 +171,53 @@ export function detectRecordConflicts(
       continue;
     }
 
+    const localDeleted = Boolean(local.deletedAt);
+    const incomingDeleted = Boolean(incoming.deletedAt);
+    const localMs = effectiveEntityTimestampMs(local);
+    const incomingMs = effectiveEntityTimestampMs(incoming);
+    const isDirtyLocally = Boolean(options?.dirtyRecordIds?.has(local.id));
+    const editedSinceLastSync = lastSyncMs > 0 && localMs > lastSyncMs;
+    const localTouched = isDirtyLocally || editedSinceLastSync;
+
+    if (localDeleted !== incomingDeleted) {
+      if (localDeleted && !incomingDeleted) {
+        // Local tombstone stays deleted unless remote was explicitly edited/restored strictly later without local touch
+        if (hasCloudContext && !localTouched && incomingMs > localMs) {
+          toFastForward.push({ local, incoming });
+        } else {
+          unchangedCount += 1;
+        }
+        continue;
+      }
+      if (!localDeleted && incomingDeleted) {
+        // Remote tombstone propagates unless local was genuinely edited AFTER the remote deletion
+        if (hasCloudContext && localTouched && localMs > incomingMs) {
+          conflicts.push({
+            id: createId('conf'),
+            recordId: local.id,
+            sourceLabel,
+            detectedAt: nowIso,
+            localVersion: local.version,
+            localUpdatedAt: local.updatedAt,
+            incomingVersion: incoming.version,
+            incomingUpdatedAt: incoming.updatedAt,
+            changedFields: diffRecordFields(local, incoming),
+            localSnapshot: toSnapshot(local),
+            incomingSnapshot: toSnapshot(incoming),
+            status: 'pendente',
+          });
+        } else {
+          toFastForward.push({ local, incoming });
+        }
+        continue;
+      }
+    }
+
+    if (localDeleted && incomingDeleted) {
+      unchangedCount += 1;
+      continue;
+    }
+
     const changedFields = diffRecordFields(local, incoming);
     if (changedFields.length === 0) {
       unchangedCount += 1;
@@ -169,11 +225,6 @@ export function detectRecordConflicts(
     }
 
     if (hasCloudContext) {
-      const localMs = parseTimestampMs(local.updatedAt);
-      const incomingMs = parseTimestampMs(incoming.updatedAt);
-      const isDirtyLocally = Boolean(options?.dirtyRecordIds?.has(local.id));
-      const editedSinceLastSync = lastSyncMs > 0 && localMs > lastSyncMs;
-      const localTouched = isDirtyLocally || editedSinceLastSync;
       const baseVer = options?.dirtyBaseVersions?.get(local.id) ?? local.version;
 
       // Case 1: Local was NOT touched since last sync, and remote is strictly newer -> safe fast-forward
@@ -215,7 +266,9 @@ export function detectRecordConflicts(
   return { toAdd, toFastForward, unchangedCount, conflicts };
 }
 
-export interface EntityMergeResult<T extends { id: string; updatedAt: string }> {
+export interface EntityMergeResult<
+  T extends { id: string; updatedAt?: string; createdAt?: string; deletedAt?: number | null },
+> {
   toAdd: T[];
   toUpdate: T[];
   divergentIds: string[];
@@ -223,10 +276,12 @@ export interface EntityMergeResult<T extends { id: string; updatedAt: string }> 
 
 /**
  * Timestamp-aware merge planner for non-record entities (areas, projects, objectives,
- * milestones, habits, reviews, finance snapshots, radar items, external refs).
- * Never silently overwrites local edits when both sides diverged offline.
+ * milestones, habits, habitLogs, rules, reviews, finance snapshots, radar items, external refs).
+ * Respects `deletedAt` tombstones and never silently overwrites divergent offline edits.
  */
-export function planTimestampEntityMerge<T extends { id: string; updatedAt: string }>(
+export function planTimestampEntityMerge<
+  T extends { id: string; updatedAt?: string; createdAt?: string; deletedAt?: number | null },
+>(
   localItems: T[],
   incomingItems: T[],
   isSameContent: (a: T, b: T) => boolean,
@@ -249,6 +304,35 @@ export function planTimestampEntityMerge<T extends { id: string; updatedAt: stri
       continue;
     }
 
+    const localDeleted = Boolean(local.deletedAt);
+    const incomingDeleted = Boolean(incoming.deletedAt);
+    const localMs = effectiveEntityTimestampMs(local);
+    const incomingMs = effectiveEntityTimestampMs(incoming);
+    const isDirty = Boolean(options?.dirtyIds?.has(local.id));
+    const editedLocallySinceSync = lastSyncMs > 0 && localMs > lastSyncMs;
+    const localTouched = isDirty || editedLocallySinceSync;
+
+    if (localDeleted !== incomingDeleted) {
+      if (localDeleted && !incomingDeleted) {
+        if (hasCloudContext && !localTouched && incomingMs > localMs) {
+          toUpdate.push(incoming);
+        }
+        continue;
+      }
+      if (!localDeleted && incomingDeleted) {
+        if (hasCloudContext && localTouched && localMs > incomingMs) {
+          divergentIds.push(local.id);
+        } else {
+          toUpdate.push(incoming);
+        }
+        continue;
+      }
+    }
+
+    if (localDeleted && incomingDeleted) {
+      continue;
+    }
+
     if (isSameContent(local, incoming)) {
       continue;
     }
@@ -257,12 +341,6 @@ export function planTimestampEntityMerge<T extends { id: string; updatedAt: stri
       // Manual JSON backup merge: preserve existing local items without silent overwrite
       continue;
     }
-
-    const localMs = parseTimestampMs(local.updatedAt);
-    const incomingMs = parseTimestampMs(incoming.updatedAt);
-    const isDirty = Boolean(options?.dirtyIds?.has(local.id));
-    const editedLocallySinceSync = lastSyncMs > 0 && localMs > lastSyncMs;
-    const localTouched = isDirty || editedLocallySinceSync;
 
     if (!localTouched && incomingMs > localMs) {
       toUpdate.push(incoming);

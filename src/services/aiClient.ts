@@ -14,6 +14,7 @@ import type {
 import { cosineSimilarity, scoreToMatchTier, type SanitizedAiRecord } from '../utils/aiPrivacy';
 import { normalizeRecordType } from '../utils/domain';
 import {
+  getGeminiModelPriority,
   getResolvedGeminiApiKey,
   hasGeminiApiKey,
   InvalidGeminiKeyError,
@@ -266,6 +267,63 @@ async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+type GenerateContentParamsWithoutModel = Omit<
+  Parameters<GoogleGenAI['models']['generateContent']>[0],
+  'model'
+>;
+
+function shouldFallbackToNextModel(err: unknown): boolean {
+  const statusRaw =
+    err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+      ? (err as { status: number }).status
+      : 0;
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  if (
+    statusRaw === 401 ||
+    statusRaw === 403 ||
+    /api[_\s]?key|api_key_invalid|permission|unauthenticated/i.test(rawMessage)
+  ) {
+    return false;
+  }
+  return (
+    statusRaw === 404 ||
+    statusRaw === 429 ||
+    statusRaw === 500 ||
+    statusRaw === 502 ||
+    statusRaw === 503 ||
+    /not found|not supported|quota|rate|resource_exhausted|unavailable|overloaded|thinking/i.test(
+      rawMessage
+    )
+  );
+}
+
+async function generateTextWithModelPriority(
+  ai: GoogleGenAI,
+  params: GenerateContentParamsWithoutModel
+) {
+  const priority = getGeminiModelPriority();
+  const candidates = priority.length > 0 ? priority : [TEXT_MODEL];
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const modelId = candidates[i];
+    try {
+      return await withTransientRetry(() =>
+        ai.models.generateContent({
+          ...params,
+          model: modelId,
+        })
+      );
+    } catch (err) {
+      lastError = err;
+      if (i < candidates.length - 1 && shouldFallbackToNextModel(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 function mapGeminiClientError(err: unknown): Error {
   if (isMissingGeminiKeyError(err) || isInvalidGeminiKeyError(err)) {
     return err;
@@ -342,11 +400,12 @@ async function postServerAi<T>(endpoint: string, body: unknown): Promise<T> {
 
 export async function fetchAiStatus(): Promise<AiServerStatus> {
   const { apiKey, source } = getResolvedGeminiApiKey();
+  const primaryModel = getGeminiModelPriority()[0] ?? TEXT_MODEL;
   if (apiKey) {
     return {
       configured: true,
       source,
-      textModel: TEXT_MODEL,
+      textModel: primaryModel,
       embeddingModel: EMBEDDING_MODEL,
     };
   }
@@ -354,7 +413,7 @@ export async function fetchAiStatus(): Promise<AiServerStatus> {
   return {
     configured: serverOk,
     source: serverOk ? 'env' : 'none',
-    textModel: TEXT_MODEL,
+    textModel: primaryModel,
     embeddingModel: EMBEDDING_MODEL,
   };
 }
@@ -398,10 +457,8 @@ export async function requestAiTriage(payload: {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
   try {
-    const response = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: TEXT_MODEL,
-        contents: JSON.stringify({
+    const response = await generateTextWithModelPriority(ai, {
+      contents: JSON.stringify({
           registro: {
             titulo: record.title,
             conteudo: record.content,
@@ -469,8 +526,7 @@ export async function requestAiTriage(payload: {
             ],
           },
         },
-      })
-    );
+    });
 
     const parsed = parseGeminiJson<Record<string, unknown>>(response.text);
     const rawType = cleanStr(parsed.recordType, 32) as AiTriageSuggestion['recordType'];
@@ -692,10 +748,8 @@ export async function requestAiAssist(payload: {
   };
 
   try {
-    const response = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: TEXT_MODEL,
-        contents: JSON.stringify({
+    const response = await generateTextWithModelPriority(ai, {
+      contents: JSON.stringify({
           escopo: scopeLabel,
           historicoRecente: history,
           perguntaAtual: question,
@@ -799,8 +853,7 @@ export async function requestAiAssist(payload: {
             ],
           },
         },
-      })
-    );
+    });
 
     const parsed = parseGeminiJson<Record<string, unknown>>(response.text);
     const rawFacts = Array.isArray(parsed.facts) ? parsed.facts : [];
@@ -920,10 +973,8 @@ export async function requestAiRadarSuggestions(payload: {
     .slice(0, 40);
 
   try {
-    const response = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: TEXT_MODEL,
-        contents: JSON.stringify({
+    const response = await generateTextWithModelPriority(ai, {
+      contents: JSON.stringify({
           sugestoesJaExistentesEvitarRepeticao: existingTitles,
           areas,
           projetos: projects,
@@ -1003,8 +1054,7 @@ export async function requestAiRadarSuggestions(payload: {
             required: ['items'],
           },
         },
-      })
-    );
+    });
 
     const parsed = parseGeminiJson<Record<string, unknown>>(response.text);
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
@@ -1078,10 +1128,8 @@ export async function requestAiReviewDraft(payload: {
   }));
 
   try {
-    const response = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: TEXT_MODEL,
-        contents: JSON.stringify({
+    const response = await generateTextWithModelPriority(ai, {
+      contents: JSON.stringify({
           tipoRevisao: periodType,
           periodo: periodLabel,
           metricasConsolidadas: metrics,
@@ -1131,8 +1179,7 @@ export async function requestAiReviewDraft(payload: {
             required: ['highlights', 'blockers', 'learnings', 'decisions', 'nextPriorities'],
           },
         },
-      })
-    );
+    });
 
     const parsed = parseGeminiJson<Record<string, unknown>>(response.text);
     return {
@@ -1184,10 +1231,8 @@ export async function requestFinanceQuickEntryAi(payload: {
   const catsNeutral = (payload.catsNeutral ?? []).slice(0, 30);
 
   try {
-    const response = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: TEXT_MODEL,
-        contents: JSON.stringify({
+    const response = await generateTextWithModelPriority(ai, {
+      contents: JSON.stringify({
           textoUsuario: text,
           hoje: today,
           ontem: yesterday,
@@ -1233,8 +1278,7 @@ export async function requestFinanceQuickEntryAi(payload: {
             required: ['items'],
           },
         },
-      })
-    );
+    });
 
     const parsed = parseGeminiJson<{ items?: unknown[] }>(response.text);
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
@@ -1301,10 +1345,8 @@ export async function requestFinanceChatAi(payload: {
     typeof payload.financialContext === 'string' ? payload.financialContext.slice(0, 24000) : '';
 
   try {
-    const response = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: TEXT_MODEL,
-        contents: history.map((m) => ({
+    const response = await generateTextWithModelPriority(ai, {
+      contents: history.map((m) => ({
           role: m.role,
           parts: [{ text: m.text }],
         })),
@@ -1317,8 +1359,7 @@ export async function requestFinanceChatAi(payload: {
             `=== CONTEXTO FINANCEIRO ===\n${financialContext}`,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
-      })
-    );
+    });
 
     return { text: (response.text || '').trim() };
   } catch (err) {
@@ -1356,10 +1397,8 @@ export async function requestAiParseRecipe(rawText: string): Promise<ParsedAiRec
   ensureOnline();
 
   try {
-    const response = await withTransientRetry(() =>
-      ai.models.generateContent({
-        model: TEXT_MODEL,
-        contents: JSON.stringify({
+    const response = await generateTextWithModelPriority(ai, {
+      contents: JSON.stringify({
           textoReceita: trimmed,
           categoriasPermitidas: Array.from(VALID_RECIPE_CATEGORIES),
         }),
@@ -1396,8 +1435,7 @@ export async function requestAiParseRecipe(rawText: string): Promise<ParsedAiRec
             required: ['title', 'category', 'prepTime', 'servings', 'ingredients', 'steps', 'notes'],
           },
         },
-      })
-    );
+    });
 
     const parsed = parseGeminiJson<Record<string, unknown>>(response.text);
     const rawCat = cleanStr(parsed.category, 60);

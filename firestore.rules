@@ -221,8 +221,8 @@ service cloud.firestore {
           'isEncrypted', 'encryptedPayload', 'tags', 'sourceUrl', 'sourceLabel',
           'attachments', 'linkedRecordIds', 'opportunityMeta', 'isFlexible',
           'scheduledDate', 'scheduledTime', 'startDate', 'endDate', 'dueDate',
-          'isFavorite', 'order', 'deviceId', 'version', 'archivedAt', 'clientCreatedAt',
-          'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'isFavorite', 'order', 'deviceId', 'version', 'archivedAt', 'deletedAt',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -259,6 +259,7 @@ service cloud.firestore {
         && data.deviceId is string && data.deviceId.size() <= 128
         && data.version is int && data.version >= 1 && data.version <= 100000
         && isOptString(data.archivedAt, 40)
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -272,7 +273,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerUid', 'id', 'name', 'description', 'icon', 'order',
-          'isFavorite', 'archived', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'isFavorite', 'archived', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -292,6 +293,7 @@ service cloud.firestore {
         && data.order is int && data.order >= 0 && data.order <= 1000
         && data.isFavorite is bool
         && data.archived is bool
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -339,7 +341,7 @@ service cloud.firestore {
           'ownerUid', 'id', 'slug', 'name', 'purpose', 'areaIds', 'objectiveId',
           'horizon', 'targetDate', 'progressMode', 'manualProgress', 'indicatorLabel', 'order',
           'mode', 'status', 'nextAction', 'fronts', 'isFeatured', 'isFavorite',
-          'requiresEpistemicTag', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'requiresEpistemicTag', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -363,6 +365,7 @@ service cloud.firestore {
         && data.isFeatured is bool
         && data.isFavorite is bool
         && data.requiresEpistemicTag is bool
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -407,7 +410,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'id', 'name', 'description', 'areaId', 'cadence',
           'targetPerWeek', 'daysOfWeek', 'preferredPeriod', 'paused', 'archived',
-          'isFavorite', 'order', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'isFavorite', 'order', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -426,6 +429,7 @@ service cloud.firestore {
         && data.archived is bool
         && data.isFavorite is bool
         && isOptNumber(data.order, 0, 1000000)
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -439,7 +443,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerUid', 'id', 'habitId', 'date', 'note',
-          'clientCreatedAt', 'createdAt', 'updatedAt'
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -448,7 +452,9 @@ service cloud.firestore {
         && isValidId(data.habitId)
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.note is string && data.note.size() <= 500
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && (!('clientUpdatedAt' in data) || (data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -464,7 +470,7 @@ service cloud.firestore {
           'ownerUid', 'id', 'name', 'keywords', 'enabled',
           'suggestAreaId', 'suggestProjectId', 'suggestFrontName',
           'suggestRecordType', 'suggestEpistemicType', 'suggestTags',
-          'clientCreatedAt', 'createdAt', 'updatedAt'
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -479,7 +485,9 @@ service cloud.firestore {
         && isOptString(data.suggestRecordType, 30)
         && isOptString(data.suggestEpistemicType, 30)
         && isStringList(data.suggestTags, 20)
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && (!('clientUpdatedAt' in data) || (data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -498,7 +506,7 @@ service cloud.firestore {
           'startDate', 'endDate', 'status', 'metrics', 'checklist',
           'highlights', 'blockers', 'learnings', 'decisions',
           'nextPriorities', 'rhythmNote', 'linkedFinanceMonth',
-          'completedAt', 'clientCreatedAt', 'clientUpdatedAt',
+          'completedAt', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
@@ -521,6 +529,7 @@ service cloud.firestore {
         && data.rhythmNote in ['', 'leve', 'equilibrado', 'intenso', 'disperso']
         && isOptString(data.linkedFinanceMonth, 10)
         && isOptString(data.completedAt, 40)
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -538,7 +547,7 @@ service cloud.firestore {
           'ownerUid', 'id', 'monthKey', 'status', 'sourceApp',
           'savingsRatePct', 'reserveProgressPct', 'incomeTotal', 'expenseTotal',
           'linkedObjectiveId', 'note', 'privacyLevel', 'importedVia',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
         && data.ownerUid == userId
@@ -555,6 +564,7 @@ service cloud.firestore {
         && data.note is string && data.note.size() <= 500
         && data.privacyLevel in ['restrito', 'pessoal']
         && data.importedVia in ['manual', 'json', 'csv']
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -573,7 +583,7 @@ service cloud.firestore {
           'ownerUid', 'id', 'title', 'summary', 'justification',
           'category', 'priority', 'epistemicType', 'status', 'origin',
           'sourceRecordIds', 'areaIds', 'projectId', 'suggestedRecordType',
-          'convertedRecordId', 'clientCreatedAt', 'clientUpdatedAt',
+          'convertedRecordId', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
@@ -593,6 +603,7 @@ service cloud.firestore {
         && isOptString(data.projectId, 128)
         && data.suggestedRecordType in ['tarefa', 'acao', 'ideia', 'nota', 'referencia', 'decisao', 'oportunidade']
         && isOptString(data.convertedRecordId, 128)
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -611,7 +622,7 @@ service cloud.firestore {
           'ownerUid', 'id', 'provider', 'externalId', 'title', 'subtitle',
           'url', 'mimeType', 'sizeBytes', 'eventStart', 'eventEnd', 'allDay',
           'etag', 'sender', 'receivedAt', 'extractedDates', 'recordId',
-          'projectId', 'lastSyncedAt', 'clientCreatedAt', 'clientUpdatedAt',
+          'projectId', 'lastSyncedAt', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ])
         && data.ownerUid == request.auth.uid
@@ -635,6 +646,7 @@ service cloud.firestore {
         && isOptString(data.recordId, 128)
         && isOptString(data.projectId, 128)
         && data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -857,7 +869,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerUid', 'coupleId', 'name', 'isShared', 'isDefault', 'sortOrder',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == categoryId
         && isValidId(data.id)
@@ -868,6 +880,7 @@ service cloud.firestore {
         && data.isShared is bool && data.isShared == expectShared
         && data.isDefault is bool
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -885,7 +898,7 @@ service cloud.firestore {
           'id', 'ownerUid', 'coupleId', 'name', 'normalizedName',
           'categoryId', 'categoryName', 'isShared', 'checked',
           'checkedByUid', 'checkedAt', 'addedByUid', 'addedByName',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == itemId
         && isValidId(data.id)
@@ -902,6 +915,7 @@ service cloud.firestore {
         && data.checkedAt is string && data.checkedAt.size() <= 40
         && isValidId(data.addedByUid)
         && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 120
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -917,7 +931,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerUid', 'coupleId', 'name', 'normalizedName',
           'categoryId', 'categoryName', 'isShared', 'usageCount', 'lastAddedAt',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == catalogId
         && isValidId(data.id)
@@ -931,6 +945,7 @@ service cloud.firestore {
         && data.isShared is bool && data.isShared == expectShared
         && data.usageCount is int && data.usageCount >= 1 && data.usageCount <= 1000000
         && data.lastAddedAt is string && data.lastAddedAt.size() >= 1 && data.lastAddedAt.size() <= 40
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -945,7 +960,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerUid', 'coupleId', 'name', 'isShared', 'isDefault',
-          'sortOrder', 'archived', 'clientCreatedAt', 'clientUpdatedAt',
+          'sortOrder', 'archived', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ])
         && data.id == listId
@@ -958,6 +973,7 @@ service cloud.firestore {
         && data.isDefault is bool
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000
         && data.archived is bool
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -975,7 +991,7 @@ service cloud.firestore {
           'id', 'listId', 'ownerUid', 'coupleId', 'name', 'normalizedName',
           'categoryId', 'categoryName', 'isShared', 'checked',
           'checkedByUid', 'checkedAt', 'addedByUid', 'addedByName',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == itemId
         && isValidId(data.id)
@@ -994,6 +1010,7 @@ service cloud.firestore {
         && data.checkedAt is string && data.checkedAt.size() <= 40
         && isValidId(data.addedByUid)
         && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 120
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -1226,8 +1243,8 @@ service cloud.firestore {
             'status', 'epistemicType', 'privacyLevel', 'isEncrypted', 'encryptedPayload',
             'tags', 'sourceUrl', 'sourceLabel', 'attachments', 'linkedRecordIds',
             'opportunityMeta', 'isFlexible', 'scheduledDate', 'scheduledTime',
-            'startDate', 'endDate', 'dueDate', 'isFavorite', 'order', 'deviceId', 'version', 'archivedAt',
-            'clientUpdatedAt', 'updatedAt'
+            'startDate', 'endDate', 'dueDate', 'isFavorite', 'order', 'deviceId', 'version',
+            'archivedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(recordId) && parentUserOwned(userId);
@@ -1251,7 +1268,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'description', 'icon', 'order', 'isFavorite', 'archived', 'clientUpdatedAt', 'updatedAt'
+            'name', 'description', 'icon', 'order', 'isFavorite', 'archived', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(areaId) && parentUserOwned(userId);
@@ -1303,7 +1320,7 @@ service cloud.firestore {
             'slug', 'name', 'purpose', 'areaIds', 'objectiveId', 'horizon', 'targetDate',
             'progressMode', 'manualProgress', 'indicatorLabel', 'order', 'mode', 'status',
             'nextAction', 'fronts', 'isFeatured', 'isFavorite', 'requiresEpistemicTag',
-            'clientUpdatedAt', 'updatedAt'
+            'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(projectId) && parentUserOwned(userId);
@@ -1355,7 +1372,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'description', 'areaId', 'cadence', 'targetPerWeek',
             'daysOfWeek', 'preferredPeriod', 'paused', 'archived', 'isFavorite', 'order',
-            'clientUpdatedAt', 'updatedAt'
+            'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(habitId) && parentUserOwned(userId);
@@ -1380,7 +1397,7 @@ service cloud.firestore {
           && incoming().date == existing().date
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'deletedAt', 'clientUpdatedAt', 'updatedAt'])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(logId) && parentUserOwned(userId);
       }
@@ -1405,7 +1422,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'keywords', 'enabled', 'suggestAreaId', 'suggestProjectId',
             'suggestFrontName', 'suggestRecordType', 'suggestEpistemicType',
-            'suggestTags', 'updatedAt'
+            'suggestTags', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(ruleId) && parentUserOwned(userId);
@@ -1434,7 +1451,7 @@ service cloud.firestore {
             'periodLabel', 'startDate', 'endDate', 'status', 'metrics',
             'checklist', 'highlights', 'blockers', 'learnings', 'decisions',
             'nextPriorities', 'rhythmNote', 'linkedFinanceMonth',
-            'completedAt', 'clientUpdatedAt', 'updatedAt'
+            'completedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(reviewId) && parentUserOwned(userId);
@@ -1461,7 +1478,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'sourceApp', 'savingsRatePct', 'reserveProgressPct',
             'incomeTotal', 'expenseTotal', 'linkedObjectiveId', 'note',
-            'privacyLevel', 'importedVia', 'clientUpdatedAt', 'updatedAt'
+            'privacyLevel', 'importedVia', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(snapId) && parentUserOwned(userId);
@@ -1488,7 +1505,7 @@ service cloud.firestore {
             'title', 'summary', 'justification', 'category', 'priority',
             'epistemicType', 'status', 'origin', 'sourceRecordIds', 'areaIds',
             'projectId', 'suggestedRecordType', 'convertedRecordId',
-            'clientUpdatedAt', 'updatedAt'
+            'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && parentUserOwned(userId);
@@ -1516,7 +1533,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'subtitle', 'url', 'mimeType', 'sizeBytes', 'eventStart',
             'eventEnd', 'allDay', 'etag', 'sender', 'receivedAt', 'extractedDates',
-            'recordId', 'projectId', 'lastSyncedAt', 'clientUpdatedAt', 'updatedAt'
+            'recordId', 'projectId', 'lastSyncedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(refId) && parentUserOwned(userId);
@@ -1696,7 +1713,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'sortOrder', 'clientUpdatedAt', 'updatedAt'
+            'name', 'sortOrder', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(categoryId) && parentUserOwned(userId);
@@ -1726,7 +1743,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'normalizedName', 'categoryId', 'categoryName',
-            'checked', 'checkedByUid', 'checkedAt', 'clientUpdatedAt', 'updatedAt'
+            'checked', 'checkedByUid', 'checkedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && parentUserOwned(userId);
@@ -1754,7 +1771,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'normalizedName', 'categoryId', 'categoryName',
-            'usageCount', 'lastAddedAt', 'clientUpdatedAt', 'updatedAt'
+            'usageCount', 'lastAddedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(catalogId) && parentUserOwned(userId);
@@ -1782,7 +1799,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'sortOrder', 'archived', 'clientUpdatedAt', 'updatedAt'
+            'name', 'sortOrder', 'archived', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(listId) && parentUserOwned(userId);
@@ -1813,7 +1830,7 @@ service cloud.firestore {
             && incoming().updatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'normalizedName', 'categoryId', 'categoryName',
-              'checked', 'checkedByUid', 'checkedAt', 'clientUpdatedAt', 'updatedAt'
+              'checked', 'checkedByUid', 'checkedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
             ])
             && parentUserOwned(userId);
           allow delete: if isVerifiedOwner(userId) && isValidId(listId) && isValidId(itemId) && parentUserOwned(userId);
@@ -1900,7 +1917,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'sortOrder', 'clientUpdatedAt', 'updatedAt'
+            'name', 'sortOrder', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(categoryId) && isCoupleMember(coupleId);
       }
@@ -1932,7 +1949,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'normalizedName', 'categoryId', 'categoryName',
-            'checked', 'checkedByUid', 'checkedAt', 'clientUpdatedAt', 'updatedAt'
+            'checked', 'checkedByUid', 'checkedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(itemId) && isCoupleMember(coupleId);
       }
@@ -1962,7 +1979,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'normalizedName', 'categoryId', 'categoryName',
-            'usageCount', 'lastAddedAt', 'clientUpdatedAt', 'updatedAt'
+            'usageCount', 'lastAddedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(catalogId) && isCoupleMember(coupleId);
       }
@@ -1992,7 +2009,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'sortOrder', 'archived', 'clientUpdatedAt', 'updatedAt'
+            'name', 'sortOrder', 'archived', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(listId) && isCoupleMember(coupleId);
 
@@ -2025,7 +2042,7 @@ service cloud.firestore {
             && incoming().updatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'normalizedName', 'categoryId', 'categoryName',
-              'checked', 'checkedByUid', 'checkedAt', 'clientUpdatedAt', 'updatedAt'
+              'checked', 'checkedByUid', 'checkedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
             ]);
           allow delete: if isVerified() && isValidId(coupleId) && isValidId(listId) && isValidId(itemId) && isCoupleMember(coupleId);
         }

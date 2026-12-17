@@ -986,7 +986,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const shareTransactionWithPartner = useCallback(
     async (txId: number, totalVal: number, myVal: number, partnerVal: number) => {
       if (!partnerLink) {
-        throw new Error('Vincule primeiro o e-mail/UID do Casal em Configurações.');
+        throw new Error('Vincule primeiro o e-mail/UID do Casal em Configurações → Acesso & Casal.');
       }
       const tx = txStateRef.current.find((r) => r.id === txId);
       if (!tx) return;

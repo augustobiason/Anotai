@@ -227,3 +227,116 @@ export function maskGeminiApiKey(key: string): string {
   if (clean.length <= 8) return '••••••••';
   return `${clean.slice(0, 4)}••••••${clean.slice(-4)}`;
 }
+
+export const GEMINI_MODEL_PRIORITY_STORAGE_PREFIX = 'anotai_gemini_model_priority_v1_';
+export const GEMINI_MODEL_PRIORITY_CHANGED_EVENT = 'anotai:gemini-model-priority-changed';
+
+export interface GeminiModelInfo {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export const GEMINI_MODEL_CATALOG: GeminiModelInfo[] = [
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen (Padrão)',
+    description: 'Modelo principal do Anotaí para triagem editorial, finanças e receitas.',
+  },
+  {
+    id: 'gemini-2.5-flash',
+    label: 'Gemini 2.5 Flash',
+    description: 'Respostas rápidas e equilibradas para assistente e extratos.',
+  },
+  {
+    id: 'gemini-2.5-pro',
+    label: 'Gemini 2.5 Pro',
+    description: 'Raciocínio aprofundado para revisões longas e conexões complexas.',
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    label: 'Gemini 2.5 Flash-Lite',
+    description: 'Alternativa leve de reserva para economia de cota.',
+  },
+];
+
+export const DEFAULT_GEMINI_MODEL_PRIORITY: string[] = GEMINI_MODEL_CATALOG.map((m) => m.id);
+
+function modelPriorityStorageName(uid?: string | null): string {
+  const resolvedUid = uid && uid.trim() ? uid.trim() : getActiveGeminiKeyUid();
+  return `${GEMINI_MODEL_PRIORITY_STORAGE_PREFIX}${resolvedUid}`;
+}
+
+export function normalizeGeminiModelPriority(raw: unknown): string[] {
+  const validSet = new Set(DEFAULT_GEMINI_MODEL_PRIORITY);
+  const input = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const id of input) {
+    if (validSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      normalized.push(id);
+    }
+  }
+  for (const fallbackId of DEFAULT_GEMINI_MODEL_PRIORITY) {
+    if (!seen.has(fallbackId)) {
+      seen.add(fallbackId);
+      normalized.push(fallbackId);
+    }
+  }
+  return normalized;
+}
+
+export function getGeminiModelPriority(
+  uid?: string | null,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
+): string[] {
+  const store = getSafeStorage(storage);
+  if (!store) return [...DEFAULT_GEMINI_MODEL_PRIORITY];
+  try {
+    const raw = store.getItem(modelPriorityStorageName(uid));
+    if (!raw) return [...DEFAULT_GEMINI_MODEL_PRIORITY];
+    return normalizeGeminiModelPriority(JSON.parse(raw));
+  } catch {
+    return [...DEFAULT_GEMINI_MODEL_PRIORITY];
+  }
+}
+
+export function saveGeminiModelPriority(
+  order: string[],
+  uid?: string | null,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
+): string[] {
+  const normalized = normalizeGeminiModelPriority(order);
+  const store = getSafeStorage(storage);
+  if (store) {
+    try {
+      store.setItem(modelPriorityStorageName(uid), JSON.stringify(normalized));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(GEMINI_MODEL_PRIORITY_CHANGED_EVENT));
+  }
+  return normalized;
+}
+
+export function resetGeminiModelPriority(
+  uid?: string | null,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
+): string[] {
+  const store = getSafeStorage(storage);
+  if (store) {
+    try {
+      store.removeItem(modelPriorityStorageName(uid));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(GEMINI_MODEL_PRIORITY_CHANGED_EVENT));
+  }
+  return [...DEFAULT_GEMINI_MODEL_PRIORITY];
+}
+

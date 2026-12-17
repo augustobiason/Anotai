@@ -338,7 +338,7 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onClose }) => {
               <Users size={14} className="shrink-0" />
               <span>
                 Para espelhar este gasto como Casal dividindo o valor para validação, vincule o
-                e-mail ou UID em <strong>Configurações → Geral e Conta</strong>.
+                e-mail ou UID em <strong>Configurações → Acesso & Casal</strong>.
               </span>
             </div>
           )}

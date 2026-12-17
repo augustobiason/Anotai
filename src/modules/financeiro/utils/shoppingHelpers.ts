@@ -201,6 +201,11 @@ export function mergeCategoriesWithDefaults(
   deletedCategoryIds: string[] = []
 ): ShoppingCategory[] {
   const deletedSet = new Set(deletedCategoryIds);
+  for (const cat of storedCategories) {
+    if (cat && cat.id && typeof cat.deletedAt === 'number') {
+      deletedSet.add(cat.id);
+    }
+  }
   const byId = new Map<string, ShoppingCategory>();
   const defaults = createDefaultShoppingCategories(uid, coupleId);
 
@@ -212,7 +217,7 @@ export function mergeCategoriesWithDefaults(
 
   for (const cat of storedCategories) {
     if (!cat || !cat.id || !cat.name) continue;
-    if (deletedSet.has(cat.id)) continue;
+    if (deletedSet.has(cat.id) || typeof cat.deletedAt === 'number') continue;
     const def = defaults.find((d) => d.id === cat.id);
     if (def) {
       const nextShared = typeof cat.isShared === 'boolean' ? cat.isShared : def.isShared;
@@ -267,7 +272,7 @@ export function buildSmartSuggestions({
   const normQuery = normalizeShoppingName(query);
 
   const candidates = catalog.filter((entry) => {
-    if (!entry.name || entry.usageCount <= 0) return false;
+    if (!entry.name || entry.usageCount <= 0 || typeof entry.deletedAt === 'number') return false;
     if (selectedCategoryId !== 'all' && entry.categoryId !== selectedCategoryId) {
       return false;
     }

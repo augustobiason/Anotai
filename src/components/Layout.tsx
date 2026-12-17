@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BookMarked,
   CalendarCheck2,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -181,12 +183,13 @@ export function Layout({ children }: LayoutProps) {
     openQuickCapture,
     openProjectWorkspace,
     openAreaDetail,
+    openSettingsTab,
     notify,
     toasts,
     dismissToast,
   } = useAnotai();
   const { firebaseConfigured, isTestMode, user, userProfile, isFinanceOnly } = useAuth();
-  const { syncing, syncError, lastSyncedAt, syncNow, signOutSafely } = useCloudSync();
+  const { syncing, syncError, syncReviewIssues, lastSyncedAt, syncNow, signOutSafely } = useCloudSync();
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [featuredEditorOpen, setFeaturedEditorOpen] = useState(false);
@@ -446,24 +449,54 @@ export function Layout({ children }: LayoutProps) {
         {toasts.length > 0 && (
           <div
             aria-live="polite"
-            className="pointer-events-none fixed bottom-6 right-4 z-30 flex flex-col gap-2 lg:right-6"
+            className="pointer-events-none fixed bottom-6 right-4 z-50 flex max-w-sm flex-col gap-2 lg:right-6"
           >
-            {toasts.map((toast) => (
-              <div
-                key={toast.id}
-                className="pointer-events-auto flex items-center gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--foreground)]"
-              >
-                <span>{toast.text}</span>
-                <button
-                  type="button"
-                  onClick={() => dismissToast(toast.id)}
-                  aria-label="Dispensar aviso"
-                  className="text-[var(--muted)] hover:text-[var(--foreground)]"
+            {toasts.map((toast) => {
+              const isAlert = toast.tone === 'alert';
+              const isOk = toast.tone === 'ok';
+              return (
+                <div
+                  key={toast.id}
+                  className={`pointer-events-auto flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-sm ${
+                    isAlert
+                      ? 'border-[var(--status-warn)]/45 bg-[var(--surface)] text-[var(--foreground)]'
+                      : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--foreground)]'
+                  }`}
                 >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
+                  {isAlert && (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]" strokeWidth={1.9} />
+                  )}
+                  {isOk && (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" strokeWidth={1.9} />
+                  )}
+                  {toast.onClick ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toast.onClick?.();
+                        dismissToast(toast.id);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left hover:underline"
+                    >
+                      <span className="min-w-0 flex-1">{toast.text}</span>
+                      <span className="shrink-0 font-semibold text-[var(--accent)]">
+                        {toast.actionLabel || 'Revisar'}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="min-w-0 flex-1">{toast.text}</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => dismissToast(toast.id)}
+                    aria-label="Dispensar aviso"
+                    className="shrink-0 text-[var(--muted)] hover:text-[var(--foreground)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -516,6 +549,18 @@ export function Layout({ children }: LayoutProps) {
         title: 'Sincronizando alterações com a nuvem...',
         disabled,
         onClick,
+      };
+    }
+    if (syncReviewIssues.length > 0 || pendingConflictsCount > 0) {
+      const totalIssues = syncReviewIssues.length + pendingConflictsCount;
+      return {
+        visible: showSyncIndicator,
+        state: 'error',
+        label: `${totalIssues} para revisar`,
+        shortLabel: 'Revisar',
+        title: 'Há conflitos ou itens isolados aguardando revisão na sincronização.',
+        disabled: false,
+        onClick: () => openSettingsTab('dados'),
       };
     }
     if (syncError) {
@@ -1457,24 +1502,54 @@ export function Layout({ children }: LayoutProps) {
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="pointer-events-none fixed bottom-20 right-4 z-30 flex flex-col gap-2 lg:bottom-6 lg:right-6"
+          className="pointer-events-none fixed bottom-20 right-4 z-50 flex max-w-sm flex-col gap-2 lg:bottom-6 lg:right-6"
         >
-          {toasts.map((toast) => (
-            <div
-              key={toast.id}
-              className="pointer-events-auto flex items-center gap-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-2.5 text-xs font-medium text-[var(--foreground)]"
-            >
-              <span>{toast.text}</span>
-              <button
-                type="button"
-                onClick={() => dismissToast(toast.id)}
-                aria-label="Dispensar aviso"
-                className="text-[var(--muted)] hover:text-[var(--foreground)]"
+          {toasts.map((toast) => {
+            const isAlert = toast.tone === 'alert';
+            const isOk = toast.tone === 'ok';
+            return (
+              <div
+                key={toast.id}
+                className={`pointer-events-auto flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs font-medium shadow-sm ${
+                  isAlert
+                    ? 'border-[var(--status-warn)]/45 bg-[var(--surface)] text-[var(--foreground)]'
+                    : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--foreground)]'
+                }`}
               >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
+                {isAlert && (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]" strokeWidth={1.9} />
+                )}
+                {isOk && (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" strokeWidth={1.9} />
+                )}
+                {toast.onClick ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toast.onClick?.();
+                      dismissToast(toast.id);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left hover:underline"
+                  >
+                    <span className="min-w-0 flex-1">{toast.text}</span>
+                    <span className="shrink-0 font-semibold text-[var(--accent)]">
+                      {toast.actionLabel || 'Revisar'}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="min-w-0 flex-1">{toast.text}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => dismissToast(toast.id)}
+                  aria-label="Dispensar aviso"
+                  className="shrink-0 text-[var(--muted)] hover:text-[var(--foreground)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

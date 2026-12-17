@@ -47,7 +47,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/financeiro/comparativo': 'Comparativo mensal',
   '/financeiro/insights': 'Insights e assinaturas',
   '/financeiro/ia': 'Assistente de IA',
-  '/financeiro/configuracoes': 'Configurações',
+  '/financeiro/configuracoes': 'Ajustes do Financeiro',
 };
 
 const PARTNER_TOP_BAR_LABELS: Partial<
@@ -293,7 +293,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             >
               <span className="flex items-center gap-2.5">
                 <Settings size={16} />
-                <span>Configurações</span>
+                <span>Ajustes do Financeiro</span>
               </span>
             </NavLink>
 
@@ -657,7 +657,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
                 }
               >
                 <Settings size={16} />
-                <span>Configurações</span>
+                <span>Ajustes do Financeiro</span>
               </NavLink>
             </div>
 

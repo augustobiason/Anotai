@@ -269,7 +269,7 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
           {items.length === 0 ? (
             <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-6 text-center text-xs text-[var(--muted)]">
               Nenhum cartão com dia de fechamento/vencimento ou assinatura fixa identificada ainda.
-              Configure os dias em <strong>Configurações → Bancos</strong> ou marque contas no{' '}
+              Configure os dias em <strong>Ajustes do Financeiro → Bancos / Contas</strong> ou marque contas no{' '}
               <strong>Radar de Assinaturas</strong>.
             </div>
           ) : (

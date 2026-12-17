@@ -452,6 +452,7 @@ export function serializeRecordForCloud(ownerUid: string, rec: KnowledgeRecord) 
     deviceId: clampStr(rec.deviceId, 128),
     version: clampInt(rec.version, 1, 100000, 1),
     archivedAt: clampOptStr(rec.archivedAt, 40),
+    deletedAt: clampOptNum(rec.deletedAt, 0, 9_999_999_999_999),
     clientCreatedAt: clampStr(rec.createdAt, 40),
     clientUpdatedAt: clampStr(rec.updatedAt, 40),
   };
@@ -496,6 +497,7 @@ export function deserializeRecordFromCloud(raw: Record<string, unknown>): Knowle
     deviceId: typeof raw.deviceId === 'string' && raw.deviceId ? raw.deviceId : undefined,
     version: typeof raw.version === 'number' ? raw.version : 1,
     archivedAt: typeof raw.archivedAt === 'string' ? raw.archivedAt : null,
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
@@ -515,6 +517,7 @@ export function serializeAreaForCloud(ownerUid: string, area: LifeArea) {
       order: clampInt(area.order, 0, 1000, 0),
       isFavorite: Boolean(area.isFavorite),
       archived: Boolean(area.archived),
+      deletedAt: clampOptNum(area.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(area.createdAt, 40),
       clientUpdatedAt: clampStr(area.updatedAt, 40),
     },
@@ -530,6 +533,7 @@ export function deserializeAreaFromCloud(raw: Record<string, unknown>): LifeArea
     order: typeof raw.order === 'number' ? raw.order : 0,
     isFavorite: Boolean(raw.isFavorite),
     archived: Boolean(raw.archived),
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
@@ -624,6 +628,7 @@ export function serializeProjectForCloud(ownerUid: string, proj: Project) {
       isFeatured: starred,
       isFavorite: starred,
       requiresEpistemicTag: Boolean(proj.requiresEpistemicTag),
+      deletedAt: clampOptNum(proj.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(proj.createdAt, 40),
       clientUpdatedAt: clampStr(proj.updatedAt, 40),
     },
@@ -663,6 +668,7 @@ export function deserializeProjectFromCloud(raw: Record<string, unknown>): Proje
     isFeatured: starred,
     isFavorite: starred,
     requiresEpistemicTag: Boolean(raw.requiresEpistemicTag),
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
@@ -740,6 +746,7 @@ export function serializeHabitForCloud(ownerUid: string, h: Habit) {
       archived: Boolean(h.archived),
       isFavorite: Boolean(h.isFavorite),
       order: clampOptNum(h.order, 0, 1_000_000),
+      deletedAt: clampOptNum(h.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(h.createdAt, 40),
       clientUpdatedAt: clampStr(h.updatedAt, 40),
     },
@@ -772,6 +779,7 @@ export function deserializeHabitFromCloud(raw: Record<string, unknown>): Habit {
     archived: Boolean(raw.archived),
     isFavorite: Boolean(raw.isFavorite),
     order: typeof raw.order === 'number' ? raw.order : null,
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
@@ -788,7 +796,9 @@ export function serializeHabitLogForCloud(ownerUid: string, log: HabitLog) {
       habitId: toFirestoreSafeId(log.habitId, 'hab'),
       date: clampYmd(log.date, createdYmd),
       note: clampStr(log.note, 500),
+      deletedAt: clampOptNum(log.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(log.createdAt, 40),
+      clientUpdatedAt: clampStr(log.updatedAt ?? log.createdAt, 40),
     },
   };
 }
@@ -799,7 +809,12 @@ export function deserializeHabitLogFromCloud(raw: Record<string, unknown>): Habi
     habitId: String(raw.habitId ?? ''),
     date: String(raw.date ?? ''),
     note: typeof raw.note === 'string' && raw.note ? raw.note : undefined,
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
+    updatedAt:
+      typeof raw.clientUpdatedAt === 'string' && raw.clientUpdatedAt
+        ? raw.clientUpdatedAt
+        : undefined,
   };
 }
 
@@ -819,7 +834,9 @@ export function serializeRuleForCloud(ownerUid: string, rule: AutoRule) {
       suggestRecordType: clampOptStr(rule.suggestRecordType, 30),
       suggestEpistemicType: clampOptStr(rule.suggestEpistemicType, 30),
       suggestTags: clampStrList(rule.suggestTags, 20, 40),
+      deletedAt: clampOptNum(rule.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(rule.createdAt, 40),
+      clientUpdatedAt: clampStr(rule.updatedAt ?? rule.createdAt, 40),
     },
   };
 }
@@ -839,7 +856,12 @@ export function deserializeRuleFromCloud(raw: Record<string, unknown>): AutoRule
         : null,
     suggestEpistemicType: (raw.suggestEpistemicType as AutoRule['suggestEpistemicType']) ?? null,
     suggestTags: Array.isArray(raw.suggestTags) ? raw.suggestTags.map(String) : [],
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
+    updatedAt:
+      typeof raw.clientUpdatedAt === 'string' && raw.clientUpdatedAt
+        ? raw.clientUpdatedAt
+        : undefined,
   };
 }
 
@@ -887,6 +909,7 @@ export function serializeReviewForCloud(ownerUid: string, rev: PeriodicReview) {
       rhythmNote,
       linkedFinanceMonth: clampOptStr(rev.linkedFinanceMonth, 10),
       completedAt: clampOptStr(rev.completedAt, 40),
+      deletedAt: clampOptNum(rev.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(rev.createdAt, 40),
       clientUpdatedAt: clampStr(rev.updatedAt, 40),
     },
@@ -914,6 +937,7 @@ export function deserializeReviewFromCloud(raw: Record<string, unknown>): Period
     rhythmNote: (raw.rhythmNote as PeriodicReview['rhythmNote']) ?? '',
     linkedFinanceMonth: typeof raw.linkedFinanceMonth === 'string' ? raw.linkedFinanceMonth : null,
     completedAt: typeof raw.completedAt === 'string' ? raw.completedAt : null,
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
@@ -941,6 +965,7 @@ export function serializeFinanceSnapshotForCloud(ownerUid: string, snap: Monthly
       note: clampStr(snap.note, 500),
       privacyLevel: snap.privacyLevel === 'pessoal' ? ('pessoal' as const) : ('restrito' as const),
       importedVia,
+      deletedAt: clampOptNum(snap.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(snap.createdAt, 40),
       clientUpdatedAt: clampStr(snap.updatedAt, 40),
     },
@@ -964,6 +989,7 @@ export function deserializeFinanceSnapshotFromCloud(
     note: String(raw.note ?? ''),
     privacyLevel: raw.privacyLevel === 'pessoal' ? 'pessoal' : 'restrito',
     importedVia: (raw.importedVia as MonthlyFinanceSnapshot['importedVia']) ?? 'manual',
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
@@ -1011,6 +1037,7 @@ export function serializeRadarItemForCloud(ownerUid: string, item: RadarItem) {
       projectId: clampOptStr(item.projectId, 128),
       suggestedRecordType,
       convertedRecordId: clampOptStr(item.convertedRecordId, 128),
+      deletedAt: clampOptNum(item.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(item.createdAt, 40),
       clientUpdatedAt: clampStr(item.updatedAt, 40),
     },
@@ -1036,6 +1063,7 @@ export function deserializeRadarItemFromCloud(raw: Record<string, unknown>): Rad
       return norm === 'entrada' ? 'nota' : norm;
     })(),
     convertedRecordId: typeof raw.convertedRecordId === 'string' ? raw.convertedRecordId : null,
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };
@@ -1070,6 +1098,7 @@ export function serializeExternalRefForCloud(ownerUid: string, ref: ExternalRef)
       recordId: clampOptStr(ref.recordId, 128),
       projectId: clampOptStr(ref.projectId, 128),
       lastSyncedAt: clampStr(ref.lastSyncedAt, 40),
+      deletedAt: clampOptNum(ref.deletedAt, 0, 9_999_999_999_999),
       clientCreatedAt: clampStr(ref.createdAt, 40),
       clientUpdatedAt: clampStr(ref.updatedAt, 40),
     },
@@ -1098,6 +1127,7 @@ export function deserializeExternalRefFromCloud(raw: Record<string, unknown>): E
     recordId: typeof raw.recordId === 'string' ? raw.recordId : null,
     projectId: typeof raw.projectId === 'string' ? raw.projectId : null,
     lastSyncedAt: String(raw.lastSyncedAt ?? new Date().toISOString()),
+    deletedAt: typeof raw.deletedAt === 'number' && Number.isFinite(raw.deletedAt) ? raw.deletedAt : null,
     createdAt: String(raw.clientCreatedAt ?? new Date().toISOString()),
     updatedAt: String(raw.clientUpdatedAt ?? new Date().toISOString()),
   };

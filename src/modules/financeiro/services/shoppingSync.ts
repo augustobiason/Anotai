@@ -1,6 +1,5 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -55,6 +54,9 @@ function canUseShoppingFirestore(
   return true;
 }
 
+const parseDeletedAt = (raw: unknown): number | null =>
+  typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+
 function mapListDoc(
   docId: string,
   data: Record<string, unknown>,
@@ -73,6 +75,7 @@ function mapListDoc(
     archived: Boolean(data.archived),
     clientCreatedAt: String(data.clientCreatedAt || new Date().toISOString()),
     clientUpdatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
+    deletedAt: parseDeletedAt(data.deletedAt),
   };
 }
 
@@ -93,6 +96,7 @@ function mapCategoryDoc(
     sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 100,
     clientCreatedAt: String(data.clientCreatedAt || new Date().toISOString()),
     clientUpdatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
+    deletedAt: parseDeletedAt(data.deletedAt),
   };
 }
 
@@ -128,6 +132,7 @@ function mapItemDoc(
     addedByName: cleanDisplayShoppingName(String(data.addedByName || 'Usuário')).slice(0, 120),
     clientCreatedAt: String(data.clientCreatedAt || new Date().toISOString()),
     clientUpdatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
+    deletedAt: parseDeletedAt(data.deletedAt),
   };
 }
 
@@ -153,6 +158,7 @@ function mapCatalogDoc(
     lastAddedAt: String(data.lastAddedAt || new Date().toISOString()),
     clientCreatedAt: String(data.clientCreatedAt || new Date().toISOString()),
     clientUpdatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
+    deletedAt: parseDeletedAt(data.deletedAt),
   };
 }
 
@@ -677,6 +683,7 @@ export async function upsertShoppingListCloud(
   if (list.isShared && !coupleId) return;
   const ref = listRef(uid, list.id, list.isShared, coupleId);
   const path = listDocPath(uid, list.id, list.isShared, coupleId);
+  const deletedAt = typeof list.deletedAt === 'number' ? list.deletedAt : null;
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -689,6 +696,7 @@ export async function upsertShoppingListCloud(
         isDefault: Boolean(list.isDefault),
         sortOrder: Math.max(0, Math.min(1000, Math.round(list.sortOrder))),
         archived: Boolean(list.archived),
+        deletedAt,
         clientCreatedAt: list.clientCreatedAt.slice(0, 40),
         clientUpdatedAt: list.clientUpdatedAt.slice(0, 40),
         createdAt: serverTimestamp(),
@@ -699,6 +707,7 @@ export async function upsertShoppingListCloud(
         name: cleanDisplayShoppingName(list.name).slice(0, 80),
         sortOrder: Math.max(0, Math.min(1000, Math.round(list.sortOrder))),
         archived: Boolean(list.archived),
+        deletedAt,
         clientUpdatedAt: list.clientUpdatedAt.slice(0, 40),
         updatedAt: serverTimestamp(),
       });
@@ -713,7 +722,8 @@ export async function deleteShoppingListCloud(
   coupleId: string,
   listId: string,
   isShared: boolean,
-  isTestMode: boolean
+  isTestMode: boolean,
+  deletedAt = Date.now()
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
   if (isShared && !coupleId) return;
@@ -722,18 +732,30 @@ export async function deleteShoppingListCloud(
     ? collection(db, 'shared_finances', coupleId, 'shopping_lists', listId, 'items')
     : collection(db, 'users', uid, 'shopping_lists', listId, 'items');
   const ref = listRef(uid, listId, isShared, coupleId);
+  const deletedIso = new Date(deletedAt).toISOString();
   try {
     const snap = await getDocs(query(itemsCol, limit(SHOPPING_QUERY_LIMIT)));
     for (let i = 0; i < snap.docs.length; i += 350) {
       const batch = writeBatch(db);
       for (const d of snap.docs.slice(i, i + 350)) {
-        batch.delete(d.ref);
+        batch.update(d.ref, {
+          deletedAt,
+          clientUpdatedAt: deletedIso,
+          updatedAt: serverTimestamp(),
+        });
       }
       await batch.commit();
     }
-    await deleteDoc(ref);
+    const listSnap = await getDoc(ref);
+    if (listSnap.exists()) {
+      await updateDoc(ref, {
+        deletedAt,
+        clientUpdatedAt: deletedIso,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
@@ -747,6 +769,7 @@ export async function upsertShoppingCategoryCloud(
   if (category.isShared && !coupleId) return;
   const ref = categoryRef(uid, category, coupleId);
   const path = categoryDocPath(uid, category.id, category.isShared, coupleId);
+  const deletedAt = typeof category.deletedAt === 'number' ? category.deletedAt : null;
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -758,6 +781,7 @@ export async function upsertShoppingCategoryCloud(
         isShared: category.isShared,
         isDefault: Boolean(category.isDefault),
         sortOrder: Math.max(0, Math.min(1000, Math.round(category.sortOrder))),
+        deletedAt,
         clientCreatedAt: category.clientCreatedAt.slice(0, 40),
         clientUpdatedAt: category.clientUpdatedAt.slice(0, 40),
         createdAt: serverTimestamp(),
@@ -767,6 +791,7 @@ export async function upsertShoppingCategoryCloud(
       await updateDoc(ref, {
         name: cleanDisplayShoppingName(category.name).slice(0, 80),
         sortOrder: Math.max(0, Math.min(1000, Math.round(category.sortOrder))),
+        deletedAt,
         clientUpdatedAt: category.clientUpdatedAt.slice(0, 40),
         updatedAt: serverTimestamp(),
       });
@@ -781,7 +806,9 @@ export async function deleteShoppingCategoryCloud(
   coupleId: string,
   categoryId: string,
   isShared: boolean,
-  isTestMode: boolean
+  isTestMode: boolean,
+  deletedAt = Date.now(),
+  fallbackCategory?: ShoppingCategory
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
   if (isShared && !coupleId) return;
@@ -789,11 +816,58 @@ export async function deleteShoppingCategoryCloud(
   const ref = isShared
     ? doc(db, 'shared_finances', coupleId, 'shopping_categories', categoryId)
     : doc(db, 'users', uid, 'shopping_categories', categoryId);
+  const deletedIso = new Date(deletedAt).toISOString();
   try {
-    await deleteDoc(ref);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        deletedAt,
+        clientUpdatedAt: deletedIso,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (fallbackCategory) {
+      await upsertShoppingCategoryCloud(
+        uid,
+        coupleId,
+        {
+          ...fallbackCategory,
+          coupleId: isShared ? coupleId : '',
+          deletedAt,
+          clientUpdatedAt: deletedIso,
+        },
+        isTestMode
+      );
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+function buildShoppingItemCreatePayload(
+  uid: string,
+  coupleId: string,
+  item: ShoppingItem
+): Record<string, unknown> {
+  return {
+    id: item.id,
+    ownerUid: uid,
+    coupleId: item.isShared ? coupleId : '',
+    name: cleanDisplayShoppingName(item.name).slice(0, 160),
+    normalizedName: normalizeShoppingName(item.name).slice(0, 160),
+    categoryId: item.categoryId,
+    categoryName: cleanDisplayShoppingName(item.categoryName).slice(0, 80),
+    isShared: item.isShared,
+    checked: Boolean(item.checked),
+    checkedByUid: item.checked ? String(item.checkedByUid || uid).slice(0, 128) : '',
+    checkedAt: item.checked ? String(item.checkedAt || new Date().toISOString()).slice(0, 40) : '',
+    addedByUid: uid,
+    addedByName: cleanDisplayShoppingName(item.addedByName || 'Usuário').slice(0, 120),
+    deletedAt: typeof item.deletedAt === 'number' ? item.deletedAt : null,
+    clientCreatedAt: item.clientCreatedAt.slice(0, 40),
+    clientUpdatedAt: item.clientUpdatedAt.slice(0, 40),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
 }
 
 export async function upsertShoppingItemCloud(
@@ -807,28 +881,11 @@ export async function upsertShoppingItemCloud(
   const listId = resolveItemListId(item);
   const ref = itemRef(uid, item, coupleId);
   const path = itemDocPath(uid, listId, item.id, item.isShared, coupleId);
+  const deletedAt = typeof item.deletedAt === 'number' ? item.deletedAt : null;
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
-      await setDoc(ref, {
-        id: item.id,
-        ownerUid: uid,
-        coupleId: item.isShared ? coupleId : '',
-        name: cleanDisplayShoppingName(item.name).slice(0, 160),
-        normalizedName: normalizeShoppingName(item.name).slice(0, 160),
-        categoryId: item.categoryId,
-        categoryName: cleanDisplayShoppingName(item.categoryName).slice(0, 80),
-        isShared: item.isShared,
-        checked: Boolean(item.checked),
-        checkedByUid: item.checked ? String(item.checkedByUid || uid).slice(0, 128) : '',
-        checkedAt: item.checked ? String(item.checkedAt || new Date().toISOString()).slice(0, 40) : '',
-        addedByUid: uid,
-        addedByName: cleanDisplayShoppingName(item.addedByName || 'Usuário').slice(0, 120),
-        clientCreatedAt: item.clientCreatedAt.slice(0, 40),
-        clientUpdatedAt: item.clientUpdatedAt.slice(0, 40),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(ref, buildShoppingItemCreatePayload(uid, coupleId, item));
     } else {
       await updateDoc(ref, {
         name: cleanDisplayShoppingName(item.name).slice(0, 160),
@@ -838,16 +895,10 @@ export async function upsertShoppingItemCloud(
         checked: Boolean(item.checked),
         checkedByUid: item.checked ? String(item.checkedByUid || uid).slice(0, 128) : '',
         checkedAt: item.checked ? String(item.checkedAt || new Date().toISOString()).slice(0, 40) : '',
+        deletedAt,
         clientUpdatedAt: item.clientUpdatedAt.slice(0, 40),
         updatedAt: serverTimestamp(),
       });
-    }
-    // Remove legacy nested list doc if migrating from an older shopping_lists/*/items item
-    if (listId) {
-      const legacyNestedRef = item.isShared
-        ? doc(db, 'shared_finances', coupleId, 'shopping_lists', listId, 'items', item.id)
-        : doc(db, 'users', uid, 'shopping_lists', listId, 'items', item.id);
-      await deleteDoc(legacyNestedRef).catch(() => {});
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -860,7 +911,9 @@ export async function deleteShoppingItemCloud(
   itemId: string,
   listId: string,
   isShared: boolean,
-  isTestMode: boolean
+  isTestMode: boolean,
+  deletedAt = Date.now(),
+  fallbackItem?: ShoppingItem
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
   if (isShared && !coupleId) return;
@@ -872,43 +925,114 @@ export async function deleteShoppingItemCloud(
   const nestedRef = isShared
     ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', itemId)
     : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', itemId);
+  const deletedIso = new Date(deletedAt).toISOString();
   try {
-    await deleteDoc(flatRef);
-    await deleteDoc(nestedRef).catch(() => {});
+    const flatSnap = await getDoc(flatRef);
+    if (flatSnap.exists()) {
+      await updateDoc(flatRef, {
+        deletedAt,
+        clientUpdatedAt: deletedIso,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (fallbackItem) {
+      await setDoc(
+        flatRef,
+        buildShoppingItemCreatePayload(uid, coupleId, {
+          ...fallbackItem,
+          isShared,
+          coupleId: isShared ? coupleId : '',
+          deletedAt,
+          clientUpdatedAt: deletedIso,
+        })
+      );
+    }
+    const nestedSnap = await getDoc(nestedRef).catch(() => null);
+    if (nestedSnap && nestedSnap.exists()) {
+      await updateDoc(nestedRef, {
+        deletedAt,
+        clientUpdatedAt: deletedIso,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
 export async function deleteShoppingItemsBatchCloud(
   uid: string,
   coupleId: string,
-  items: Array<{ id: string; listId: string; isShared: boolean }>,
+  items: Array<{
+    id: string;
+    listId: string;
+    isShared: boolean;
+    deletedAt?: number;
+    item?: ShoppingItem;
+  }>,
   isTestMode: boolean
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true) || items.length === 0) return;
   const targets = items.filter((item) => !item.isShared || Boolean(coupleId));
   if (targets.length === 0) return;
 
-  for (let i = 0; i < targets.length; i += 175) {
-    const chunk = targets.slice(i, i + 175);
+  for (let i = 0; i < targets.length; i += 120) {
+    const chunk = targets.slice(i, i + 120);
+    const snapPairs = await Promise.all(
+      chunk.map(async (entry) => {
+        const resolvedListId =
+          entry.listId || (entry.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
+        const flatRef = entry.isShared
+          ? doc(db, 'shared_finances', coupleId, 'shopping_items', entry.id)
+          : doc(db, 'users', uid, 'shopping_items', entry.id);
+        const nestedRef = entry.isShared
+          ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', entry.id)
+          : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', entry.id);
+        const [flatSnap, nestedSnap] = await Promise.all([
+          getDoc(flatRef).catch(() => null),
+          getDoc(nestedRef).catch(() => null),
+        ]);
+        return { entry, flatRef, nestedRef, flatSnap, nestedSnap };
+      })
+    );
+
     const batch = writeBatch(db);
-    for (const item of chunk) {
-      const resolvedListId =
-        item.listId || (item.isShared ? DEFAULT_SHARED_LIST_ID : DEFAULT_PRIVATE_LIST_ID);
-      const flatRef = item.isShared
-        ? doc(db, 'shared_finances', coupleId, 'shopping_items', item.id)
-        : doc(db, 'users', uid, 'shopping_items', item.id);
-      batch.delete(flatRef);
-      const nestedRef = item.isShared
-        ? doc(db, 'shared_finances', coupleId, 'shopping_lists', resolvedListId, 'items', item.id)
-        : doc(db, 'users', uid, 'shopping_lists', resolvedListId, 'items', item.id);
-      batch.delete(nestedRef);
+    let hasOps = false;
+    for (const { entry, flatRef, nestedRef, flatSnap, nestedSnap } of snapPairs) {
+      const ts = typeof entry.deletedAt === 'number' ? entry.deletedAt : Date.now();
+      const iso = new Date(ts).toISOString();
+      if (flatSnap && flatSnap.exists()) {
+        batch.update(flatRef, {
+          deletedAt: ts,
+          clientUpdatedAt: iso,
+          updatedAt: serverTimestamp(),
+        });
+        hasOps = true;
+      } else if (entry.item) {
+        batch.set(
+          flatRef,
+          buildShoppingItemCreatePayload(uid, coupleId, {
+            ...entry.item,
+            coupleId: entry.isShared ? coupleId : '',
+            deletedAt: ts,
+            clientUpdatedAt: iso,
+          })
+        );
+        hasOps = true;
+      }
+      if (nestedSnap && nestedSnap.exists()) {
+        batch.update(nestedRef, {
+          deletedAt: ts,
+          clientUpdatedAt: iso,
+          updatedAt: serverTimestamp(),
+        });
+        hasOps = true;
+      }
     }
+    if (!hasOps) continue;
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, 'shopping_items_batch');
+      handleFirestoreError(err, OperationType.WRITE, 'shopping_items_batch');
     }
   }
 }
@@ -923,6 +1047,7 @@ export async function upsertShoppingCatalogCloud(
   if (entry.isShared && !coupleId) return;
   const ref = catalogRef(uid, entry, coupleId);
   const path = catalogDocPath(uid, entry.id, entry.isShared, coupleId);
+  const deletedAt = typeof entry.deletedAt === 'number' ? entry.deletedAt : null;
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -937,6 +1062,7 @@ export async function upsertShoppingCatalogCloud(
         isShared: entry.isShared,
         usageCount: Math.max(1, Math.min(1000000, Math.round(entry.usageCount))),
         lastAddedAt: entry.lastAddedAt.slice(0, 40),
+        deletedAt,
         clientCreatedAt: entry.clientCreatedAt.slice(0, 40),
         clientUpdatedAt: entry.clientUpdatedAt.slice(0, 40),
         createdAt: serverTimestamp(),
@@ -952,6 +1078,7 @@ export async function upsertShoppingCatalogCloud(
         categoryName: cleanDisplayShoppingName(entry.categoryName).slice(0, 80),
         usageCount: Math.max(1, Math.min(1000000, nextCount)),
         lastAddedAt: entry.lastAddedAt.slice(0, 40),
+        deletedAt,
         clientUpdatedAt: entry.clientUpdatedAt.slice(0, 40),
         updatedAt: serverTimestamp(),
       });
@@ -966,7 +1093,9 @@ export async function deleteShoppingCatalogCloud(
   coupleId: string,
   catalogId: string,
   isShared: boolean,
-  isTestMode: boolean
+  isTestMode: boolean,
+  deletedAt = Date.now(),
+  fallbackEntry?: ShoppingCatalogEntry
 ): Promise<void> {
   if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
   if (isShared && !coupleId) return;
@@ -974,9 +1103,29 @@ export async function deleteShoppingCatalogCloud(
   const ref = isShared
     ? doc(db, 'shared_finances', coupleId, 'shopping_catalog', catalogId)
     : doc(db, 'users', uid, 'shopping_catalog', catalogId);
+  const deletedIso = new Date(deletedAt).toISOString();
   try {
-    await deleteDoc(ref);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        deletedAt,
+        clientUpdatedAt: deletedIso,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (fallbackEntry) {
+      await upsertShoppingCatalogCloud(
+        uid,
+        coupleId,
+        {
+          ...fallbackEntry,
+          coupleId: isShared ? coupleId : '',
+          deletedAt,
+          clientUpdatedAt: deletedIso,
+        },
+        isTestMode
+      );
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }

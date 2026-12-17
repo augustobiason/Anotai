@@ -12,8 +12,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useAnotai } from '../../../../context/AnotaiContext';
 import { useAuth } from '../../../../context/AuthContext';
-import { SANDBOX_TEST_UID, toAppPath } from '../../../../utils/rbac';
+import { SANDBOX_TEST_UID } from '../../../../utils/rbac';
 import { useShoppingList } from '../../hooks/useShoppingList';
 import {
   DEFAULT_CATEGORY_ID,
@@ -29,6 +30,7 @@ interface ShoppingListViewProps {
 
 export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) => {
   const { user, isTestMode } = useAuth();
+  const { openSettingsTab } = useAnotai();
   const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const {
     ready,
@@ -1149,11 +1151,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
             {!hasCoupleSpace && (
               <button
                 type="button"
-                onClick={() => {
-                  const target = toAppPath('/financeiro/configuracoes?tab=geral');
-                  window.history.pushState({}, '', target);
-                  window.dispatchEvent(new PopStateEvent('popstate'));
-                }}
+                onClick={() => openSettingsTab('acesso')}
                 className="inline-block font-semibold text-[var(--accent)] hover:underline"
               >
                 Vincular casal

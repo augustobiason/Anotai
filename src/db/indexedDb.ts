@@ -824,13 +824,12 @@ export const localRepo = {
     }
   },
 
-  async saveArea(area: LifeArea, queueItem: SyncQueueItem): Promise<void> {
+  async saveArea(area: LifeArea, queueItem?: SyncQueueItem): Promise<void> {
     try {
       const db = await getDb();
-      await Promise.all([
-        putOneInStore(db, 'areas', area),
-        putOneInStore(db, 'sync_queue', queueItem),
-      ]);
+      const tasks: Promise<void>[] = [putOneInStore(db, 'areas', area)];
+      if (queueItem) tasks.push(putOneInStore(db, 'sync_queue', queueItem));
+      await Promise.all(tasks);
     } catch {
       // Fallback gracefully when storage is restricted
     }
@@ -1041,13 +1040,12 @@ export const localRepo = {
     }
   },
 
-  async saveRule(rule: AutoRule, queueItem: SyncQueueItem): Promise<void> {
+  async saveRule(rule: AutoRule, queueItem?: SyncQueueItem): Promise<void> {
     try {
       const db = await getDb();
-      await Promise.all([
-        putOneInStore(db, 'rules', rule),
-        putOneInStore(db, 'sync_queue', queueItem),
-      ]);
+      const tasks: Promise<void>[] = [putOneInStore(db, 'rules', rule)];
+      if (queueItem) tasks.push(putOneInStore(db, 'sync_queue', queueItem));
+      await Promise.all(tasks);
     } catch {
       // ignore
     }

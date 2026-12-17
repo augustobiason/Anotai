@@ -174,10 +174,34 @@ export class ShoppingIdbStore {
     const safeDeletedLists = Array.isArray(deletedListIds) ? deletedListIds : [];
     const safeDeletedCats = Array.isArray(deletedCategoryIds) ? deletedCategoryIds : [];
 
-    const normalizedItems = (rawItems || []).map(normalizeLegacyShoppingItem);
+    const sanitizeScopeRow = <T extends { isShared: boolean; ownerUid?: string; coupleId?: string }>(
+      rows: T[]
+    ): T[] => {
+      const kept: T[] = [];
+      for (const row of rows) {
+        if (!row) continue;
+        if (!row.isShared) {
+          if (row.ownerUid && row.ownerUid !== this.effectiveUid) {
+            continue;
+          }
+          kept.push({ ...row, ownerUid: this.effectiveUid, coupleId: '' });
+        } else {
+          if (cachedCoupleId && row.coupleId && row.coupleId !== cachedCoupleId) {
+            continue;
+          }
+          kept.push(row);
+        }
+      }
+      return kept;
+    };
+
+    const scopedLists = sanitizeScopeRow(rawLists || []);
+    const scopedCats = sanitizeScopeRow(rawCats || []);
+    const scopedItems = sanitizeScopeRow((rawItems || []).map(normalizeLegacyShoppingItem));
+    const scopedCatalog = sanitizeScopeRow(rawCatalog || []);
 
     // Persist any legacy items that were normalized with a default listId
-    const migratedItems = normalizedItems.filter((item, idx) => item !== (rawItems || [])[idx]);
+    const migratedItems = scopedItems.filter((item, idx) => item !== (rawItems || [])[idx]);
     if (migratedItems.length > 0) {
       const txMigrate = db.transaction([STORE_ITEMS], 'readwrite');
       const store = txMigrate.objectStore(STORE_ITEMS);
@@ -189,19 +213,19 @@ export class ShoppingIdbStore {
 
     return {
       lists: mergeListsWithDefaults(
-        rawLists || [],
+        scopedLists,
         this.effectiveUid,
         cachedCoupleId,
         safeDeletedLists
       ),
       categories: mergeCategoriesWithDefaults(
-        rawCats || [],
+        scopedCats,
         this.effectiveUid,
         cachedCoupleId,
         safeDeletedCats
       ),
-      items: normalizedItems,
-      catalog: rawCatalog || [],
+      items: scopedItems,
+      catalog: scopedCatalog,
       pendingOps: Array.isArray(pendingOps) ? pendingOps : [],
       deletedListIds: safeDeletedLists,
       deletedCategoryIds: safeDeletedCats,
@@ -383,6 +407,33 @@ export class ShoppingIdbStore {
     const db = await this.ensureDb();
     const tx = db.transaction([STORE_META], 'readwrite');
     tx.objectStore(STORE_META).put({ key: META_DELETED_CATS_KEY, value: ids });
+    await txDone(tx);
+  }
+
+  async purgeMismatchedSharedScope(activeCoupleId: string): Promise<void> {
+    const db = await this.ensureDb();
+    const tx = db.transaction(
+      [STORE_LISTS, STORE_CATS, STORE_ITEMS, STORE_CATALOG],
+      'readwrite'
+    );
+    const stores = [
+      tx.objectStore(STORE_LISTS),
+      tx.objectStore(STORE_CATS),
+      tx.objectStore(STORE_ITEMS),
+      tx.objectStore(STORE_CATALOG),
+    ];
+    await Promise.all(
+      stores.map(async (store) => {
+        const rows = await reqPromise<Array<{ id: string; isShared?: boolean; coupleId?: string }>>(
+          store.getAll()
+        );
+        for (const row of rows) {
+          if (row?.isShared && (!activeCoupleId || row.coupleId !== activeCoupleId)) {
+            store.delete(row.id);
+          }
+        }
+      })
+    );
     await txDone(tx);
   }
 

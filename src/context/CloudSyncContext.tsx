@@ -15,7 +15,7 @@ import {
   pushConfigMainDashboard,
   pushConfigMainVaultAndGemini,
 } from '../services/firestoreSync';
-import type { DashboardBlockConfig } from '../types/anotai';
+import type { AnotaiBackupPayload, DashboardBlockConfig, SyncQueueItem } from '../types/anotai';
 import { compareIsoTimestamps } from '../utils/conflicts';
 import { isSandboxSessionActive } from '../utils/rbac';
 
@@ -43,6 +43,53 @@ function readLastSynced(uid: string | null): string | null {
   }
 }
 
+function formatSyncTimeHHMM(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return 'agora';
+  }
+}
+
+function resolveEntityMeta(
+  entityId: string,
+  payload: AnotaiBackupPayload,
+  queue: SyncQueueItem[]
+): { entityType: SyncQueueItem['entityType']; label: string } {
+  const rec = payload.records?.find((r) => r.id === entityId);
+  if (rec) return { entityType: 'record', label: rec.title || 'Registro' };
+  const proj = payload.projects?.find((p) => p.id === entityId);
+  if (proj) return { entityType: 'project', label: proj.name || 'Projeto' };
+  const hab = payload.habits?.find((h) => h.id === entityId);
+  if (hab) return { entityType: 'habit', label: hab.name || 'Hábito' };
+  const area = payload.areas?.find((a) => a.id === entityId);
+  if (area) return { entityType: 'area', label: area.name || 'Área' };
+  const rule = payload.rules?.find((r) => r.id === entityId);
+  if (rule) return { entityType: 'rule', label: rule.name || 'Regra' };
+  const rad = payload.radarItems?.find((r) => r.id === entityId);
+  if (rad) return { entityType: 'radar_item', label: rad.title || 'Item do Radar' };
+  const rev = payload.reviews?.find((r) => r.id === entityId);
+  if (rev) return { entityType: 'review', label: `Revisão (${rev.periodKey})` };
+  const qItem = queue.find((q) => q.entityId === entityId);
+  if (qItem) {
+    return { entityType: qItem.entityType, label: qItem.summary || `${qItem.entityType} (${entityId})` };
+  }
+  return { entityType: 'record', label: entityId };
+}
+
+export interface SyncReviewIssue {
+  id: string;
+  entityType: SyncQueueItem['entityType'];
+  entityId: string;
+  label: string;
+  kind: 'conflict' | 'error';
+  message: string;
+  detectedAt: string;
+}
+
 export interface CloudSyncSummary {
   syncedAt: string;
   pulledRecordsAdded: number;
@@ -55,6 +102,7 @@ export interface CloudSyncSummary {
   skippedConflictedDocs: number;
   skippedUnencryptedSensitive: number;
   strippedAttachmentBlobs: number;
+  failedItemsCount: number;
 }
 
 interface CloudSyncContextValue {
@@ -62,10 +110,16 @@ interface CloudSyncContextValue {
   lastSyncedAt: string | null;
   lastSyncSummary: CloudSyncSummary | null;
   syncError: string;
+  syncReviewIssues: SyncReviewIssue[];
+  dismissSyncReviewIssue: (id: string) => void;
+  retrySyncIssues: () => Promise<CloudSyncSummary | null>;
   autoSyncEnabled: boolean;
   setAutoSyncEnabled: (enabled: boolean) => void;
   unencryptedSensitiveCount: number;
-  syncNow: (options?: { silent?: boolean }) => Promise<CloudSyncSummary | null>;
+  syncNow: (options?: {
+    silent?: boolean;
+    source?: 'initial' | 'auto' | 'manual';
+  }) => Promise<CloudSyncSummary | null>;
   signOutSafely: () => Promise<void>;
 }
 
@@ -94,6 +148,8 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     isOnline,
     records,
     conflicts,
+    setActiveConflictId,
+    openSettingsTab,
     vaultMetadata,
     vaultConfigured,
     isVaultUnlocked,
@@ -121,6 +177,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
   );
   const [lastSyncSummary, setLastSyncSummary] = useState<CloudSyncSummary | null>(null);
   const [syncError, setSyncError] = useState('');
+  const [syncReviewIssues, setSyncReviewIssues] = useState<SyncReviewIssue[]>([]);
   const [autoSyncEnabled, setAutoSyncState] = useState<boolean>(() => readAutoSyncPref());
   const [financeOnlyInitDoneUid, setFinanceOnlyInitDoneUid] = useState<string | null>(null);
 
@@ -134,6 +191,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     setLastSyncedAt(readLastSynced(user?.uid ?? null));
     setSyncError('');
     setLastSyncSummary(null);
+    setSyncReviewIssues([]);
     lastPushedDashAtRef.current = null;
     if (!user) {
       initialSyncedUidRef.current = null;
@@ -141,6 +199,10 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       setFinanceOnlyInitDoneUid(null);
     }
   }, [user?.uid]);
+
+  const dismissSyncReviewIssue = useCallback((id: string) => {
+    setSyncReviewIssues((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   const setAutoSyncEnabled = useCallback((enabled: boolean) => {
     setAutoSyncState(enabled);
@@ -156,8 +218,12 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
   ).length;
 
   const syncNow = useCallback(
-    async (options?: { silent?: boolean }): Promise<CloudSyncSummary | null> => {
-      const silent = Boolean(options?.silent);
+    async (options?: {
+      silent?: boolean;
+      source?: 'initial' | 'auto' | 'manual';
+    }): Promise<CloudSyncSummary | null> => {
+      const source = options?.source ?? (options?.silent ? 'auto' : 'manual');
+      const silent = options?.silent ?? source === 'auto';
       if (isTestMode || isSandboxSessionActive()) {
         if (!silent) {
           notify('Sincronização com a nuvem fica desativada no Modo de Teste.', 'neutral');
@@ -182,7 +248,12 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       if (!user.emailVerified) {
         const msg = 'Confirme a verificação do e-mail da sua conta Google antes de sincronizar.';
         setSyncError(msg);
-        if (!silent) notify(msg, 'alert');
+        if (!silent) {
+          notify(msg, 'alert', {
+            actionLabel: 'Revisar',
+            onClick: () => openSettingsTab('dados'),
+          });
+        }
         return null;
       }
       if (isLoading || syncInFlightRef.current) {
@@ -232,8 +303,11 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
             encryptedGeminiKey: pull.encryptedGeminiKey,
           });
 
-        // 2. Build sealed local payload (sensitive records ALWAYS stay AES-256-GCM ciphertext)
-        const rawLocalPayload = await buildBackupPayload({ includeDecryptedSensitive: false });
+        // 2. Build sealed local payload WITH tombstones so deletions propagate reliably
+        const rawLocalPayload = await buildBackupPayload({
+          includeDecryptedSensitive: false,
+          includeTombstones: true,
+        });
         let localPayload =
           vaultMetadataToPush &&
           (!rawLocalPayload.vaultMetadata ||
@@ -244,7 +318,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
           localPayload = { ...localPayload, dashboardConfig: resolvedDashboardConfig };
         }
 
-        // 3. Push diffed newer/new items and pending deletions to Firestore (NEVER overwriting conflicted records/entities)
+        // 3. Push diffed newer/new items and pending deletions (isolating failing/conflicted docs)
         const pendingDeletes = syncQueue
           .filter((q) => q.operation === 'delete')
           .map((q) => ({ entityType: q.entityType, entityId: q.entityId }));
@@ -268,10 +342,43 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
         });
         lastPushedDashAtRef.current = dashboardConfigUpdatedAt ?? push.syncedAt;
 
-        // 4. Clear synced local queue items while keeping unresolved conflicts for safety
-        const keepQueueIds = new Set<string>([...blockedRecordIds, ...blockedEntityIds]);
+        // 4. Build non-blocking review issues for entity conflicts and isolated push errors
+        const failedEntityIds = new Set<string>(push.failedItems.map((f) => f.entityId));
+        const nextIssues: SyncReviewIssue[] = [];
+        for (const blockedId of blockedEntityIds) {
+          const meta = resolveEntityMeta(blockedId, localPayload, syncQueue);
+          nextIssues.push({
+            id: `conflict_${blockedId}`,
+            entityType: meta.entityType,
+            entityId: blockedId,
+            label: meta.label,
+            kind: 'conflict',
+            message:
+              'Editado recentemente em outro dispositivo antes deste sync. Mantido na fila de revisão para não sobrescrever.',
+            detectedAt: push.syncedAt,
+          });
+        }
+        for (const failed of push.failedItems) {
+          nextIssues.push({
+            id: `error_${failed.docId}`,
+            entityType: failed.entityType,
+            entityId: failed.entityId,
+            label: failed.label,
+            kind: 'error',
+            message: failed.message,
+            detectedAt: push.syncedAt,
+          });
+        }
+        setSyncReviewIssues(nextIssues);
+
+        // 5. Clear synced local queue items silently while preserving conflicted/failed items
+        const keepQueueIds = new Set<string>([
+          ...blockedRecordIds,
+          ...blockedEntityIds,
+          ...failedEntityIds,
+        ]);
         if (syncQueueCount > 0) {
-          await clearSyncQueue(keepQueueIds);
+          await clearSyncQueue(keepQueueIds, { silent: true });
         }
 
         try {
@@ -292,34 +399,65 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
           skippedConflictedDocs: push.skippedConflictedDocs,
           skippedUnencryptedSensitive: push.skippedUnencryptedSensitive,
           strippedAttachmentBlobs: push.strippedAttachmentBlobs,
+          failedItemsCount: push.failedItems.length,
         };
         setLastSyncedAt(push.syncedAt);
         setLastSyncSummary(summary);
         lastErrorAtRef.current = 0;
 
-        if (!silent) {
-          if (conflictCount > 0 || blockedEntityIds.size > 0) {
-            const totalConf = Math.max(conflictCount, blockedEntityIds.size);
+        const timeLabel = formatSyncTimeHHMM(push.syncedAt);
+        const totalSent = push.uploadedDocs + push.updatedDocs + push.deletedDocs;
+        const totalRecv = pulledRecordsAdded + pulledRecordsUpdated + pulledOtherAdded;
+        const existingPendingConflict = conflicts.find((c) => c.status === 'pendente');
+        const hasNewOrPendingConflicts =
+          conflictCount > 0 || blockedEntityIds.size > 0 || Boolean(existingPendingConflict);
+        const hasFailedItems = push.failedItems.length > 0;
+
+        if (hasNewOrPendingConflicts || hasFailedItems) {
+          const totalIssues =
+            Math.max(conflictCount, existingPendingConflict ? 1 : 0) +
+            blockedEntityIds.size +
+            push.failedItems.length;
+          const prefix =
+            totalSent > 0
+              ? `Sincronizado às ${timeLabel} (${totalSent} enviado(s))`
+              : `Sincronizado às ${timeLabel}`;
+          const issueText = hasFailedItems && !hasNewOrPendingConflicts
+            ? `${push.failedItems.length} item(ns) falhou(aram) e foi(ram) isolado(s)`
+            : `${Math.max(1, totalIssues)} conflito(s)/pendência(s) aguardando revisão`;
+          notify(`${prefix} · ${issueText}.`, 'alert', {
+            actionLabel: 'Revisar',
+            durationMs: 9000,
+            onClick: () => {
+              openSettingsTab('dados');
+              if (existingPendingConflict) {
+                setActiveConflictId(existingPendingConflict.id);
+              }
+            },
+          });
+        } else if (!silent) {
+          if (push.skippedUnencryptedSensitive > 0) {
             notify(
-              `Sincronizado com ${totalConf} conflito(s) preservado(s) sem sobrescrita — revise em Configurações.`,
-              'alert'
+              `Sincronizado às ${timeLabel} · ${push.skippedUnencryptedSensitive} item(ns) sensível(is) permaneceu(ram) local até ativar o cofre.`,
+              'ok'
             );
-          } else if (push.skippedUnencryptedSensitive > 0) {
+          } else if (totalSent > 0 && totalRecv > 0) {
             notify(
-              `Sincronização concluída. ${push.skippedUnencryptedSensitive} item(ns) sensível(is) permaneceu(ram) apenas local até ativar o cofre.`,
+              `Sincronizado às ${timeLabel} · ${totalSent} enviado(s) e ${totalRecv} recebido(s).`,
+              'ok'
+            );
+          } else if (totalSent > 0) {
+            notify(
+              `Sincronizado às ${timeLabel} · ${totalSent} ${totalSent === 1 ? 'registro enviado' : 'registros enviados'}.`,
+              'ok'
+            );
+          } else if (totalRecv > 0) {
+            notify(
+              `Sincronizado às ${timeLabel} · ${totalRecv} ${totalRecv === 1 ? 'registro recebido' : 'registros recebidos'}.`,
               'ok'
             );
           } else {
-            const totalSent = push.uploadedDocs + push.updatedDocs + push.deletedDocs;
-            const totalRecv = pulledRecordsAdded + pulledRecordsUpdated + pulledOtherAdded;
-            if (totalSent === 0 && totalRecv === 0) {
-              notify('Tudo já está atualizado com a nuvem.', 'ok');
-            } else {
-              notify(
-                `Sincronizado (${totalSent} enviado(s), ${totalRecv} recebido(s)).`,
-                'ok'
-              );
-            }
+            notify(`Sincronizado às ${timeLabel} · Tudo atualizado.`, 'ok');
           }
         }
 
@@ -328,8 +466,12 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
         lastErrorAtRef.current = Date.now();
         const msg = friendlySyncError(err);
         setSyncError(msg);
-        if (!silent) {
-          notify(msg, 'alert');
+        if (!silent || source === 'initial') {
+          notify(msg, 'alert', {
+            actionLabel: 'Revisar',
+            durationMs: 8000,
+            onClick: () => openSettingsTab('dados'),
+          });
         }
         return null;
       } finally {
@@ -344,6 +486,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       buildBackupPayload,
       clearSyncQueue,
       conflicts,
+      dashboardConfigUpdatedAt,
       deviceId,
       deviceLabel,
       isLoading,
@@ -352,7 +495,9 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       lastSyncedAt,
       mergeBackupPayload,
       notify,
+      openSettingsTab,
       profileReady,
+      setActiveConflictId,
       syncQueue,
       syncQueueCount,
       user,
@@ -360,14 +505,19 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  // Initial sync once per authenticated admin session (disabled in Sandbox Test Mode)
+  const retrySyncIssues = useCallback(
+    () => syncNow({ silent: false, source: 'manual' }),
+    [syncNow]
+  );
+
+  // Initial sync once per authenticated admin session (with discrete popup notification)
   useEffect(() => {
     if (isTestMode || isSandboxSessionActive()) return;
     if (!authReady || !profileReady || !user || userProfile?.role !== 'admin' || !isOnline || isLoading || !autoSyncEnabled) return;
     if (initialSyncedUidRef.current === user.uid) return;
     initialSyncedUidRef.current = user.uid;
     const timer = window.setTimeout(() => {
-      void syncNow({ silent: true });
+      void syncNow({ silent: false, source: 'initial' });
     }, 600);
     return () => window.clearTimeout(timer);
   }, [authReady, autoSyncEnabled, isLoading, isOnline, isTestMode, profileReady, syncNow, user, userProfile?.role]);
@@ -381,7 +531,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     if (Date.now() - lastErrorAtRef.current < 60_000) return;
 
     const timer = window.setTimeout(() => {
-      void syncNow({ silent: true });
+      void syncNow({ silent: true, source: 'auto' });
     }, 4000);
     return () => window.clearTimeout(timer);
   }, [authReady, autoSyncEnabled, isLoading, isOnline, isTestMode, profileReady, syncNow, syncQueueCount, user, userProfile?.role]);
@@ -546,7 +696,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
             syncQueue.filter((q) => q.entityType !== 'vault').map((q) => q.entityId)
           );
           keepOtherIds.add('__vault_synced__');
-          await clearSyncQueue(keepOtherIds);
+          await clearSyncQueue(keepOtherIds, { silent: true });
         })
         .catch(() => {
           // Will retry on next change or reconnect
@@ -593,6 +743,9 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
         lastSyncedAt,
         lastSyncSummary,
         syncError,
+        syncReviewIssues,
+        dismissSyncReviewIssue,
+        retrySyncIssues,
         autoSyncEnabled,
         setAutoSyncEnabled,
         unencryptedSensitiveCount,

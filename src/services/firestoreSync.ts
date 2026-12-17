@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -58,25 +59,31 @@ import {
   serializeWorkspaceConfigForCloud,
   toFirestoreSafeId,
 } from '../utils/cloudSync';
-import { compareIsoTimestamps } from '../utils/conflicts';
+import { parseTimestampMs } from '../utils/conflicts';
 import { isSandboxSessionActive, SANDBOX_TEST_UID } from '../utils/rbac';
 
 const QUERY_LIMIT = 500;
 const BATCH_CHUNK_SIZE = 320;
 
+export interface RemoteDocMeta {
+  stamp: string;
+  effMs: number;
+  deletedAt: number | null;
+}
+
 export interface RemoteUpdatedIndex {
-  records: Map<string, string>;
-  areas: Map<string, string>;
-  objectives: Map<string, string>;
-  projects: Map<string, string>;
-  milestones: Map<string, string>;
-  habits: Map<string, string>;
-  habitLogs: Map<string, string>;
-  rules: Map<string, string>;
-  reviews: Map<string, string>;
-  financeSnapshots: Map<string, string>;
-  radarItems: Map<string, string>;
-  externalRefs: Map<string, string>;
+  records: Map<string, RemoteDocMeta>;
+  areas: Map<string, RemoteDocMeta>;
+  objectives: Map<string, RemoteDocMeta>;
+  projects: Map<string, RemoteDocMeta>;
+  milestones: Map<string, RemoteDocMeta>;
+  habits: Map<string, RemoteDocMeta>;
+  habitLogs: Map<string, RemoteDocMeta>;
+  rules: Map<string, RemoteDocMeta>;
+  reviews: Map<string, RemoteDocMeta>;
+  financeSnapshots: Map<string, RemoteDocMeta>;
+  radarItems: Map<string, RemoteDocMeta>;
+  externalRefs: Map<string, RemoteDocMeta>;
   versions: Set<string>;
 }
 
@@ -91,6 +98,15 @@ export interface PullCloudResult {
   remoteIndex: RemoteUpdatedIndex;
 }
 
+export interface PushFailedItem {
+  entityType: SyncQueueItem['entityType'];
+  entityId: string;
+  docId: string;
+  subName: string;
+  label: string;
+  message: string;
+}
+
 export interface PushCloudSummary {
   uploadedDocs: number;
   updatedDocs: number;
@@ -99,6 +115,7 @@ export interface PushCloudSummary {
   skippedConflictedDocs: number;
   skippedUnencryptedSensitive: number;
   strippedAttachmentBlobs: number;
+  failedItems: PushFailedItem[];
   syncedAt: string;
 }
 
@@ -134,6 +151,35 @@ const SYNC_ENTITY_TO_SUBCOLLECTION: Partial<
     remoteIndexKey: 'financeSnapshots',
   },
 };
+
+const SUBCOLLECTION_TO_ENTITY_TYPE: Record<string, SyncQueueItem['entityType']> = {
+  records: 'record',
+  areas: 'area',
+  objectives: 'objective',
+  projects: 'project',
+  milestones: 'milestone',
+  habits: 'habit',
+  habitLogs: 'habit_log',
+  rules: 'rule',
+  externalRefs: 'external_ref',
+  radarItems: 'radar_item',
+  reviews: 'review',
+  financeSnapshots: 'finance_snapshot',
+  versions: 'record',
+};
+
+const SOFT_DELETE_SUBCOLLECTIONS = new Set<string>([
+  'records',
+  'areas',
+  'projects',
+  'habits',
+  'habitLogs',
+  'rules',
+  'externalRefs',
+  'radarItems',
+  'reviews',
+  'financeSnapshots',
+]);
 
 function emptyRemoteIndex(): RemoteUpdatedIndex {
   return {
@@ -249,20 +295,26 @@ export async function pullCloudWorkspace(uid: string): Promise<PullCloudResult> 
   ]);
 
   const idx = emptyRemoteIndex();
-  const stamp = (d: DocumentData) => String(d.clientUpdatedAt ?? d.clientCreatedAt ?? '');
+  const toMeta = (d: DocumentData): RemoteDocMeta => {
+    const stamp = String(d.clientUpdatedAt ?? d.clientCreatedAt ?? '');
+    const deletedAt =
+      typeof d.deletedAt === 'number' && Number.isFinite(d.deletedAt) ? d.deletedAt : null;
+    const effMs = Math.max(parseTimestampMs(stamp), deletedAt ?? 0);
+    return { stamp, effMs, deletedAt };
+  };
 
-  recordsRaw.forEach((d) => idx.records.set(d.id, stamp(d.data)));
-  areasRaw.forEach((d) => idx.areas.set(d.id, stamp(d.data)));
-  objectivesRaw.forEach((d) => idx.objectives.set(d.id, stamp(d.data)));
-  projectsRaw.forEach((d) => idx.projects.set(d.id, stamp(d.data)));
-  milestonesRaw.forEach((d) => idx.milestones.set(d.id, stamp(d.data)));
-  habitsRaw.forEach((d) => idx.habits.set(d.id, stamp(d.data)));
-  habitLogsRaw.forEach((d) => idx.habitLogs.set(d.id, stamp(d.data)));
-  rulesRaw.forEach((d) => idx.rules.set(d.id, stamp(d.data)));
-  reviewsRaw.forEach((d) => idx.reviews.set(d.id, stamp(d.data)));
-  financeRaw.forEach((d) => idx.financeSnapshots.set(d.id, stamp(d.data)));
-  radarRaw.forEach((d) => idx.radarItems.set(d.id, stamp(d.data)));
-  extRefsRaw.forEach((d) => idx.externalRefs.set(d.id, stamp(d.data)));
+  recordsRaw.forEach((d) => idx.records.set(d.id, toMeta(d.data)));
+  areasRaw.forEach((d) => idx.areas.set(d.id, toMeta(d.data)));
+  objectivesRaw.forEach((d) => idx.objectives.set(d.id, toMeta(d.data)));
+  projectsRaw.forEach((d) => idx.projects.set(d.id, toMeta(d.data)));
+  milestonesRaw.forEach((d) => idx.milestones.set(d.id, toMeta(d.data)));
+  habitsRaw.forEach((d) => idx.habits.set(d.id, toMeta(d.data)));
+  habitLogsRaw.forEach((d) => idx.habitLogs.set(d.id, toMeta(d.data)));
+  rulesRaw.forEach((d) => idx.rules.set(d.id, toMeta(d.data)));
+  reviewsRaw.forEach((d) => idx.reviews.set(d.id, toMeta(d.data)));
+  financeRaw.forEach((d) => idx.financeSnapshots.set(d.id, toMeta(d.data)));
+  radarRaw.forEach((d) => idx.radarItems.set(d.id, toMeta(d.data)));
+  extRefsRaw.forEach((d) => idx.externalRefs.set(d.id, toMeta(d.data)));
   versionsRaw.forEach((d) => idx.versions.add(d.id));
 
   const payload: AnotaiBackupPayload = {
@@ -327,6 +379,9 @@ interface PendingOp {
   path: string;
   subName: string;
   docId: string;
+  entityType: SyncQueueItem['entityType'];
+  rawId: string;
+  label: string;
   data?: Record<string, unknown>;
 }
 
@@ -388,6 +443,7 @@ export async function pushCloudWorkspace(params: {
       skippedConflictedDocs: 0,
       skippedUnencryptedSensitive: 0,
       strippedAttachmentBlobs: 0,
+      failedItems: [],
       syncedAt,
     };
   }
@@ -524,6 +580,7 @@ export async function pushCloudWorkspace(params: {
   let strippedAttachmentBlobs = 0;
 
   const pendingDeleteKeys = new Set<string>();
+  const deleteTsMs = Date.now();
   for (const del of pendingDeletes) {
     const mapping = SYNC_ENTITY_TO_SUBCOLLECTION[del.entityType];
     if (!mapping) continue;
@@ -537,14 +594,38 @@ export async function pushCloudWorkspace(params: {
     const key = `${mapping.subName}:${safeDocId}`;
     if (pendingDeleteKeys.has(key)) continue;
     pendingDeleteKeys.add(key);
-    if (remoteIndex[mapping.remoteIndexKey].has(safeDocId)) {
-      ops.push({
-        mode: 'delete',
-        path: `users/${uid}/${mapping.subName}/${safeDocId}`,
-        subName: mapping.subName,
-        docId: safeDocId,
-      });
-      deletedDocs += 1;
+    const remoteMeta = remoteIndex[mapping.remoteIndexKey].get(safeDocId);
+    if (remoteMeta) {
+      if (SOFT_DELETE_SUBCOLLECTIONS.has(mapping.subName)) {
+        if (!remoteMeta.deletedAt) {
+          ops.push({
+            mode: 'update',
+            path: `users/${uid}/${mapping.subName}/${safeDocId}`,
+            subName: mapping.subName,
+            docId: safeDocId,
+            entityType: del.entityType,
+            rawId: del.entityId,
+            label: `${del.entityType} (${del.entityId})`,
+            data: {
+              deletedAt: deleteTsMs,
+              clientUpdatedAt: syncedAt,
+              updatedAt: serverTimestamp(),
+            },
+          });
+          deletedDocs += 1;
+        }
+      } else {
+        ops.push({
+          mode: 'delete',
+          path: `users/${uid}/${mapping.subName}/${safeDocId}`,
+          subName: mapping.subName,
+          docId: safeDocId,
+          entityType: del.entityType,
+          rawId: del.entityId,
+          label: `${del.entityType} (${del.entityId})`,
+        });
+        deletedDocs += 1;
+      }
     }
   }
 
@@ -552,7 +633,7 @@ export async function pushCloudWorkspace(params: {
     subName: string,
     docId: string,
     docData: Record<string, unknown>,
-    stampMap: Map<string, string>,
+    stampMap: Map<string, RemoteDocMeta>,
     immutableKeys: string[],
     rawId?: string
   ) => {
@@ -560,7 +641,8 @@ export async function pushCloudWorkspace(params: {
       return;
     }
     const isBlocked =
-      (subName === 'records' && (blockedRecordIds?.has(docId) || (rawId ? blockedRecordIds?.has(rawId) : false))) ||
+      (subName === 'records' &&
+        (blockedRecordIds?.has(docId) || (rawId ? blockedRecordIds?.has(rawId) : false))) ||
       blockedEntityIds?.has(docId) ||
       (rawId ? blockedEntityIds?.has(rawId) : false);
 
@@ -569,14 +651,32 @@ export async function pushCloudWorkspace(params: {
       return;
     }
 
+    const entityType = SUBCOLLECTION_TO_ENTITY_TYPE[subName] ?? 'record';
+    const resolvedRawId = rawId ?? docId;
+    const rawLabel =
+      typeof docData.title === 'string' && docData.title.trim()
+        ? docData.title.trim()
+        : typeof docData.name === 'string' && docData.name.trim()
+          ? docData.name.trim()
+          : resolvedRawId;
+
     const localStamp = String(docData.clientUpdatedAt ?? docData.clientCreatedAt ?? '');
-    const remoteStamp = stampMap.get(docId);
-    if (remoteStamp === undefined) {
+    const localDeletedAt =
+      typeof docData.deletedAt === 'number' && Number.isFinite(docData.deletedAt)
+        ? docData.deletedAt
+        : null;
+    const localEffMs = Math.max(parseTimestampMs(localStamp), localDeletedAt ?? 0);
+    const remoteMeta = stampMap.get(docId);
+
+    if (remoteMeta === undefined) {
       ops.push({
         mode: 'create',
         path: `users/${uid}/${subName}/${docId}`,
         subName,
         docId,
+        entityType,
+        rawId: resolvedRawId,
+        label: rawLabel,
         data: {
           ...docData,
           createdAt: serverTimestamp(),
@@ -584,18 +684,28 @@ export async function pushCloudWorkspace(params: {
         },
       });
       uploadedDocs += 1;
-    } else if (compareIsoTimestamps(localStamp, remoteStamp) > 0) {
+    } else if (
+      localEffMs > remoteMeta.effMs ||
+      (Boolean(localDeletedAt) && !remoteMeta.deletedAt && localEffMs >= remoteMeta.effMs)
+    ) {
       ops.push({
         mode: 'update',
         path: `users/${uid}/${subName}/${docId}`,
         subName,
         docId,
+        entityType,
+        rawId: resolvedRawId,
+        label: rawLabel,
         data: {
           ...omitImmutableKeys(docData, immutableKeys),
           updatedAt: serverTimestamp(),
         },
       });
-      updatedDocs += 1;
+      if (localDeletedAt && !remoteMeta.deletedAt) {
+        deletedDocs += 1;
+      } else {
+        updatedDocs += 1;
+      }
     } else {
       skippedUnchangedDocs += 1;
     }
@@ -727,6 +837,9 @@ export async function pushCloudWorkspace(params: {
       path: `users/${uid}/versions/${docId}`,
       subName: 'versions',
       docId,
+      entityType: 'record',
+      rawId: ver.recordId,
+      label: `Versão (${ver.id})`,
       data: {
         ...docData,
         createdAt: serverTimestamp(),
@@ -736,7 +849,22 @@ export async function pushCloudWorkspace(params: {
     uploadedDocs += 1;
   }
 
-  // Commit in chunks within Firestore's 500-op writeBatch ceiling
+  // Commit in chunks within Firestore's 500-op writeBatch ceiling.
+  // If a batch fails for non-network reasons, isolate the failing document(s)
+  // so the remainder of the sync queue keeps flowing uninterrupted.
+  const failedItems: PushFailedItem[] = [];
+  const decrementCountForFailedOp = (op: PendingOp) => {
+    if (op.mode === 'delete') {
+      deletedDocs = Math.max(0, deletedDocs - 1);
+    } else if (op.mode === 'create') {
+      uploadedDocs = Math.max(0, uploadedDocs - 1);
+    } else if (typeof op.data?.deletedAt === 'number') {
+      deletedDocs = Math.max(0, deletedDocs - 1);
+    } else {
+      updatedDocs = Math.max(0, updatedDocs - 1);
+    }
+  };
+
   for (let i = 0; i < ops.length; i += BATCH_CHUNK_SIZE) {
     const chunk = ops.slice(i, i + BATCH_CHUNK_SIZE);
     const batch = writeBatch(db);
@@ -752,12 +880,50 @@ export async function pushCloudWorkspace(params: {
     }
     try {
       await batch.commit();
-    } catch (error) {
-      handleFirestoreError(
-        error,
-        OperationType.WRITE,
-        chunk[0]?.path ?? `users/${uid}`
-      );
+    } catch (batchErr) {
+      const batchCode =
+        typeof batchErr === 'object' && batchErr !== null && 'code' in batchErr
+          ? String((batchErr as { code?: unknown }).code ?? '')
+          : '';
+      if (batchCode === 'unavailable' || batchCode === 'deadline-exceeded') {
+        handleFirestoreError(
+          batchErr,
+          OperationType.WRITE,
+          chunk[0]?.path ?? `users/${uid}`
+        );
+      }
+      for (const op of chunk) {
+        const ref = doc(db, 'users', uid, op.subName, op.docId);
+        try {
+          if (op.mode === 'delete') {
+            await deleteDoc(ref);
+          } else if (op.mode === 'create' && op.data) {
+            await setDoc(ref, op.data);
+          } else if (op.data) {
+            await updateDoc(ref, op.data);
+          }
+        } catch (opErr) {
+          const opCode =
+            typeof opErr === 'object' && opErr !== null && 'code' in opErr
+              ? String((opErr as { code?: unknown }).code ?? '')
+              : '';
+          if (opCode === 'unavailable' || opCode === 'deadline-exceeded') {
+            handleFirestoreError(opErr, OperationType.WRITE, op.path);
+          }
+          decrementCountForFailedOp(op);
+          const msg = opErr instanceof Error ? opErr.message : String(opErr);
+          failedItems.push({
+            entityType: op.entityType,
+            entityId: op.rawId,
+            docId: op.docId,
+            subName: op.subName,
+            label: op.label,
+            message: msg.includes('permission')
+              ? 'Permissão ou schema recusado pelo Firestore.'
+              : msg,
+          });
+        }
+      }
     }
   }
 
@@ -769,6 +935,7 @@ export async function pushCloudWorkspace(params: {
     skippedConflictedDocs,
     skippedUnencryptedSensitive,
     strippedAttachmentBlobs,
+    failedItems,
     syncedAt,
   };
 }

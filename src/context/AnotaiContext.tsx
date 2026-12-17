@@ -256,6 +256,8 @@ export interface ToastMessage {
   id: string;
   text: string;
   tone: 'neutral' | 'ok' | 'alert';
+  onClick?: () => void;
+  actionLabel?: string;
 }
 
 export interface CreateRecordInput {
@@ -432,9 +434,10 @@ interface AnotaiContextValue {
   assistantInitialProjectId: string | null;
   openAiAssistant: (opts?: { prompt?: string; projectId?: string | null }) => void;
   closeAiAssistant: () => void;
-  settingsFocusSection: 'ia' | null;
+  settingsFocusSection: 'geral' | 'ia' | 'dados' | 'acesso' | null;
   clearSettingsFocusSection: () => void;
   openAiSettings: () => void;
+  openSettingsTab: (tab: 'geral' | 'ia' | 'dados' | 'acesso') => void;
   addRadarItems: (
     items: Array<Omit<RadarItem, 'id' | 'createdAt' | 'updatedAt'>>
   ) => Promise<RadarItem[]>;
@@ -520,7 +523,11 @@ interface AnotaiContextValue {
   updateVaultAutoLock: (minutes: number) => Promise<void>;
   inboxCount: number;
   toasts: ToastMessage[];
-  notify: (text: string, tone?: ToastMessage['tone']) => void;
+  notify: (
+    text: string,
+    tone?: ToastMessage['tone'],
+    options?: { onClick?: () => void; actionLabel?: string; durationMs?: number }
+  ) => void;
   dismissToast: (id: string) => void;
   createRecord: (input: CreateRecordInput) => Promise<KnowledgeRecord>;
   updateRecord: (id: string, patch: UpdateRecordPatch, reason?: string) => Promise<void>;
@@ -571,6 +578,7 @@ interface AnotaiContextValue {
   resetDismissedAlerts: () => Promise<void>;
   buildBackupPayload: (options?: {
     includeDecryptedSensitive?: boolean;
+    includeTombstones?: boolean;
   }) => Promise<AnotaiBackupPayload>;
   importBackupPayload: (payload: AnotaiBackupPayload) => Promise<void>;
   mergeBackupPayload: (
@@ -588,7 +596,10 @@ interface AnotaiContextValue {
     custom?: CustomMergeInput
   ) => Promise<void>;
   clearResolvedConflicts: () => Promise<void>;
-  clearSyncQueue: (keepEntityIds?: ReadonlySet<string>) => Promise<void>;
+  clearSyncQueue: (
+    keepEntityIds?: ReadonlySet<string>,
+    options?: { silent?: boolean }
+  ) => Promise<void>;
   resetDemoData: () => Promise<void>;
 }
 
@@ -676,7 +687,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantInitialPrompt, setAssistantInitialPrompt] = useState('');
   const [assistantInitialProjectId, setAssistantInitialProjectId] = useState<string | null>(null);
-  const [settingsFocusSection, setSettingsFocusSection] = useState<'ia' | null>(null);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<
+    'geral' | 'ia' | 'dados' | 'acesso' | null
+  >(null);
   const {
     googleUser,
     googleRememberedEmail,
@@ -712,13 +725,30 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const resolvedTheme: 'light' | 'dark' = theme === 'system' ? systemTheme : theme;
   const vaultConfigured = Boolean(vaultMetadata);
 
-  const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'neutral') => {
-    const id = createId('toast');
-    setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
-  }, []);
+  const notify = useCallback(
+    (
+      text: string,
+      tone: ToastMessage['tone'] = 'neutral',
+      options?: { onClick?: () => void; actionLabel?: string; durationMs?: number }
+    ) => {
+      const id = createId('toast');
+      setToasts((prev) => [
+        ...prev.slice(-2),
+        {
+          id,
+          text,
+          tone,
+          onClick: options?.onClick,
+          actionLabel: options?.actionLabel,
+        },
+      ]);
+      const durationMs = options?.durationMs ?? (options?.onClick ? 7000 : 3400);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, durationMs);
+    },
+    []
+  );
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -1987,14 +2017,34 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const deleteRecord = useCallback(
     async (id: string): Promise<void> => {
-      const current = records.find((r) => r.id === id);
+      const current = records.find((r) => r.id === id && !r.deletedAt);
       if (!current) return;
       const now = new Date().toISOString();
+      const deletedAt = Date.now();
+      const dek = vaultDekRef.current;
+
+      const tombstonedBase: KnowledgeRecord = {
+        ...current,
+        deletedAt,
+        deviceId,
+        version: current.version + 1,
+        updatedAt: now,
+      };
+      const sealedTombstone = await sealRecordForStorage(tombstonedBase, dek);
+      const inMemoryTombstone: KnowledgeRecord = sealedTombstone.isEncrypted
+        ? {
+            ...tombstonedBase,
+            isEncrypted: true,
+            encryptedPayload: sealedTombstone.encryptedPayload,
+            isLocked: Boolean(current.isLocked),
+          }
+        : { ...tombstonedBase, isEncrypted: false, encryptedPayload: null, isLocked: false };
+
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'record',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: current.version,
         queuedAt: now,
         deviceId,
@@ -2003,19 +2053,49 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
             ? 'Registro sensível excluído'
             : `Excluído: ${current.title.slice(0, 42)}`,
       };
+
+      const affectedLinks = records.filter(
+        (r) => r.id !== id && !r.deletedAt && r.linkedRecordIds.includes(id)
+      );
+      const updatedLinkRecords: KnowledgeRecord[] = [];
+      const linkQueueItems: SyncQueueItem[] = [];
+      for (const linked of affectedLinks) {
+        if (linked.isLocked) continue;
+        const nextLinked: KnowledgeRecord = {
+          ...linked,
+          linkedRecordIds: linked.linkedRecordIds.filter((lid) => lid !== id),
+          deviceId,
+          version: linked.version + 1,
+          updatedAt: now,
+        };
+        updatedLinkRecords.push(nextLinked);
+        linkQueueItems.push({
+          id: createId('sq'),
+          entityType: 'record',
+          entityId: nextLinked.id,
+          operation: 'update',
+          baseVersion: linked.version,
+          queuedAt: now,
+          deviceId,
+          summary: `Vínculo removido: ${nextLinked.title.slice(0, 34)}`,
+        });
+      }
+      const updatedLinkMap = new Map(updatedLinkRecords.map((r) => [r.id, r]));
+
       setRecords((prev) =>
-        prev
-          .filter((r) => r.id !== id)
-          .map((r) =>
-            r.linkedRecordIds.includes(id)
-              ? { ...r, linkedRecordIds: r.linkedRecordIds.filter((lid) => lid !== id) }
-              : r
-          )
+        prev.map((r) => {
+          if (r.id === id) return inMemoryTombstone;
+          const unlinked = updatedLinkMap.get(r.id);
+          if (unlinked) return unlinked;
+          return r.linkedRecordIds.includes(id)
+            ? { ...r, linkedRecordIds: r.linkedRecordIds.filter((lid) => lid !== id) }
+            : r;
+        })
       );
       setConflicts((prev) => prev.filter((c) => c.recordId !== id));
-      const affectedRefs = externalRefs.filter((ref) => ref.recordId === id);
+      const affectedRefs = externalRefs.filter((ref) => !ref.deletedAt && ref.recordId === id);
       if (affectedRefs.length > 0) {
-        const unlinked = affectedRefs.map((ref) => ({
+        const unlinkedRefs = affectedRefs.map((ref) => ({
           ...ref,
           recordId: null,
           updatedAt: now,
@@ -2023,12 +2103,19 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         setExternalRefs((prev) =>
           prev.map((ref) => (ref.recordId === id ? { ...ref, recordId: null, updatedAt: now } : ref))
         );
-        await localRepo.saveExternalRefsBatch(unlinked);
+        await localRepo.saveExternalRefsBatch(unlinkedRefs);
       }
       if (openRecordId === id) setOpenRecordId(null);
-      setSyncQueue((prev) => [queueItem, ...prev]);
-      await localRepo.deleteRecord(id, queueItem);
-      notify('Registro excluído definitivamente.', 'neutral');
+      setSyncQueue((prev) => [queueItem, ...linkQueueItems, ...prev]);
+
+      await localRepo.saveRecord(sealedTombstone, queueItem);
+      if (updatedLinkRecords.length > 0) {
+        const sealedLinks = await Promise.all(
+          updatedLinkRecords.map((r) => sealRecordForStorage(r, dek))
+        );
+        await localRepo.saveRecordsBatch(sealedLinks, linkQueueItems);
+      }
+      notify('Registro excluído.', 'neutral');
     },
     [records, externalRefs, openRecordId, deviceId, notify]
   );
@@ -2100,7 +2187,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const createArea = useCallback(
     async (input: CreateAreaInput): Promise<LifeArea> => {
       const now = new Date().toISOString();
-      const maxOrder = areas.reduce((acc, a) => Math.max(acc, a.order), 0);
+      const maxOrder = areas.filter((a) => !a.deletedAt).reduce((acc, a) => Math.max(acc, a.order), 0);
       const area: LifeArea = {
         id: createId('area'),
         name: input.name.trim(),
@@ -2240,7 +2327,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const createProject = useCallback(
     async (input: CreateProjectInput): Promise<Project> => {
       const now = new Date().toISOString();
-      const maxOrder = projects.reduce((acc, p) => Math.max(acc, p.order ?? 0), 0);
+      const maxOrder = projects
+        .filter((p) => !p.deletedAt)
+        .reduce((acc, p) => Math.max(acc, p.order ?? 0), 0);
       const starred = Boolean(input.isFavorite ?? input.isFeatured);
       const project: Project = {
         id: createId('proj'),
@@ -2420,22 +2509,31 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const deleteProject = useCallback(
     async (id: string): Promise<void> => {
-      const existing = projects.find((p) => p.id === id);
+      const existing = projects.find((p) => p.id === id && !p.deletedAt);
       if (!existing) return;
       const now = new Date().toISOString();
+      const deletedAt = Date.now();
       const dek = vaultDekRef.current;
+      const tombstonedProject: Project = {
+        ...existing,
+        deletedAt,
+        updatedAt: now,
+      };
 
       const projectQueueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'project',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: 1,
         queuedAt: now,
         deviceId,
+        summary: `Projeto excluído: ${existing.name.slice(0, 36)}`,
       };
 
-      const affectedUnlocked = records.filter((r) => r.projectId === id && !r.isLocked);
+      const affectedUnlocked = records.filter(
+        (r) => !r.deletedAt && r.projectId === id && !r.isLocked
+      );
       const updatedInMemory: KnowledgeRecord[] = affectedUnlocked.map((rec) => ({
         ...rec,
         projectId: null,
@@ -2456,7 +2554,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }));
       const updatedMap = new Map(updatedInMemory.map((r) => [r.id, r]));
 
-      setProjects((prev) => prev.filter((p) => p.id !== id));
+      setProjects((prev) => prev.map((p) => (p.id === id ? tombstonedProject : p)));
       setSelectedProjectId((prev) => (prev === id ? null : prev));
       setRecords((prev) =>
         prev.map((r) => {
@@ -2473,7 +2571,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       );
       setSyncQueue((prev) => [...recordQueueItems, projectQueueItem, ...prev]);
 
-      await localRepo.deleteProject(id, projectQueueItem);
+      await localRepo.saveProject(tombstonedProject, projectQueueItem);
       if (updatedInMemory.length > 0) {
         const sealedForDisk = await Promise.all(
           updatedInMemory.map((r) => sealRecordForStorage(r, dek))
@@ -2616,7 +2714,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           : input.cadence === 'dias_especificos'
             ? Math.max(1, normalizedDays?.length ?? 1)
             : Math.max(1, Math.min(7, Math.round(input.targetPerWeek)));
-      const maxOrder = habits.reduce((acc, h) => Math.max(acc, h.order ?? 0), 0);
+      const maxOrder = habits.filter((h) => !h.deletedAt).reduce((acc, h) => Math.max(acc, h.order ?? 0), 0);
       const habit: Habit = {
         id: createId('hab'),
         name: input.name.trim(),
@@ -2802,21 +2900,54 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const deleteHabit = useCallback(
     async (id: string): Promise<void> => {
+      const existing = habits.find((h) => h.id === id && !h.deletedAt);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const deletedAt = Date.now();
+      const tombstonedHabit: Habit = {
+        ...existing,
+        deletedAt,
+        updatedAt: now,
+      };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'habit',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: 1,
-        queuedAt: new Date().toISOString(),
+        queuedAt: now,
+        deviceId,
+        summary: `Hábito excluído: ${existing.name.slice(0, 36)}`,
       };
-      setHabits((prev) => prev.filter((h) => h.id !== id));
-      setHabitLogs((prev) => prev.filter((l) => l.habitId !== id));
-      setSyncQueue((prev) => [...prev, queueItem]);
-      await localRepo.deleteHabit(id, queueItem);
+      const affectedLogs = habitLogs.filter((l) => l.habitId === id && !l.deletedAt);
+      const tombstonedLogs = affectedLogs.map((l) => ({
+        ...l,
+        deletedAt,
+        updatedAt: now,
+      }));
+      const logQueueItems: SyncQueueItem[] = tombstonedLogs.map((l) => ({
+        id: createId('sq'),
+        entityType: 'habit_log',
+        entityId: l.id,
+        operation: 'update',
+        baseVersion: 1,
+        queuedAt: now,
+        deviceId,
+      }));
+      const tombstonedLogMap = new Map(tombstonedLogs.map((l) => [l.id, l]));
+
+      setHabits((prev) => prev.map((h) => (h.id === id ? tombstonedHabit : h)));
+      if (tombstonedLogs.length > 0) {
+        setHabitLogs((prev) => prev.map((l) => tombstonedLogMap.get(l.id) ?? l));
+      }
+      setSyncQueue((prev) => [...prev, queueItem, ...logQueueItems]);
+      await localRepo.saveHabit(tombstonedHabit, queueItem);
+      for (let i = 0; i < tombstonedLogs.length; i += 1) {
+        await localRepo.saveHabitLog(tombstonedLogs[i], logQueueItems[i]);
+      }
       notify('Hábito removido.', 'neutral');
     },
-    [notify]
+    [habits, habitLogs, deviceId, notify]
   );
 
   const toggleHabitLog = useCallback(
@@ -2825,25 +2956,52 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const existing = habitLogs.find((l) => l.id === logId);
       const now = new Date().toISOString();
 
-      if (existing) {
+      if (existing && !existing.deletedAt) {
+        const tombstonedLog: HabitLog = {
+          ...existing,
+          deletedAt: Date.now(),
+          updatedAt: now,
+        };
         const queueItem: SyncQueueItem = {
           id: createId('sq'),
           entityType: 'habit_log',
           entityId: logId,
-          operation: 'delete',
+          operation: 'update',
           baseVersion: 1,
           queuedAt: now,
+          deviceId,
         };
-        setHabitLogs((prev) => prev.filter((l) => l.id !== logId));
+        setHabitLogs((prev) => prev.map((l) => (l.id === logId ? tombstonedLog : l)));
         setSyncQueue((prev) => [...prev, queueItem]);
-        await localRepo.deleteHabitLog(logId, queueItem);
+        await localRepo.saveHabitLog(tombstonedLog, queueItem);
+      } else if (existing) {
+        const restoredLog: HabitLog = {
+          ...existing,
+          note: note?.trim() || undefined,
+          deletedAt: null,
+          updatedAt: now,
+        };
+        const queueItem: SyncQueueItem = {
+          id: createId('sq'),
+          entityType: 'habit_log',
+          entityId: logId,
+          operation: 'update',
+          baseVersion: 1,
+          queuedAt: now,
+          deviceId,
+        };
+        setHabitLogs((prev) => prev.map((l) => (l.id === logId ? restoredLog : l)));
+        setSyncQueue((prev) => [...prev, queueItem]);
+        await localRepo.saveHabitLog(restoredLog, queueItem);
       } else {
         const log: HabitLog = {
           id: logId,
           habitId,
           date: dateYmd,
           note: note?.trim() || undefined,
+          deletedAt: null,
           createdAt: now,
+          updatedAt: now,
         };
         const queueItem: SyncQueueItem = {
           id: createId('sq'),
@@ -2852,13 +3010,14 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           operation: 'create',
           baseVersion: 0,
           queuedAt: now,
+          deviceId,
         };
         setHabitLogs((prev) => [...prev, log]);
         setSyncQueue((prev) => [...prev, queueItem]);
         await localRepo.saveHabitLog(log, queueItem);
       }
     },
-    [habitLogs]
+    [habitLogs, deviceId]
   );
 
   const createRule = useCallback(
@@ -2870,7 +3029,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         name: input.name.trim(),
         keywords: input.keywords.map((k) => k.trim()).filter(Boolean),
         suggestTags: input.suggestTags.map((t) => t.trim()).filter(Boolean),
+        deletedAt: null,
         createdAt: now,
+        updatedAt: now,
       };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
@@ -2879,6 +3040,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         operation: 'create',
         baseVersion: 0,
         queuedAt: now,
+        deviceId,
       };
       setRules((prev) => [...prev, rule]);
       setSyncQueue((prev) => [...prev, queueItem]);
@@ -2886,43 +3048,56 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       notify(`Regra "${rule.name}" salva.`, 'ok');
       return rule;
     },
-    [notify]
+    [deviceId, notify]
   );
 
   const toggleRule = useCallback(
     async (id: string): Promise<void> => {
-      const current = rules.find((r) => r.id === id);
+      const current = rules.find((r) => r.id === id && !r.deletedAt);
       if (!current) return;
-      const updated: AutoRule = { ...current, enabled: !current.enabled };
+      const now = new Date().toISOString();
+      const updated: AutoRule = { ...current, enabled: !current.enabled, updatedAt: now };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'rule',
         entityId: id,
         operation: 'update',
         baseVersion: 1,
-        queuedAt: new Date().toISOString(),
+        queuedAt: now,
+        deviceId,
       };
       setRules((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      setSyncQueue((prev) => [...prev, queueItem]);
       await localRepo.saveRule(updated, queueItem);
     },
-    [rules]
+    [rules, deviceId]
   );
 
   const deleteRule = useCallback(
     async (id: string): Promise<void> => {
+      const existing = rules.find((r) => r.id === id && !r.deletedAt);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const tombstonedRule: AutoRule = {
+        ...existing,
+        deletedAt: Date.now(),
+        updatedAt: now,
+      };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'rule',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: 1,
-        queuedAt: new Date().toISOString(),
+        queuedAt: now,
+        deviceId,
       };
-      setRules((prev) => prev.filter((r) => r.id !== id));
-      await localRepo.deleteRule(id, queueItem);
+      setRules((prev) => prev.map((r) => (r.id === id ? tombstonedRule : r)));
+      setSyncQueue((prev) => [...prev, queueItem]);
+      await localRepo.saveRule(tombstonedRule, queueItem);
       notify('Regra removida.', 'neutral');
     },
-    [notify]
+    [rules, deviceId, notify]
   );
 
   const saveExternalRef = useCallback(
@@ -2940,6 +3115,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
             ...existing,
             ...input,
             id: existing.id,
+            deletedAt: null,
             createdAt: existing.createdAt,
             updatedAt: now,
             lastSyncedAt: input.lastSyncedAt || now,
@@ -2948,6 +3124,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
             ...input,
             id: input.id ?? createId('ext'),
             lastSyncedAt: input.lastSyncedAt || now,
+            deletedAt: null,
             createdAt: now,
             updatedAt: now,
           };
@@ -3007,22 +3184,27 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const deleteExternalRef = useCallback(
     async (id: string): Promise<void> => {
-      const existing = externalRefs.find((r) => r.id === id);
+      const existing = externalRefs.find((r) => r.id === id && !r.deletedAt);
       if (!existing) return;
       const now = new Date().toISOString();
+      const tombstonedRef: ExternalRef = {
+        ...existing,
+        deletedAt: Date.now(),
+        updatedAt: now,
+      };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'external_ref',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: 1,
         queuedAt: now,
         deviceId,
         summary: `Vínculo externo removido: ${existing.title.slice(0, 38)}`,
       };
-      setExternalRefs((prev) => prev.filter((r) => r.id !== id));
+      setExternalRefs((prev) => prev.map((r) => (r.id === id ? tombstonedRef : r)));
       setSyncQueue((prev) => [queueItem, ...prev]);
-      await localRepo.deleteExternalRef(id, queueItem);
+      await localRepo.saveExternalRef(tombstonedRef, queueItem);
     },
     [externalRefs, deviceId]
   );
@@ -3049,27 +3231,34 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     setSettingsFocusSection(null);
   }, []);
 
-  const openAiSettings = useCallback(() => {
-    setAssistantOpen(false);
-    setSearchOpen(false);
-    setOpenRecordId(null);
-    setCaptureOpen(false);
-    if (userProfile && !canAccessModule(userProfile, 'configuracoes')) {
-      if (canAccessModule(userProfile, 'financeiro')) {
-        if (typeof window !== 'undefined') {
-          const targetPath = toAppPath('/financeiro/configuracoes?tab=geral&focus=ia');
-          window.history.pushState({}, '', targetPath);
-          window.dispatchEvent(new PopStateEvent('popstate'));
-        }
-        setActiveModuleState('financeiro');
+  const openSettingsTab = useCallback(
+    (tab: 'geral' | 'ia' | 'dados' | 'acesso') => {
+      setAssistantOpen(false);
+      setSearchOpen(false);
+      setOpenRecordId(null);
+      setCaptureOpen(false);
+      if (userProfile && !canAccessModule(userProfile, 'configuracoes')) {
+        notify(
+          tab === 'ia'
+            ? 'A configuração da chave Gemini é gerenciada nas Configurações gerais pela conta administradora.'
+            : 'As Configurações gerais do aplicativo ficam disponíveis para a conta administradora.',
+          'neutral'
+        );
         return;
       }
-      navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
-      return;
-    }
-    setSettingsFocusSection('ia');
-    navigateToModule('configuracoes');
-  }, [userProfile, navigateToModule]);
+      setSettingsFocusSection(tab);
+      navigateToModule('configuracoes');
+      if (typeof window !== 'undefined') {
+        const targetWithTab = toAppPath(`/configuracoes?tab=${tab}`);
+        window.history.replaceState({}, '', targetWithTab);
+      }
+    },
+    [userProfile, navigateToModule, notify]
+  );
+
+  const openAiSettings = useCallback(() => {
+    openSettingsTab('ia');
+  }, [openSettingsTab]);
 
   const addRadarItems = useCallback(
     async (
@@ -3078,7 +3267,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const now = new Date().toISOString();
       const existingTitles = new Set(
         radarItems
-          .filter((r) => r.status !== 'ignorada')
+          .filter((r) => !r.deletedAt && r.status !== 'ignorada')
           .map((r) => r.title.trim().toLowerCase())
       );
       const created: RadarItem[] = [];
@@ -3182,34 +3371,43 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const deleteRadarItem = useCallback(
     async (id: string): Promise<void> => {
-      const existing = radarItems.find((r) => r.id === id);
+      const existing = radarItems.find((r) => r.id === id && !r.deletedAt);
       if (!existing) return;
       const now = new Date().toISOString();
+      const tombstonedRadar: RadarItem = {
+        ...existing,
+        deletedAt: Date.now(),
+        updatedAt: now,
+      };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'radar_item',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: 1,
         queuedAt: now,
         deviceId,
         summary: `Radar removido: ${existing.title.slice(0, 38)}`,
       };
-      setRadarItems((prev) => prev.filter((r) => r.id !== id));
+      setRadarItems((prev) => prev.map((r) => (r.id === id ? tombstonedRadar : r)));
       setSyncQueue((prev) => [queueItem, ...prev]);
-      await localRepo.deleteRadarItem(id, queueItem);
+      await localRepo.saveRadarItem(tombstonedRadar, queueItem);
       notify('Item removido do Radar.', 'neutral');
     },
     [radarItems, deviceId, notify]
   );
 
   const runLocalRadarScan = useCallback(async (): Promise<number> => {
+    const liveRecords = records.filter((r) => !r.deletedAt);
+    const liveProjects = projects.filter((p) => !p.deletedAt);
+    const liveAreas = areas.filter((a) => !a.deletedAt);
+    const liveRadar = radarItems.filter((r) => !r.deletedAt);
     const baseGenerated = generateLocalRadarSignals({
-      records,
-      projects,
+      records: liveRecords,
+      projects: liveProjects,
       objectives: [],
-      areas,
-      existingRadarItems: radarItems,
+      areas: liveAreas,
+      existingRadarItems: liveRadar,
     });
     const finSnap =
       userProfile?.role === 'admin'
@@ -3218,7 +3416,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     const financeGenerated = finSnap
       ? buildFinanceRadarCandidates({
           snapshot: finSnap,
-          existingRadarItems: [...baseGenerated, ...radarItems],
+          existingRadarItems: [...baseGenerated, ...liveRadar],
         })
       : [];
     const generated = [...baseGenerated, ...financeGenerated];
@@ -3252,6 +3450,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const saved: PeriodicReview = {
         ...input,
         id: existing?.id ?? input.id ?? createId('rev'),
+        deletedAt: null,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
@@ -3278,22 +3477,27 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const deleteReview = useCallback(
     async (id: string): Promise<void> => {
-      const existing = reviews.find((r) => r.id === id);
+      const existing = reviews.find((r) => r.id === id && !r.deletedAt);
       if (!existing) return;
       const now = new Date().toISOString();
+      const tombstonedReview: PeriodicReview = {
+        ...existing,
+        deletedAt: Date.now(),
+        updatedAt: now,
+      };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'review',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: 1,
         queuedAt: now,
         deviceId,
         summary: `Revisão removida: ${existing.periodLabel}`,
       };
-      setReviews((prev) => prev.filter((r) => r.id !== id));
+      setReviews((prev) => prev.map((r) => (r.id === id ? tombstonedReview : r)));
       setSyncQueue((prev) => [queueItem, ...prev]);
-      await localRepo.deleteReview(id, queueItem);
+      await localRepo.saveReview(tombstonedReview, queueItem);
       notify('Revisão excluída.', 'neutral');
     },
     [reviews, deviceId, notify]
@@ -3310,6 +3514,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       const saved: MonthlyFinanceSnapshot = {
         ...input,
         id: existing?.id ?? input.id ?? createId('fin'),
+        deletedAt: null,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       };
@@ -3380,22 +3585,27 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const deleteFinanceSnapshot = useCallback(
     async (id: string): Promise<void> => {
-      const existing = financeSnapshots.find((s) => s.id === id);
+      const existing = financeSnapshots.find((s) => s.id === id && !s.deletedAt);
       if (!existing) return;
       const now = new Date().toISOString();
+      const tombstonedSnapshot: MonthlyFinanceSnapshot = {
+        ...existing,
+        deletedAt: Date.now(),
+        updatedAt: now,
+      };
       const queueItem: SyncQueueItem = {
         id: createId('sq'),
         entityType: 'finance_snapshot',
         entityId: id,
-        operation: 'delete',
+        operation: 'update',
         baseVersion: 1,
         queuedAt: now,
         deviceId,
         summary: `Resumo financeiro removido (${existing.monthKey})`,
       };
-      setFinanceSnapshots((prev) => prev.filter((s) => s.id !== id));
+      setFinanceSnapshots((prev) => prev.map((s) => (s.id === id ? tombstonedSnapshot : s)));
       setSyncQueue((prev) => [queueItem, ...prev]);
-      await localRepo.deleteFinanceSnapshot(id, queueItem);
+      await localRepo.saveFinanceSnapshot(tombstonedSnapshot, queueItem);
       notify('Resumo financeiro removido.', 'neutral');
     },
     [financeSnapshots, deviceId, notify]
@@ -3518,13 +3728,18 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const buildBackupPayload = useCallback(
     async (options?: {
       includeDecryptedSensitive?: boolean;
+      includeTombstones?: boolean;
     }): Promise<AnotaiBackupPayload> => {
       const exportDecrypted = Boolean(options?.includeDecryptedSensitive && isVaultUnlocked);
+      const includeTombstones = Boolean(options?.includeTombstones);
+      const filterLive = <T extends { deletedAt?: number | null }>(list: T[]): T[] =>
+        includeTombstones ? list : list.filter((item) => !item.deletedAt);
+
       let exportRecords: KnowledgeRecord[];
       let exportVersions: RecordVersion[];
 
       if (exportDecrypted) {
-        exportRecords = records.map((r) => {
+        exportRecords = filterLive(records).map((r) => {
           const { isLocked: _ignored, ...clean } = r;
           return {
             ...clean,
@@ -3547,7 +3762,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
             : records;
         const dek = vaultDekRef.current;
         exportRecords = await Promise.all(
-          rawRecords.map((r) =>
+          filterLive(rawRecords).map((r) =>
             r.isEncrypted && r.encryptedPayload
               ? hydrateRecordFromStorage(r, null).then(({ isLocked: _i, ...sealed }) => sealed)
               : sealRecordForStorage(r, dek)
@@ -3570,19 +3785,19 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         deviceLabel,
         includesDecryptedSensitive: exportDecrypted,
         vaultMetadata: vaultMetadata ?? null,
-        areas,
+        areas: filterLive(areas),
         objectives: [],
-        projects,
+        projects: filterLive(projects),
         milestones,
         records: exportRecords,
         versions: exportVersions,
-        habits,
-        habitLogs,
-        rules,
-        externalRefs,
-        radarItems,
-        reviews,
-        financeSnapshots,
+        habits: filterLive(habits),
+        habitLogs: filterLive(habitLogs),
+        rules: filterLive(rules),
+        externalRefs: filterLive(externalRefs),
+        radarItems: filterLive(radarItems),
+        reviews: filterLive(reviews),
+        financeSnapshots: filterLive(financeSnapshots),
         financeHookConfig,
         dashboardConfig,
         alertPreferences,
@@ -4114,11 +4329,18 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      const logIdsSet = new Set(habitLogs.map((l) => l.id));
-      const newLogs = (payload.habitLogs ?? []).filter(
-        (l) => !logIdsSet.has(l.id) && !deletedHabitLogIds.has(l.id)
+      const logMerge = planTimestampEntityMerge(
+        habitLogs,
+        (payload.habitLogs ?? []).filter((l) => !deletedHabitLogIds.has(l.id)),
+        (a, b) =>
+          (a.note ?? '') === (b.note ?? '') &&
+          Boolean(a.deletedAt) === Boolean(b.deletedAt),
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('habit_log'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
       );
-      for (const log of newLogs) {
+      logMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      for (const log of [...logMerge.toAdd, ...logMerge.toUpdate]) {
         addedOther += 1;
         await localRepo.saveHabitLog(
           log,
@@ -4136,63 +4358,157 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
               }
         );
       }
-      if (newLogs.length > 0) {
-        setHabitLogs((prev) => [...prev, ...newLogs]);
+      if (logMerge.toAdd.length > 0 || logMerge.toUpdate.length > 0) {
+        const updMap = new Map(logMerge.toUpdate.map((l) => [l.id, l]));
+        setHabitLogs((prev) => [...prev.map((l) => updMap.get(l.id) ?? l), ...logMerge.toAdd]);
       }
 
-      const refIdsSet = new Set(externalRefs.map((r) => r.id));
-      const refKeysSet = new Set(externalRefs.map((r) => `${r.provider}:${r.externalId}`));
-      const newExternalRefs = (payload.externalRefs ?? []).filter(
-        (r) =>
-          !deletedExternalRefIds.has(r.id) &&
-          !refIdsSet.has(r.id) &&
-          !refKeysSet.has(`${r.provider}:${r.externalId}`)
+      const ruleMerge = planTimestampEntityMerge(
+        rules,
+        payload.rules ?? [],
+        (a, b) =>
+          a.name === b.name &&
+          a.enabled === b.enabled &&
+          JSON.stringify(a.keywords) === JSON.stringify(b.keywords) &&
+          (a.suggestAreaId ?? null) === (b.suggestAreaId ?? null) &&
+          (a.suggestProjectId ?? null) === (b.suggestProjectId ?? null),
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('rule'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
       );
-      if (newExternalRefs.length > 0) {
-        addedOther += newExternalRefs.length;
-        await localRepo.saveExternalRefsBatch(newExternalRefs);
+      ruleMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      for (const rule of [...ruleMerge.toAdd, ...ruleMerge.toUpdate]) {
+        addedOther += 1;
+        await localRepo.saveRule(
+          rule,
+          isCloudSync
+            ? undefined
+            : {
+                id: createId('sq'),
+                entityType: 'rule',
+                entityId: rule.id,
+                operation: 'create',
+                baseVersion: 0,
+                queuedAt: nowIso,
+                deviceId,
+              }
+        );
+      }
+      if (ruleMerge.toAdd.length > 0 || ruleMerge.toUpdate.length > 0) {
+        const updMap = new Map(ruleMerge.toUpdate.map((r) => [r.id, r]));
+        setRules((prev) => [...prev.map((r) => updMap.get(r.id) ?? r), ...ruleMerge.toAdd]);
+      }
+
+      const refMerge = planTimestampEntityMerge(
+        externalRefs,
+        (payload.externalRefs ?? []).filter((r) => !deletedExternalRefIds.has(r.id)),
+        (a, b) =>
+          a.title === b.title &&
+          (a.recordId ?? null) === (b.recordId ?? null) &&
+          (a.projectId ?? null) === (b.projectId ?? null) &&
+          a.lastSyncedAt === b.lastSyncedAt,
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('external_ref'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
+      );
+      refMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      const refChanges = [...refMerge.toAdd, ...refMerge.toUpdate];
+      if (refChanges.length > 0) {
+        addedOther += refChanges.length;
+        await localRepo.saveExternalRefsBatch(refChanges);
+        const updMap = new Map(refMerge.toUpdate.map((r) => [r.id, r]));
+        const seenKeys = new Set(externalRefs.map((r) => `${r.provider}:${r.externalId}`));
+        const dedupedAdd = refMerge.toAdd.filter((r) => !seenKeys.has(`${r.provider}:${r.externalId}`));
         setExternalRefs((prev) =>
-          [...newExternalRefs, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          [...dedupedAdd, ...prev.map((r) => updMap.get(r.id) ?? r)].sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          )
         );
       }
 
-      const radIdsSet = new Set(radarItems.map((r) => r.id));
-      const radTitlesSet = new Set(radarItems.map((r) => r.title.trim().toLowerCase()));
-      const newRadarItems = (payload.radarItems ?? []).filter(
-        (r) =>
-          !deletedRadarIds.has(r.id) &&
-          !radIdsSet.has(r.id) &&
-          !radTitlesSet.has(r.title.trim().toLowerCase())
+      const radarMerge = planTimestampEntityMerge(
+        radarItems,
+        (payload.radarItems ?? []).filter((r) => !deletedRadarIds.has(r.id)),
+        (a, b) =>
+          a.title === b.title &&
+          a.status === b.status &&
+          (a.convertedRecordId ?? null) === (b.convertedRecordId ?? null),
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('radar_item'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
       );
-      if (newRadarItems.length > 0) {
-        addedOther += newRadarItems.length;
-        await localRepo.saveRadarItemsBatch(newRadarItems);
+      radarMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      const radarChanges = [...radarMerge.toAdd, ...radarMerge.toUpdate];
+      if (radarChanges.length > 0) {
+        addedOther += radarChanges.length;
+        await localRepo.saveRadarItemsBatch(radarChanges);
+        const updMap = new Map(radarMerge.toUpdate.map((r) => [r.id, r]));
+        const seenTitles = new Set(radarItems.map((r) => r.title.trim().toLowerCase()));
+        const dedupedAdd = radarMerge.toAdd.filter(
+          (r) => !seenTitles.has(r.title.trim().toLowerCase())
+        );
         setRadarItems((prev) =>
-          [...newRadarItems, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          [...dedupedAdd, ...prev.map((r) => updMap.get(r.id) ?? r)].sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt)
+          )
         );
       }
 
-      const revKeysSet = new Set(reviews.map((r) => `${r.periodType}:${r.periodKey}`));
-      const newReviews = (payload.reviews ?? []).filter(
-        (r) => !deletedReviewIds.has(r.id) && !revKeysSet.has(`${r.periodType}:${r.periodKey}`)
+      const reviewMerge = planTimestampEntityMerge(
+        reviews,
+        (payload.reviews ?? []).filter((r) => !deletedReviewIds.has(r.id)),
+        (a, b) =>
+          a.status === b.status &&
+          a.highlights === b.highlights &&
+          a.decisions === b.decisions &&
+          a.blockers === b.blockers &&
+          a.learnings === b.learnings,
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('review'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
       );
-      if (newReviews.length > 0) {
-        addedOther += newReviews.length;
-        await localRepo.saveReviewsBatch(newReviews);
+      reviewMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      const reviewChanges = [...reviewMerge.toAdd, ...reviewMerge.toUpdate];
+      if (reviewChanges.length > 0) {
+        addedOther += reviewChanges.length;
+        await localRepo.saveReviewsBatch(reviewChanges);
+        const updMap = new Map(reviewMerge.toUpdate.map((r) => [r.id, r]));
+        const seenKeys = new Set(reviews.map((r) => `${r.periodType}:${r.periodKey}`));
+        const dedupedAdd = reviewMerge.toAdd.filter(
+          (r) => !seenKeys.has(`${r.periodType}:${r.periodKey}`)
+        );
         setReviews((prev) =>
-          [...newReviews, ...prev].sort((a, b) => b.startDate.localeCompare(a.startDate))
+          [...dedupedAdd, ...prev.map((r) => updMap.get(r.id) ?? r)].sort((a, b) =>
+            b.startDate.localeCompare(a.startDate)
+          )
         );
       }
 
-      const finMonthSet = new Set(financeSnapshots.map((s) => s.monthKey));
-      const newFinance = (payload.financeSnapshots ?? []).filter(
-        (s) => !deletedFinanceIds.has(s.id) && !finMonthSet.has(s.monthKey)
+      const finMerge = planTimestampEntityMerge(
+        financeSnapshots,
+        (payload.financeSnapshots ?? []).filter((s) => !deletedFinanceIds.has(s.id)),
+        (a, b) =>
+          a.status === b.status &&
+          a.savingsRatePct === b.savingsRatePct &&
+          a.incomeTotal === b.incomeTotal &&
+          a.expenseTotal === b.expenseTotal &&
+          a.note === b.note,
+        isCloudSync
+          ? { dirtyIds: dirtyIdsForType('finance_snapshot'), lastSyncedAt: cloudContext?.lastSyncedAt }
+          : undefined
       );
-      if (newFinance.length > 0) {
-        addedOther += newFinance.length;
-        await localRepo.saveFinanceSnapshotsBatch(newFinance);
+      finMerge.divergentIds.forEach((id) => blockedEntityIds.add(id));
+      const finChanges = [...finMerge.toAdd, ...finMerge.toUpdate];
+      if (finChanges.length > 0) {
+        addedOther += finChanges.length;
+        await localRepo.saveFinanceSnapshotsBatch(finChanges);
+        const updMap = new Map(finMerge.toUpdate.map((s) => [s.id, s]));
+        const seenMonths = new Set(financeSnapshots.map((s) => s.monthKey));
+        const dedupedAdd = finMerge.toAdd.filter((s) => !seenMonths.has(s.monthKey));
         setFinanceSnapshots((prev) =>
-          [...newFinance, ...prev].sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+          [...dedupedAdd, ...prev.map((s) => updMap.get(s.id) ?? s)].sort((a, b) =>
+            b.monthKey.localeCompare(a.monthKey)
+          )
         );
       }
 
@@ -4311,6 +4627,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       milestones,
       habits,
       habitLogs,
+      rules,
       externalRefs,
       radarItems,
       reviews,
@@ -4419,13 +4736,18 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   }, [conflicts, notify]);
 
   const clearSyncQueue = useCallback(
-    async (keepEntityIds?: ReadonlySet<string>): Promise<void> => {
+    async (
+      keepEntityIds?: ReadonlySet<string>,
+      options?: { silent?: boolean }
+    ): Promise<void> => {
       await localRepo.clearSyncQueue(keepEntityIds);
       if (keepEntityIds && keepEntityIds.size > 0) {
         setSyncQueue((prev) => prev.filter((item) => keepEntityIds.has(item.entityId)));
       } else {
         setSyncQueue([]);
-        notify('Fila local de alterações limpa.', 'neutral');
+        if (!options?.silent) {
+          notify('Fila local de alterações limpa.', 'neutral');
+        }
       }
     },
     [notify]
@@ -4473,12 +4795,29 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     );
   }, [isTestMode, notify]);
 
+  const activeAreas = useMemo(() => areas.filter((a) => !a.deletedAt), [areas]);
+  const activeProjects = useMemo(() => projects.filter((p) => !p.deletedAt), [projects]);
+  const activeRecords = useMemo(() => records.filter((r) => !r.deletedAt), [records]);
+  const activeHabits = useMemo(() => habits.filter((h) => !h.deletedAt), [habits]);
+  const activeHabitLogs = useMemo(() => habitLogs.filter((l) => !l.deletedAt), [habitLogs]);
+  const activeRules = useMemo(() => rules.filter((r) => !r.deletedAt), [rules]);
+  const activeExternalRefs = useMemo(
+    () => externalRefs.filter((r) => !r.deletedAt),
+    [externalRefs]
+  );
+  const activeRadarItems = useMemo(() => radarItems.filter((r) => !r.deletedAt), [radarItems]);
+  const activeReviews = useMemo(() => reviews.filter((r) => !r.deletedAt), [reviews]);
+  const activeFinanceSnapshots = useMemo(
+    () => financeSnapshots.filter((s) => !s.deletedAt),
+    [financeSnapshots]
+  );
+
   const inboxCount = useMemo(
     () =>
-      records.filter(
+      activeRecords.filter(
         (r) => r.recordType === 'entrada' && r.status !== 'arquivado' && r.archivedAt === null
       ).length,
-    [records]
+    [activeRecords]
   );
 
   const pendingConflictsCount = useMemo(
@@ -4487,8 +4826,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   );
 
   const pendingRadarCount = useMemo(
-    () => radarItems.filter((r) => r.status === 'pendente').length,
-    [radarItems]
+    () => activeRadarItems.filter((r) => r.status === 'pendente').length,
+    [activeRadarItems]
   );
 
   const value = useMemo<AnotaiContextValue>(
@@ -4530,19 +4869,19 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       dismissTip,
       restoreModuleTips,
       restoreAllTips,
-      areas,
-      projects,
+      areas: activeAreas,
+      projects: activeProjects,
       milestones,
-      records,
+      records: activeRecords,
       versions,
-      habits,
-      habitLogs,
-      rules,
-      externalRefs,
+      habits: activeHabits,
+      habitLogs: activeHabitLogs,
+      rules: activeRules,
+      externalRefs: activeExternalRefs,
       saveExternalRef,
       updateExternalRef,
       deleteExternalRef,
-      radarItems,
+      radarItems: activeRadarItems,
       pendingRadarCount,
       aiAutonomyLevel,
       setAiAutonomyLevel,
@@ -4554,17 +4893,18 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       settingsFocusSection,
       clearSettingsFocusSection,
       openAiSettings,
+      openSettingsTab,
       addRadarItems,
       updateRadarItemStatus,
       convertRadarItemToRecord,
       deleteRadarItem,
       runLocalRadarScan,
-      reviews,
+      reviews: activeReviews,
       reviewsInitialTab,
       openReviewsTab,
       saveReview,
       deleteReview,
-      financeSnapshots,
+      financeSnapshots: activeFinanceSnapshots,
       financeHookConfig,
       upsertFinanceSnapshot,
       importFinanceSnapshots,
@@ -4693,19 +5033,19 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       dismissTip,
       restoreModuleTips,
       restoreAllTips,
-      areas,
-      projects,
+      activeAreas,
+      activeProjects,
       milestones,
-      records,
+      activeRecords,
       versions,
-      habits,
-      habitLogs,
-      rules,
-      externalRefs,
+      activeHabits,
+      activeHabitLogs,
+      activeRules,
+      activeExternalRefs,
       saveExternalRef,
       updateExternalRef,
       deleteExternalRef,
-      radarItems,
+      activeRadarItems,
       pendingRadarCount,
       aiAutonomyLevel,
       setAiAutonomyLevel,
@@ -4717,17 +5057,18 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       settingsFocusSection,
       clearSettingsFocusSection,
       openAiSettings,
+      openSettingsTab,
       addRadarItems,
       updateRadarItemStatus,
       convertRadarItemToRecord,
       deleteRadarItem,
       runLocalRadarScan,
-      reviews,
+      activeReviews,
       reviewsInitialTab,
       openReviewsTab,
       saveReview,
       deleteReview,
-      financeSnapshots,
+      activeFinanceSnapshots,
       financeHookConfig,
       upsertFinanceSnapshot,
       importFinanceSnapshots,

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useOutletContext } from 'react-router-dom';
+import { useOutletContext } from 'react-router-dom';
 import { Bot, Loader2, Send, Trash2 } from 'lucide-react';
 import { MissingGeminiKeyNotice } from '../../../../components/MissingGeminiKeyNotice';
+import { useAnotai } from '../../../../context/AnotaiContext';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
 import {
   isGeminiKeyConfigError,
@@ -22,7 +23,7 @@ const QUICK_PROMPTS = [
 export const AssistantView: React.FC = () => {
   const { user, allTransactions, configs, isTestMode } = useFinance();
   const { ap } = useOutletContext<FinanceOutletContext>();
-  const navigate = useNavigate();
+  const { openAiSettings } = useAnotai();
   const geminiKey = useGeminiKeyStatus(user.uid);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -40,7 +41,7 @@ export const AssistantView: React.FC = () => {
   }, [geminiKey.configured]);
 
   const openFinanceAiSettings = () => {
-    navigate('/financeiro/configuracoes?tab=geral&focus=ia');
+    openAiSettings();
   };
 
   const ignoreNeutral = configs.interface.ignoreNeutral !== false;
