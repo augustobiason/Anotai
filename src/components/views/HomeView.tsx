@@ -29,9 +29,11 @@ import {
   Tag,
   Wallet,
   X,
+  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
+import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
 import type {
   DashboardBlockConfig,
   DashboardBlockMaxItems,
@@ -162,8 +164,19 @@ export function HomeView() {
     currentFinanceMonthKey,
     getMonthlyFinanceBridgeSummary,
     notify,
+    openAiSettings,
   } = useAnotai();
   const { isAdmin, user } = useAuth();
+  const geminiKey = useGeminiKeyStatus(user?.uid);
+  const aiBannerDismissKey = user?.uid ? `anotai_dismiss_ai_banner_v1_${user.uid}` : 'anotai_dismiss_ai_banner_v1';
+  const [aiBannerDismissed, setAiBannerDismissed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(aiBannerDismissKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const showAiBanner = !geminiKey.configured && !aiBannerDismissed;
 
   const currentFinanceSummary = useMemo(
     () => (isAdmin ? getMonthlyFinanceBridgeSummary(currentFinanceMonthKey) : null),
@@ -2118,6 +2131,40 @@ export function HomeView() {
           <span className="hidden sm:inline">Personalizar</span>
         </button>
       </header>
+
+      {showAiBanner && (
+        <div
+          role="region"
+          aria-label="Aviso de ativação da Inteligência Artificial"
+          onClick={() => openAiSettings()}
+          className="group relative flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface)] sm:p-4.5"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]">
+              <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <p className="font-medium text-[var(--foreground)]">
+                Ative a IA gratuita para categorizar gastos, resumir ideias e organizar suas tarefas — Toque para configurar em 1 min
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Dispensar aviso"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAiBannerDismissed(true);
+              try {
+                window.localStorage.setItem(aiBannerDismissKey, 'true');
+              } catch {}
+            }}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--foreground)] transition-colors"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
 
       {visibleBlocks.length === 0 ? (
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center">

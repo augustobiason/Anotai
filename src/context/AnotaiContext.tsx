@@ -513,6 +513,9 @@ interface AnotaiContextValue {
   vaultModalMode: VaultModalMode;
   openVaultModal: (mode: Exclude<VaultModalMode, null>) => void;
   closeVaultModal: () => void;
+  aiActivationModalOpen: boolean;
+  openAiActivationModal: () => void;
+  closeAiActivationModal: () => void;
   initializeVault: (
     masterPassword: string
   ) => Promise<{ recoveryKeyFormatted: string; sealedCount: number }>;
@@ -710,6 +713,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [encryptedGeminiKey, setEncryptedGeminiKey] = useState<EncryptedEnvelope | null>(null);
   const [isVaultUnlocked, setIsVaultUnlocked] = useState<boolean>(false);
   const [vaultModalMode, setVaultModalMode] = useState<VaultModalMode>(null);
+  const [aiActivationModalOpen, setAiActivationModalOpen] = useState(false);
   // DEK resides strictly in JS memory — never written to localStorage, sessionStorage or IndexedDB.
   const vaultDekRef = useRef<CryptoKey | null>(null);
 
@@ -1173,6 +1177,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const closeVaultModal = useCallback(() => {
     setVaultModalMode(null);
   }, []);
+
+  const openAiActivationModal = useCallback(() => setAiActivationModalOpen(true), []);
+  const closeAiActivationModal = useCallback(() => setAiActivationModalOpen(false), []);
 
   const hydrateAllWithDek = useCallback(
     async (dek: CryptoKey) => {
@@ -4955,6 +4962,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       vaultModalMode,
       openVaultModal,
       closeVaultModal,
+      aiActivationModalOpen,
+      openAiActivationModal,
+      closeAiActivationModal,
       initializeVault,
       unlockVault,
       lockVault,

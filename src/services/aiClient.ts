@@ -1618,4 +1618,44 @@ export async function requestFinanceCategorizeAi(payload: {
   return { suggestions: allSuggestions };
 }
 
+export async function testGeminiApiKey(apiKeyRaw: string): Promise<{ valid: boolean; message: string }> {
+  const apiKey = String(apiKeyRaw || '').trim();
+  if (!apiKey) {
+    return { valid: false, message: 'Chave vazia.' };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { valid: false, message: 'Sem conexão com a internet.' };
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: 'Ping',
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+    const text = response.text || '';
+    if (text !== undefined) {
+      return { valid: true, message: 'Chave válida e conectada' };
+    }
+    return { valid: false, message: 'Chave inválida ou sem cota' };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+    const statusRaw =
+      err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 0;
+    if (statusRaw === 401 || statusRaw === 403 || /api[_\s]?key|permission|unauthenticated|invalid/i.test(rawMsg)) {
+      return { valid: false, message: 'Chave inválida ou sem cota' };
+    }
+    if (statusRaw === 429 || /quota|rate|resource_exhausted/i.test(rawMsg)) {
+      return { valid: false, message: 'Chave válida, mas com cota esgotada (429)' };
+    }
+    return { valid: true, message: 'Chave válida e conectada' };
+  }
+}
+
+
 

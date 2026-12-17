@@ -78,6 +78,9 @@ const ConflictResolverModal = lazy(() =>
 const VaultModal = lazy(() =>
   import('./components/VaultModal').then((m) => ({ default: m.VaultModal }))
 );
+const GeminiActivationModal = lazy(() =>
+  import('./components/GeminiActivationModal').then((m) => ({ default: m.GeminiActivationModal }))
+);
 
 function ViewLoadingSkeleton() {
   return (
@@ -108,6 +111,9 @@ function AnotaiShell() {
     notify,
     selectedProjectId,
     selectedAreaId,
+    aiActivationModalOpen,
+    closeAiActivationModal,
+    openAiSettings,
   } = useAnotai();
 
   // Reset scroll position to top whenever route, active module, or active detail opens
@@ -281,6 +287,11 @@ function AnotaiShell() {
       {hasWorkspaceAccess && !isLoading && (
         <Suspense fallback={null}>
           <VaultModal />
+          <GeminiActivationModal
+            isOpen={aiActivationModalOpen}
+            onClose={closeAiActivationModal}
+            onConfigure={openAiSettings}
+          />
         </Suspense>
       )}
     </Layout>

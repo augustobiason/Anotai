@@ -42,6 +42,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
+import { testGeminiApiKey } from '../../services/aiClient';
 import {
   DEFAULT_GEMINI_MODEL_PRIORITY,
   GEMINI_MODEL_CATALOG,
@@ -301,6 +302,8 @@ export function SettingsView() {
   const [geminiDraft, setGeminiDraft] = useState(geminiKey.deviceKey);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [savingGemini, setSavingGemini] = useState(false);
+  const [testingGemini, setTestingGemini] = useState(false);
+  const [testResult, setTestResult] = useState<{ valid: boolean; message: string } | null>(null);
   const [modelPriority, setModelPriority] = useState<string[]>(() =>
     getGeminiModelPriority(user?.uid)
   );
@@ -1192,7 +1195,7 @@ export function SettingsView() {
               </button>
             </div>
 
-            <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+            <div className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-[var(--muted)]">
                   Status neste dispositivo
@@ -1212,6 +1215,36 @@ export function SettingsView() {
                 </span>
               </div>
 
+              {/* 1. Guia Rápido de Configuração */}
+              <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs leading-relaxed text-[var(--foreground)]">
+                <p className="font-semibold text-[var(--foreground)]">Guia de configuração da chave Gemini (4 passos):</p>
+                <ol className="list-decimal space-y-1.5 pl-4 text-[var(--muted)]">
+                  <li>
+                    Clique em <strong className="text-[var(--foreground)]">&ldquo;Abrir Google AI Studio&rdquo;</strong> abaixo e entre com sua conta Google.
+                  </li>
+                  <li>
+                    Clique em <strong className="text-[var(--foreground)]">&ldquo;Criar chave de API&rdquo;</strong> (<em className="text-[var(--foreground)]">Create API key</em>) e em seguida <strong className="text-[var(--foreground)]">&ldquo;Criar uma nova chave&rdquo;</strong>.
+                  </li>
+                  <li>
+                    Dê um nome para a chave (ex.: <em className="text-[var(--foreground)]">Anotaí</em>), clique em <strong className="text-[var(--foreground)]">&ldquo;Escolha um projeto importado&rdquo;</strong> &rarr; <strong className="text-[var(--foreground)]">&ldquo;Criar projeto&rdquo;</strong> (digite um nome e confirme) e toque em <strong className="text-[var(--foreground)]">&ldquo;Criar chave&rdquo;</strong>.
+                  </li>
+                  <li>
+                    Copie o código gerado (<code className="font-mono text-[var(--foreground)]">AIza...</code>), volte aqui e clique em <strong className="text-[var(--foreground)]">Colar</strong>.
+                  </li>
+                </ol>
+                <div className="pt-2">
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)]"
+                  >
+                    <span>Abrir Google AI Studio</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </a>
+                </div>
+              </div>
+
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -1222,6 +1255,7 @@ export function SettingsView() {
                     if (!trimmed) {
                       geminiKey.removeKey();
                       await syncEncryptedGeminiKey(null);
+                      setTestResult(null);
                       notify('Chave da API Gemini removida deste dispositivo e da nuvem.', 'neutral');
                       return;
                     }
@@ -1244,82 +1278,139 @@ export function SettingsView() {
                     setSavingGemini(false);
                   }
                 }}
-                className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                className="space-y-3"
               >
-                <div className="relative min-w-0 flex-1">
-                  <label htmlFor="gemini-api-key-input" className="sr-only">
-                    Chave da API Gemini
-                  </label>
-                  <input
-                    id="gemini-api-key-input"
-                    type={showGeminiKey ? 'text' : 'password'}
-                    value={geminiDraft}
-                    onChange={(e) => setGeminiDraft(e.target.value)}
-                    placeholder="Cole sua chave do Google AI Studio (AIza...)"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] py-2 pl-3 pr-10 font-mono-tabular text-base text-[var(--foreground)] placeholder:font-sans placeholder:text-[var(--muted-soft)] sm:text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGeminiKey((v) => !v)}
-                    aria-label={showGeminiKey ? 'Ocultar chave da API' : 'Mostrar chave da API'}
-                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
-                  >
-                    {showGeminiKey ? (
-                      <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    )}
-                  </button>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={savingGemini || geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45 sm:min-h-[38px]"
-                  >
-                    {savingGemini ? 'Salvando...' : 'Salvar chave'}
-                  </button>
-                  {geminiKey.deviceKey && (
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="relative min-w-0 flex-1">
+                    <label htmlFor="gemini-api-key-input" className="sr-only">
+                      Chave da API Gemini
+                    </label>
+                    <input
+                      id="gemini-api-key-input"
+                      type={showGeminiKey ? 'text' : 'password'}
+                      value={geminiDraft}
+                      onChange={(e) => {
+                        setGeminiDraft(e.target.value);
+                        setTestResult(null);
+                      }}
+                      placeholder="Cole sua chave do Google AI Studio (AIza...)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] py-2 pl-3 pr-10 font-mono-tabular text-base text-[var(--foreground)] placeholder:font-sans placeholder:text-[var(--muted-soft)] sm:text-xs"
+                    />
                     <button
                       type="button"
-                      disabled={savingGemini}
+                      onClick={() => setShowGeminiKey((v) => !v)}
+                      aria-label={showGeminiKey ? 'Ocultar chave da API' : 'Mostrar chave da API'}
+                      className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                    >
+                      {showGeminiKey ? (
+                        <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      )}
+                    </button>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingGemini || testingGemini}
                       onClick={async () => {
-                        if (savingGemini) return;
-                        setSavingGemini(true);
                         try {
-                          geminiKey.removeKey();
-                          setGeminiDraft('');
-                          await syncEncryptedGeminiKey(null);
-                          notify(
-                            'Chave da API Gemini removida deste dispositivo e da nuvem.',
-                            'neutral'
-                          );
+                          const text = await navigator.clipboard.readText();
+                          if (text && text.trim()) {
+                            const trimmed = text.trim();
+                            setGeminiDraft(trimmed);
+                            setTestResult(null);
+                            notify('Chave colada da área de transferência.', 'neutral');
+                            setTestingGemini(true);
+                            const res = await testGeminiApiKey(trimmed);
+                            setTestResult(res);
+                          } else {
+                            notify('A área de transferência está vazia ou inacessível.', 'neutral');
+                          }
+                        } catch {
+                          notify('Não foi possível ler a área de transferência. Cole manualmente.', 'neutral');
                         } finally {
-                          setSavingGemini(false);
+                          setTestingGemini(false);
                         }
                       }}
-                      className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45 sm:min-h-[38px]"
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] sm:min-h-[38px]"
                     >
-                      Remover chave
+                      Colar
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      disabled={savingGemini || testingGemini || !geminiDraft.trim()}
+                      onClick={async () => {
+                        const trimmed = geminiDraft.trim();
+                        if (!trimmed) return;
+                        setTestingGemini(true);
+                        setTestResult(null);
+                        try {
+                          const res = await testGeminiApiKey(trimmed);
+                          setTestResult(res);
+                        } catch (err) {
+                          setTestResult({
+                            valid: false,
+                            message: err instanceof Error ? err.message : 'Chave inválida ou sem cota',
+                          });
+                        } finally {
+                          setTestingGemini(false);
+                        }
+                      }}
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45 sm:min-h-[38px]"
+                    >
+                      {testingGemini ? <Loader2 size={13} className="animate-spin" /> : null}
+                      <span>{testingGemini ? 'Testando...' : 'Testar chave'}</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingGemini || testingGemini || geminiDraft.trim() === geminiKey.deviceKey || !geminiDraft.trim()}
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45 sm:min-h-[38px]"
+                    >
+                      {savingGemini ? 'Salvando...' : 'Salvar chave'}
+                    </button>
+                    {geminiKey.deviceKey && (
+                      <button
+                        type="button"
+                        disabled={savingGemini || testingGemini}
+                        onClick={async () => {
+                          if (savingGemini) return;
+                          setSavingGemini(true);
+                          try {
+                            geminiKey.removeKey();
+                            setGeminiDraft('');
+                            setTestResult(null);
+                            await syncEncryptedGeminiKey(null);
+                            notify(
+                              'Chave da API Gemini removida deste dispositivo e da nuvem.',
+                              'neutral'
+                            );
+                          } finally {
+                            setSavingGemini(false);
+                          }
+                        }}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45 sm:min-h-[38px]"
+                      >
+                        Remover chave
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </form>
 
-              <p className="text-[11px] leading-relaxed text-[var(--muted)]">
-                Obtenha uma chave gratuita ou vinculada ao seu projeto em{' '}
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-[var(--accent)] underline-offset-4 hover:underline"
-                >
-                  Google AI Studio
-                </a>
-                .
-              </p>
+                {testResult && (
+                  <div
+                    className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                      testResult.valid
+                        ? 'border-[var(--status-ok)] bg-[var(--status-ok-soft)] text-[var(--status-ok)]'
+                        : 'border-[var(--status-alert)] bg-[var(--status-alert-soft)] text-[var(--status-alert)]'
+                    }`}
+                  >
+                    {testResult.valid ? 'Chave válida e conectada' : 'Chave inválida ou sem cota'}
+                  </div>
+                )}
+              </form>
             </div>
           </section>
 

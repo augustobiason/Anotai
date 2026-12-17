@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
+import { useAnotai } from '../../../../context/AnotaiContext';
 import { requestFinanceCategorizeAi } from '../../../../services/aiClient';
 import { useFinance } from '../../context/FinanceContext';
 import type { Modality, Transaction, TxKind } from '../../types/finance';
@@ -68,6 +69,7 @@ export const TransactionsView: React.FC = () => {
     updateConfig,
     showToast,
   } = useFinance();
+  const { openAiActivationModal } = useAnotai();
   const { ap } = useOutletContext<FinanceOutletContext>();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -413,7 +415,7 @@ export const TransactionsView: React.FC = () => {
       return;
     }
     if (!geminiKey.configured) {
-      showToast('Cadastre sua chave da API Gemini nas Configurações para usar a IA.');
+      openAiActivationModal();
       return;
     }
 
