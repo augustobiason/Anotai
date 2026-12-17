@@ -1,14 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import {
   ArrowDownRight,
   ArrowUpRight,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronUp,
+  CreditCard,
   Inbox,
+  PieChart,
   PiggyBank,
   Plus,
+  Repeat,
   Sparkles,
   TrendingUp,
   User,
@@ -26,18 +30,31 @@ import type { FinanceOutletContext } from '../Shell';
 import { OutrasModal } from '../modals/OutrasModal';
 import {
   apMatch,
+  apRefMonth,
   computePriorityTips,
+  fmtApDate,
   invType,
   isExcludedRow,
   subsData,
 } from '../../utils/analytics';
 import { bankTheme, catMap, catMetaOf, MODS } from '../../utils/financeRules';
-import { brl, dmy, pct, sum } from '../../utils/format';
+import { brl, curYM, dim, dmy, mname, pad, pct, sum } from '../../utils/format';
 
 interface PieSlice {
   label: string;
   value: number;
   color: string;
+}
+
+interface UpcomingBill {
+  id: string;
+  label: string;
+  day: number;
+  amount: number | null;
+  kind: 'sub' | 'card';
+  statusText: string;
+  tone: 'alert' | 'warn' | 'muted';
+  sortOrder: number;
 }
 
 const SvgPieCard: React.FC<{
@@ -85,7 +102,7 @@ const SvgPieCard: React.FC<{
   return (
     <div className="card flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="!m-0 !text-base">{title}</h3>
+        <h3 className="!m-0 !bg-none !p-0 !text-base font-semibold">{title}</h3>
         <span className="font-mono-tabular text-xs font-semibold text-[var(--muted)] tabular-nums">
           {brl(total)}
         </span>
@@ -127,14 +144,14 @@ const SvgPieCard: React.FC<{
               const share = (sl.value / total) * 100;
               const inner = (
                 <div className="flex items-start justify-between gap-2 text-xs">
-                  <div className="flex items-start gap-2 min-w-0">
+                  <div className="flex min-w-0 items-start gap-2">
                     <span
                       className="mt-1 h-2.5 w-2.5 shrink-0 rounded-[2px]"
                       style={{ backgroundColor: sl.color }}
                     />
-                    <span className="font-medium leading-snug break-words">{sl.label}</span>
+                    <span className="break-words font-medium leading-snug">{sl.label}</span>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 font-mono-tabular tabular-nums">
+                  <div className="flex shrink-0 items-center gap-1.5 font-mono-tabular tabular-nums">
                     <span className="text-[var(--muted)]">{pct(share)}</span>
                     <span className="font-semibold">{brl(sl.value)}</span>
                   </div>
@@ -233,7 +250,7 @@ const FinanceInboxSection: React.FC<{
         className="flex min-h-[40px] w-full items-center justify-between gap-2 text-left"
         aria-expanded={expanded}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--accent-soft)] text-[var(--accent)]">
             <Inbox size={15} />
           </span>
@@ -244,7 +261,7 @@ const FinanceInboxSection: React.FC<{
                 {items.length}
               </span>
             </div>
-            <p className="text-xs text-[var(--muted)] truncate">
+            <p className="truncate text-xs text-[var(--muted)]">
               Gastos rápidos privados aguardando conta, categoria e confirmação
             </p>
           </div>
@@ -267,10 +284,10 @@ const FinanceInboxSection: React.FC<{
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold leading-snug break-words">
+                    <div className="break-words text-sm font-semibold leading-snug">
                       {item.description}
                     </div>
-                    <div className="text-xs text-[var(--muted)] font-mono-tabular tabular-nums">
+                    <div className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
                       Capturado para {dmy(draft.txDate)}
                     </div>
                   </div>
@@ -286,7 +303,7 @@ const FinanceInboxSection: React.FC<{
                       value={draft.bank}
                       onChange={(e) => patchDraft(item, { bank: e.target.value })}
                       disabled={isBusy}
-                      className="pf-input w-full min-h-[40px] text-base sm:text-xs"
+                      className="pf-input min-h-[40px] w-full text-base sm:text-xs"
                     >
                       {bankOptions.map((b) => (
                         <option key={b} value={b}>
@@ -302,7 +319,7 @@ const FinanceInboxSection: React.FC<{
                       value={draft.cat}
                       onChange={(e) => patchDraft(item, { cat: e.target.value })}
                       disabled={isBusy}
-                      className="pf-input w-full min-h-[40px] text-base sm:text-xs"
+                      className="pf-input min-h-[40px] w-full text-base sm:text-xs"
                     >
                       {categoryOptions.map((c) => (
                         <option key={c} value={c}>
@@ -318,7 +335,7 @@ const FinanceInboxSection: React.FC<{
                       value={draft.mod}
                       onChange={(e) => patchDraft(item, { mod: e.target.value as Modality })}
                       disabled={isBusy}
-                      className="pf-input w-full min-h-[40px] text-base sm:text-xs"
+                      className="pf-input min-h-[40px] w-full text-base sm:text-xs"
                     >
                       {MODS.map((m) => (
                         <option key={m || 'none'} value={m}>
@@ -335,7 +352,7 @@ const FinanceInboxSection: React.FC<{
                       value={draft.txDate}
                       onChange={(e) => patchDraft(item, { txDate: e.target.value })}
                       disabled={isBusy}
-                      className="pf-input w-full min-h-[40px] font-mono-tabular text-base sm:text-xs tabular-nums"
+                      className="pf-input min-h-[40px] w-full font-mono-tabular text-base tabular-nums sm:text-xs"
                     />
                   </label>
                 </div>
@@ -448,6 +465,23 @@ export const OverviewView: React.FC = () => {
   const [editingShareId, setEditingShareId] = useState<string | null>(null);
   const [customPartnerValStr, setCustomPartnerValStr] = useState('');
 
+  const userToggledChartsRef = useRef(false);
+  const [chartsExpanded, setChartsExpanded] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (!userToggledChartsRef.current) {
+        setChartsExpanded(e.matches);
+      }
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   const ignoreNeutral = configs.interface.ignoreNeutral !== false;
   const pendingShares = useMemo(
     () => incomingShares.filter((s) => s.status === 'pending'),
@@ -464,6 +498,16 @@ export const OverviewView: React.FC = () => {
     return cats.length > 0 ? cats : ['Outros'];
   }, [configs.categorias.out]);
 
+  const periodLabel = useMemo(() => {
+    if (ap.mode === 'month' && /^\d{4}-\d{2}$/.test(ap.ym || '')) {
+      return mname(ap.ym);
+    }
+    if (ap.d0 && ap.d1) return `${fmtApDate(ap.d0)} a ${fmtApDate(ap.d1)}`;
+    if (ap.d0) return `A partir de ${fmtApDate(ap.d0)}`;
+    if (ap.d1) return `Até ${fmtApDate(ap.d1)}`;
+    return 'Todo o histórico';
+  }, [ap]);
+
   const {
     incTotal,
     outTotal,
@@ -479,6 +523,7 @@ export const OverviewView: React.FC = () => {
     subsTotal,
     subsCount,
     priorityTips,
+    upcomingBills,
   } = useMemo(() => {
     const excFn = (r: (typeof allTransactions)[number]) =>
       isExcludedRow(r, configs.categorias, ignoreNeutral);
@@ -538,6 +583,101 @@ export const OverviewView: React.FC = () => {
     const upToPeriod = allTransactions.filter((r) => !excFn(r) && (!ap.d1 || r.date <= ap.d1));
     const tips = computePriorityTips(upToPeriod.length ? upToPeriod : periodRows, configs.categorias);
 
+    const today = new Date();
+    const curMonthYm = curYM();
+    const refMonthYm = apRefMonth(ap, allTransactions, excFn);
+    const isViewingCurMonth = refMonthYm === curMonthYm;
+    const todayDay = today.getDate();
+
+    const bills: UpcomingBill[] = [];
+    subs.forEach((s) => {
+      if (s.paid) return;
+      const monthLen = dim(s.ref || refMonthYm);
+      const effectiveDay = Math.min(
+        Math.max(1, Math.round(configs.assinaturas.dueDays?.[s.k] ?? s.day)),
+        monthLen
+      );
+      let statusText = `Dia ${pad(effectiveDay)}`;
+      let tone: UpcomingBill['tone'] = 'muted';
+      let sortOrder = effectiveDay;
+
+      if (isViewingCurMonth && s.ref === curMonthYm) {
+        const diff = effectiveDay - todayDay;
+        if (diff === 0) {
+          statusText = 'Vence hoje';
+          tone = 'alert';
+          sortOrder = 0;
+        } else if (diff === 1) {
+          statusText = 'Vence amanhã';
+          tone = 'warn';
+          sortOrder = 1;
+        } else if (diff > 1) {
+          statusText = `Em ${diff} dias · dia ${pad(effectiveDay)}`;
+          tone = diff <= 5 ? 'warn' : 'muted';
+          sortOrder = diff;
+        } else {
+          statusText = `Em aberto · dia ${pad(effectiveDay)}`;
+          tone = 'alert';
+          sortOrder = -1;
+        }
+      }
+
+      bills.push({
+        id: `sub-${s.k}`,
+        label: s.name,
+        day: effectiveDay,
+        amount: s.habit,
+        kind: 'sub',
+        statusText,
+        tone,
+        sortOrder,
+      });
+    });
+
+    configs.formatos.formats.forEach((fmt) => {
+      if (!fmt.dueDay || !Number.isFinite(fmt.dueDay)) return;
+      const clampedDue = Math.min(Math.max(1, Math.round(fmt.dueDay)), dim(curMonthYm));
+      const bankSpend = outBankMap[fmt.name] || 0;
+      let statusText = `Vence dia ${pad(clampedDue)}`;
+      let tone: UpcomingBill['tone'] = 'muted';
+      let sortOrder = clampedDue;
+
+      if (isViewingCurMonth) {
+        let diff = clampedDue - todayDay;
+        if (diff < 0) {
+          diff = dim(curMonthYm) - todayDay + clampedDue;
+        }
+        if (diff === 0) {
+          statusText = 'Vence hoje';
+          tone = 'alert';
+          sortOrder = 0;
+        } else if (diff === 1) {
+          statusText = 'Vence amanhã';
+          tone = 'warn';
+          sortOrder = 1;
+        } else {
+          statusText = `Em ${diff} dias · dia ${pad(clampedDue)}`;
+          tone = diff <= 5 ? 'warn' : 'muted';
+          sortOrder = diff;
+        }
+      }
+
+      bills.push({
+        id: `card-${fmt.id}`,
+        label: `Fatura ${fmt.name}`,
+        day: clampedDue,
+        amount: bankSpend > 0 ? bankSpend : null,
+        kind: 'card',
+        statusText,
+        tone,
+        sortOrder,
+      });
+    });
+
+    bills.sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.day - b.day || a.label.localeCompare(b.label, 'pt-BR')
+    );
+
     return {
       incTotal: incT,
       outTotal: outT,
@@ -565,6 +705,7 @@ export const OverviewView: React.FC = () => {
       subsTotal: sum(subs.map((s) => s.habit)),
       subsCount: subs.length,
       priorityTips: tips,
+      upcomingBills: bills,
     };
   }, [allTransactions, ap, configs, ignoreNeutral]);
 
@@ -584,7 +725,9 @@ export const OverviewView: React.FC = () => {
           <div className="card space-y-2 border-[var(--accent)]">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Users size={16} className="text-[var(--accent)]" />
-              <span>Gastos compartilhados pendentes ({pendingShares.length})</span>
+              <span className="tabular-nums">
+                Gastos compartilhados pendentes ({pendingShares.length})
+              </span>
             </div>
             {pendingShares.map((sh) => (
               <div
@@ -593,7 +736,7 @@ export const OverviewView: React.FC = () => {
               >
                 <div>
                   <div className="font-semibold">
-                    {sh.desc} · <span className="text-[var(--muted)]">{dmy(sh.date)}</span>
+                    {sh.desc} · <span className="text-[var(--muted)] tabular-nums">{dmy(sh.date)}</span>
                   </div>
                   <div className="text-[var(--muted)] tabular-nums">
                     Enviado por {sh.senderName} · Total {brl(sh.totalVal)} · Sua parte:{' '}
@@ -682,9 +825,13 @@ export const OverviewView: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Users size={16} className="text-[var(--accent)]" />
-              <span>Validação de Gastos Compartilhados ({pendingShares.length})</span>
+              <span className="tabular-nums">
+                Validação de Gastos Compartilhados ({pendingShares.length})
+              </span>
             </div>
-            <span className="bdg warn">Aguardando validação</span>
+            <span className="text-xs font-medium text-[var(--status-warn)]">
+              Aguardando validação
+            </span>
           </div>
           <div className="space-y-2">
             {pendingShares.map((sh) => {
@@ -747,7 +894,7 @@ export const OverviewView: React.FC = () => {
                           className="btn btn-primary btn--xs"
                         >
                           <Check size={12} />
-                          <span>Aceitar ({brl(sh.partnerVal)})</span>
+                          <span className="tabular-nums">Aceitar ({brl(sh.partnerVal)})</span>
                         </button>
                         <button
                           type="button"
@@ -777,164 +924,305 @@ export const OverviewView: React.FC = () => {
         </div>
       )}
 
-      {/* 3 Primary KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div className="card flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            <span>Entradas</span>
-            <ArrowUpRight size={16} className="text-[var(--status-ok)]" />
-          </div>
-          <div className="font-mono-tabular text-2xl font-bold text-[var(--status-ok)] tabular-nums">
-            {brl(incTotal)}
-          </div>
-          <div className="text-xs text-[var(--muted)]">Receitas líquidas no período</div>
+      {/* Single Compact Monthly Summary Card (Anotaí Início pattern) */}
+      <section
+        aria-label="Resumo mensal"
+        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+          <h2 className="!m-0 !bg-none !p-0 font-display text-base font-semibold text-[var(--foreground)]">
+            Resumo mensal
+          </h2>
+          <span className="text-xs capitalize text-[var(--muted)] tabular-nums">
+            {periodLabel}
+          </span>
         </div>
 
-        <div className="card flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            <span>Saídas</span>
-            <ArrowDownRight size={16} className="text-[var(--status-alert)]" />
-          </div>
-          <div className="font-mono-tabular text-2xl font-bold text-[var(--status-alert)] tabular-nums">
-            {brl(outTotal)}
-          </div>
-          <div className="text-xs text-[var(--muted)]">Despesas consideradas no período</div>
-        </div>
-
-        <div className="card flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            <span>Taxa de Poupança</span>
-            <PiggyBank size={16} className="text-[var(--accent)]" />
-          </div>
-          <div
-            className={`font-mono-tabular text-2xl font-bold tabular-nums ${
-              sobra >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-alert)]'
-            }`}
-          >
-            {pct(savingsRate)}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)] tabular-nums">
-            <span>
-              Sobra: <strong className="text-[var(--foreground)]">{brl(sobra)}</strong>
-            </span>
-            <span>
-              Aportes: <strong className="text-[var(--foreground)]">{brl(invAportes)}</strong>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Interactive Pie Charts */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <SvgPieCard
-          title="Receitas por categoria"
-          entries={inByCat}
-          emptyText="Sem receitas no período"
-          onOpenOutras={(title, total, items) => setOutrasModal({ title, total, items })}
-        />
-        <SvgPieCard
-          title="Saídas por categoria"
-          entries={outByCat}
-          emptyText="Sem saídas no período"
-          onOpenOutras={(title, total, items) => setOutrasModal({ title, total, items })}
-        />
-        <SvgPieCard
-          title="Saídas por banco / cartão"
-          entries={outByBank}
-          emptyText="Sem saídas no período"
-          onOpenOutras={(title, total, items) => setOutrasModal({ title, total, items })}
-        />
-      </div>
-
-      {/* Insights Summary Card */}
-      <div className="card space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles size={18} className="text-[var(--accent)]" />
-            <h3 className="!m-0 !text-base">Insights e Economia</h3>
-          </div>
-          <Link to="/financeiro/insights" className="btn btn-secondary btn--sm">
-            Ver análise completa
-          </Link>
-        </div>
-
-        <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            Resumo do Período
-          </div>
-          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-            <div>
-              <div className="text-[var(--muted)]">Entradas</div>
-              <div className="font-mono-tabular text-sm font-bold text-[var(--status-ok)] tabular-nums">
-                {brl(incTotal)}
-              </div>
+        <div className="mt-3.5 grid grid-cols-3 divide-x divide-[var(--border)]">
+          <div className="min-w-0 pr-2 sm:pr-4">
+            <div className="flex items-center gap-1 text-[11px] font-medium text-[var(--muted)]">
+              <ArrowUpRight
+                size={13}
+                className="shrink-0 text-[var(--status-ok)]"
+                aria-hidden="true"
+              />
+              <span className="truncate">Entradas</span>
             </div>
-            <div>
-              <div className="text-[var(--muted)]">Saídas</div>
-              <div className="font-mono-tabular text-sm font-bold text-[var(--status-alert)] tabular-nums">
-                {brl(outTotal)}
-              </div>
-            </div>
-            <div>
-              <div className="text-[var(--muted)]">Sobra do período</div>
-              <div
-                className={`font-mono-tabular text-sm font-bold tabular-nums ${
-                  sobra >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-alert)]'
-                }`}
-              >
-                {brl(sobra)} ({pct(savingsRate)})
-              </div>
-            </div>
-            <div>
-              <div className="text-[var(--muted)]">Assinaturas / Fixas</div>
-              <div className="font-mono-tabular text-sm font-bold tabular-nums">
-                {subsCount} ({brl(subsTotal)}/mês)
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">
-            Recomendações Prioritárias
-          </div>
-          {priorityTips.length === 0 ? (
-            <p className="text-xs text-[var(--muted)]">
-              Adicione mais histórico mensal para receber recomendações de economia personalizadas.
+            <p className="mt-1 break-words text-[13px] font-semibold tracking-tight text-[var(--status-ok)] tabular-nums sm:text-xl">
+              {brl(incTotal)}
             </p>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {priorityTips.slice(0, 3).map((tip, idx) => (
-                <div
-                  key={tip.t}
-                  className="flex flex-col justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-sm">{tip.t}</span>
-                      <span className="bdg warn shrink-0 tabular-nums">#{idx + 1}</span>
+          </div>
+
+          <div className="min-w-0 px-2 sm:px-4">
+            <div className="flex items-center gap-1 text-[11px] font-medium text-[var(--muted)]">
+              <ArrowDownRight
+                size={13}
+                className="shrink-0 text-[var(--status-alert)]"
+                aria-hidden="true"
+              />
+              <span className="truncate">Saídas</span>
+            </div>
+            <p className="mt-1 break-words text-[13px] font-semibold tracking-tight text-[var(--status-alert)] tabular-nums sm:text-xl">
+              {brl(outTotal)}
+            </p>
+          </div>
+
+          <div className="min-w-0 pl-2 sm:pl-4">
+            <div className="flex items-center gap-1 text-[11px] font-medium text-[var(--muted)]">
+              <PiggyBank
+                size={13}
+                className="shrink-0 text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              <span className="truncate sm:hidden">Poupança</span>
+              <span className="hidden truncate sm:inline">Taxa de Poupança</span>
+            </div>
+            <p
+              className={`mt-1 text-[13px] font-semibold tracking-tight tabular-nums sm:text-xl ${
+                sobra >= 0 ? 'text-[var(--status-ok)]' : 'text-[var(--status-alert)]'
+              }`}
+            >
+              {pct(savingsRate)}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[var(--border)] pt-2.5 text-xs text-[var(--muted)] tabular-nums">
+          <span>
+            Sobra:{' '}
+            <strong
+              className={`font-semibold ${
+                sobra >= 0 ? 'text-[var(--foreground)]' : 'text-[var(--status-alert)]'
+              }`}
+            >
+              {brl(sobra)}
+            </strong>
+          </span>
+          <span>
+            Aportes:{' '}
+            <strong className="font-semibold text-[var(--foreground)]">{brl(invAportes)}</strong>
+          </span>
+        </div>
+      </section>
+
+      {/* Prioritized Insights Financeiros & Contas a Vencer */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <section
+          aria-label="Insights Financeiros"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-7"
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <Sparkles
+                  size={16}
+                  className="shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <h3 className="!m-0 !bg-none !p-0 font-display text-base font-semibold text-[var(--foreground)]">
+                  Insights Financeiros
+                </h3>
+              </div>
+              <Link
+                to="/financeiro/insights"
+                className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Ver análise completa
+              </Link>
+            </div>
+
+            {priorityTips.length === 0 ? (
+              <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
+                Adicione mais histórico mensal para receber recomendações de economia personalizadas.
+              </p>
+            ) : (
+              <ul className="mt-1 divide-y divide-[var(--border)]">
+                {priorityTips.slice(0, 3).map((tip, idx) => (
+                  <li key={tip.t} className="space-y-1 py-3 first:pt-2.5 last:pb-0">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-[var(--foreground)]">
+                        {tip.t}
+                      </span>
+                      <span className="font-mono-tabular shrink-0 text-[11px] font-semibold text-[var(--muted)] tabular-nums">
+                        #{idx + 1}
+                      </span>
                     </div>
-                    <p className="text-xs text-[var(--muted)] leading-relaxed">{tip.ev}</p>
-                    <p className="text-xs font-medium text-[var(--foreground)] leading-relaxed">
-                      {tip.x}
-                    </p>
-                  </div>
-                  <div className="pt-1 font-mono-tabular text-xs font-semibold text-[var(--status-ok)] tabular-nums">
-                    {tip.m}
-                  </div>
-                </div>
-              ))}
+                    <p className="text-xs leading-relaxed text-[var(--muted)]">{tip.ev}</p>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pt-0.5 text-xs">
+                      <span className="font-medium text-[var(--foreground)]">{tip.x}</span>
+                      <span className="font-mono-tabular shrink-0 font-semibold text-[var(--status-ok)] tabular-nums">
+                        {tip.m}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        <section
+          aria-label="Contas a Vencer"
+          className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-5"
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <CalendarClock
+                  size={16}
+                  className="shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <h3 className="!m-0 !bg-none !p-0 font-display text-base font-semibold text-[var(--foreground)]">
+                  Contas a Vencer
+                </h3>
+              </div>
+              <Link
+                to="/financeiro/insights"
+                className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Radar ({subsCount})
+              </Link>
+            </div>
+
+            {upcomingBills.length === 0 ? (
+              <div className="mt-3 space-y-2 text-xs text-[var(--muted)]">
+                <p className="leading-relaxed">
+                  Nenhuma conta fixa em aberto ou vencimento de cartão configurado para este período.
+                </p>
+                <p className="tabular-nums">
+                  Fixas monitoradas: <strong className="text-[var(--foreground)]">{subsCount}</strong>{' '}
+                  ({brl(subsTotal)}/mês)
+                </p>
+              </div>
+            ) : (
+              <ul className="mt-1 divide-y divide-[var(--border)]">
+                {upcomingBills.slice(0, 5).map((bill) => {
+                  const toneClass =
+                    bill.tone === 'alert'
+                      ? 'text-[var(--status-alert)] font-semibold'
+                      : bill.tone === 'warn'
+                        ? 'text-[var(--status-warn)] font-medium'
+                        : 'text-[var(--muted)]';
+                  return (
+                    <li
+                      key={bill.id}
+                      className="flex items-center justify-between gap-3 py-2.5 first:pt-2.5 last:pb-0"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-subtle)] text-[var(--muted)]">
+                          {bill.kind === 'card' ? (
+                            <CreditCard size={14} aria-hidden="true" />
+                          ) : (
+                            <Repeat size={14} aria-hidden="true" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-[var(--foreground)]">
+                            {bill.label}
+                          </p>
+                          <p className={`text-[11px] tabular-nums ${toneClass}`}>
+                            {bill.statusText}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right tabular-nums">
+                        {bill.amount !== null ? (
+                          <span className="font-mono-tabular text-xs font-semibold text-[var(--foreground)]">
+                            {brl(bill.amount)}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[var(--muted)]">Cartão</span>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {upcomingBills.length > 5 && (
+            <div className="mt-3 border-t border-[var(--border)] pt-2 text-right">
+              <Link
+                to="/financeiro/insights"
+                className="text-xs font-medium text-[var(--accent)] tabular-nums hover:underline"
+              >
+                Ver mais {upcomingBills.length - 5} vencimentos no Radar
+              </Link>
             </div>
           )}
-        </div>
+        </section>
       </div>
+
+      {/* Collapsible Detailed Charts Section (closed by default on mobile, open on desktop) */}
+      <section aria-label="Gráficos detalhados" className="space-y-3">
+        <button
+          type="button"
+          onClick={() => {
+            userToggledChartsRef.current = true;
+            setChartsExpanded((prev) => !prev);
+          }}
+          aria-expanded={chartsExpanded}
+          className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]/50 sm:px-5"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <PieChart
+              size={17}
+              className="shrink-0 text-[var(--accent)]"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <span className="font-display text-base font-semibold text-[var(--foreground)]">
+                Ver gráficos detalhados
+              </span>
+              <p className="truncate text-xs text-[var(--muted)]">
+                Receitas por categoria, saídas por categoria e por banco / cartão
+              </p>
+            </div>
+          </div>
+          <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--muted)]">
+            <span className="hidden sm:inline">{chartsExpanded ? 'Recolher' : 'Expandir'}</span>
+            {chartsExpanded ? (
+              <ChevronUp size={16} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={16} aria-hidden="true" />
+            )}
+          </span>
+        </button>
+
+        {chartsExpanded && (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <SvgPieCard
+              title="Receitas por categoria"
+              entries={inByCat}
+              emptyText="Sem receitas no período"
+              onOpenOutras={(title, total, items) => setOutrasModal({ title, total, items })}
+            />
+            <SvgPieCard
+              title="Saídas por categoria"
+              entries={outByCat}
+              emptyText="Sem saídas no período"
+              onOpenOutras={(title, total, items) => setOutrasModal({ title, total, items })}
+            />
+            <SvgPieCard
+              title="Saídas por banco / cartão"
+              entries={outByBank}
+              emptyText="Sem saídas no período"
+              onOpenOutras={(title, total, items) => setOutrasModal({ title, total, items })}
+            />
+          </div>
+        )}
+      </section>
 
       {/* Patrimônio Alocado */}
       <div className="card">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <TrendingUp size={18} className="text-[var(--accent)]" />
-            <h3 className="!m-0 !text-base">Patrimônio Alocado (Investimentos)</h3>
+            <TrendingUp size={18} className="text-[var(--accent)]" aria-hidden="true" />
+            <h3 className="!m-0 !bg-none !p-0 !text-base font-semibold">
+              Patrimônio Alocado (Investimentos)
+            </h3>
           </div>
           <span className="font-mono-tabular text-lg font-bold text-[var(--foreground)] tabular-nums">
             {brl(patTotal)}
