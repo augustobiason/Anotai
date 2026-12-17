@@ -784,7 +784,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'clientId', 'ownerId', 'date', 'bank', 'desc', 'cat',
           'val', 'mod', 'kind', 'ign', 'orig',
-          'shareRefId', 'sharedWith', 'createdAt', 'updatedAt'
+          'shareRefId', 'sharedWith', 'coupleId', 'createdAt', 'updatedAt'
         ])
         && (data.clientId is int || data.clientId is float)
         && data.ownerId == request.auth.uid
@@ -809,6 +809,11 @@ service cloud.firestore {
               'totalVal', 'myVal', 'partnerVal', 'status'
             ])
           )
+        )
+        && (
+          !('coupleId' in data)
+          || data.coupleId == null
+          || (data.coupleId is string && data.coupleId.size() <= 128)
         )
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1597,10 +1602,15 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'date', 'bank', 'desc', 'cat', 'val', 'mod', 'kind', 'ign', 'orig',
-            'shareRefId', 'sharedWith', 'updatedAt'
+            'shareRefId', 'sharedWith', 'coupleId', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(txId) && parentUserOwned(userId);
+      }
+
+      // General wildcard for financeiro subcollections (categories, rules, etc.)
+      match /financeiro/{document=**} {
+        allow read, write: if isOwner(userId);
       }
 
       // Financeiro Module: Settings Configs

@@ -481,30 +481,45 @@ export const fmtRuleTag = (s: string): string =>
     .join(' ');
 
 export function normRule(r: Partial<CustomRule>, ren: Record<string, string> = {}): CustomRule {
+  const share = r.share === 'casal' || r.share === 'privado' ? r.share : '';
   return {
     id: Number(r.id) || Date.now(),
-    kw: String(r.kw || ''),
-    bank: String(r.bank || ''),
+    kw: String(r.kw || '').trim(),
+    bank: String(r.bank || '').trim(),
     cat: catMap(String(r.cat || ''), ren),
     kind: (r.kind || '') as TxKind,
     mod: (r.mod || '') as Modality,
-    simp: String(r.simp || ''),
+    simp: String(r.simp || '').trim(),
     tag: fmtRuleTag(r.tag || ''),
     ign: typeof r.ign === 'boolean' ? (r.ign ? 'sim' : 'nao') : ((r.ign || '') as '' | 'sim' | 'nao'),
+    share,
   };
 }
 
-export function applyRule(row: Transaction, rules: CustomRule[]): boolean {
+export function applyRule(row: Transaction, rules: CustomRule[], defaultCoupleId?: string): boolean {
   const txt = norm((row.orig || '') + ' ' + row.desc);
   const rb = norm(row.bank || '');
   const hit = rules
     .filter((r) => {
       const k = norm(r.kw);
-      if (!k || !txt.includes(k)) return false;
-      return !r.bank || norm(r.bank) === rb;
+      const b = norm(r.bank);
+      // Pelo menos uma condição (palavra-chave ou banco) deve existir
+      if (!k && !b) return false;
+      // Se tiver palavra-chave, precisa bater no texto
+      if (k && !txt.includes(k)) return false;
+      // Se tiver banco, precisa bater no banco do lançamento
+      if (b && b !== rb) return false;
+      return true;
     })
-    .sort((a, b) => (a.bank ? 100 : 0) + norm(a.kw).length - ((b.bank ? 100 : 0) + norm(b.kw).length));
+    .sort((a, b) => {
+      // Regras mais genéricas (só banco) rodam primeiro; regras com kw e banco rodam por último
+      const scoreA = (a.bank && a.kw ? 200 : a.kw ? 100 : 20) + norm(a.kw).length;
+      const scoreB = (b.bank && b.kw ? 200 : b.kw ? 100 : 20) + norm(b.kw).length;
+      return scoreA - scoreB;
+    });
+
   if (!hit.length) return false;
+
   hit.forEach((r) => {
     if (r.cat) row.cat = r.cat;
     if (r.kind) row.kind = r.kind;
@@ -517,6 +532,14 @@ export function applyRule(row: Transaction, rules: CustomRule[]): boolean {
       parseRuleTags(r.tag).forEach((t) => {
         if (!hasTag(row.desc, t)) row.desc = (String(row.desc || '') + ' #' + t).trim();
       });
+    }
+    if (r.share === 'casal') {
+      if (!row.coupleId) {
+        row.coupleId = defaultCoupleId || 'couple_shared';
+      }
+    } else if (r.share === 'privado') {
+      row.coupleId = null;
+      row.sharedWith = null;
     }
   });
   return true;

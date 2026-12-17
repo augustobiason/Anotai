@@ -96,6 +96,7 @@ export interface CustomRule {
   ign: '' | 'sim' | 'nao';
   simp: string;
   tag: string;
+  share?: '' | 'casal' | 'privado';
 }
 
 export interface BankFormat {
