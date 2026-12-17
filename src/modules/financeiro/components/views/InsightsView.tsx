@@ -28,7 +28,8 @@ import {
   spendBy,
   subsData,
 } from '../../utils/analytics';
-import { brl, dmy, mname, pct, sum } from '../../utils/format';
+import { brl, dim, dmy, mname, pad, pct, sum } from '../../utils/format';
+import { TemporalProximityBadge } from '../../../../components/TemporalProximityBadge';
 
 export const InsightsView: React.FC = () => {
   const { allTransactions, configs, updateConfig, showToast } = useFinance();
@@ -455,6 +456,8 @@ export const InsightsView: React.FC = () => {
                   <tbody>
                     {subs.map((s) => {
                       const effectiveDay = configs.assinaturas.dueDays?.[s.k] ?? s.day;
+                      const clampedDay = Math.min(Math.max(1, Math.round(effectiveDay)), dim(s.ref));
+                      const dueYmd = `${s.ref}-${pad(clampedDay)}`;
                       return (
                       <tr key={s.k}>
                         <td className="font-medium">{s.name}</td>
@@ -479,7 +482,7 @@ export const InsightsView: React.FC = () => {
                               Pago {dmy(s.paidDay)}
                             </span>
                           ) : (
-                            <span className="bdg warn">Aguardando</span>
+                            <TemporalProximityBadge targetYmd={dueYmd} />
                           )}
                         </td>
                         <td className="tabular-nums">
@@ -513,15 +516,21 @@ export const InsightsView: React.FC = () => {
               <div className="space-y-2 md:hidden">
                 {subs.map((s) => {
                   const effectiveDay = configs.assinaturas.dueDays?.[s.k] ?? s.day;
+                  const clampedDay = Math.min(Math.max(1, Math.round(effectiveDay)), dim(s.ref));
+                  const dueYmd = `${s.ref}-${pad(clampedDay)}`;
                   return (
                   <div key={s.k} className="card !p-3 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-sm">{s.name}</div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="text-[var(--muted)] tabular-nums">Dia {effectiveDay}</span>
-                        <span className={`bdg ${s.paid ? 'on' : 'warn'}`}>
-                          {s.paid ? `Pago ${dmy(s.paidDay)}` : 'Aguardando'}
-                        </span>
+                        {s.paid ? (
+                          <>
+                            <span className="text-[var(--muted)] tabular-nums">Dia {effectiveDay}</span>
+                            <span className="bdg on">Pago {dmy(s.paidDay)}</span>
+                          </>
+                        ) : (
+                          <TemporalProximityBadge targetYmd={dueYmd} />
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">

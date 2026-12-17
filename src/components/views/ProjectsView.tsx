@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { TemporalProximityBadge } from '../TemporalProximityBadge';
 import { useAnotai } from '../../context/AnotaiContext';
 import type {
   EpistemicType,
@@ -40,17 +42,15 @@ import {
 import {
   computeEpistemicBreakdown,
   computeProjectOverallProgress,
-  filterRecords,
   isSafeUrl,
   isTaskRecordType,
   resolveProjectHorizon,
   sortWithFavoritesAndOrder,
   validateProjectInput,
 } from '../../utils/domain';
-import { formatShortDate } from '../../utils/format';
+import { formatShortDate, toYmd } from '../../utils/format';
 import { sanitizeExternalUrl } from '../../utils/googleWorkspace';
-
-type WorkspaceSection = 'registros' | 'acoes' | 'notas' | 'referencias';
+import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 
 export function ProjectsView() {
   const {
@@ -70,6 +70,7 @@ export function ProjectsView() {
     toggleFavoriteProject,
     createRecord,
     updateRecord,
+    archiveRecord,
     reorderRoutineTask,
     toggleFavoriteRecord,
     notify,
@@ -78,11 +79,10 @@ export function ProjectsView() {
   const [horizonFilter, setHorizonFilter] = useState<ObjectiveHorizon | 'todos'>('todos');
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'todos'>('todos');
   const [areaFilter, setAreaFilter] = useState<string>('todas');
-  const [workspaceSection, setWorkspaceSection] = useState<WorkspaceSection>('registros');
   const [activeFront, setActiveFront] = useState<string>('todas');
   const [epistemicFilter, setEpistemicFilter] = useState<EpistemicType | 'todos'>('todos');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [completedTasksOpen, setCompletedTasksOpen] = useState(false);
+  const [completedAndArchivedOpen, setCompletedAndArchivedOpen] = useState(false);
 
   // Inline quick-add task form inside project
   const [taskTitle, setTaskTitle] = useState('');
@@ -152,8 +152,7 @@ export function ProjectsView() {
   const openWorkspace = (id: string) => {
     setActiveFront('todas');
     setEpistemicFilter('todos');
-    setWorkspaceSection('registros');
-    setCompletedTasksOpen(false);
+    setCompletedAndArchivedOpen(false);
     setTaskError('');
     setSelectedProjectId(id);
   };
@@ -258,88 +257,81 @@ export function ProjectsView() {
     notify(
       taskDate
         ? 'Tarefa adicionada ao projeto e agendada em O seu dia hoje e no Calendário.'
-        : 'Tarefa adicionada à aba Tarefas do projeto.',
+        : 'Tarefa adicionada em Tarefas Pendentes do projeto.',
       'ok'
     );
   };
 
   if (selectedProject) {
-    const projectRecordsAll = records.filter(
-      (r) => r.projectId === selectedProject.id && r.status !== 'arquivado' && r.archivedAt === null
+    const todayYmd = toYmd();
+    const projectRecordsEverything = records.filter(
+      (r) => r.projectId === selectedProject.id && !r.deletedAt
     );
-    const projectActions = sortWithFavoritesAndOrder(
-      projectRecordsAll.filter((r) => isTaskRecordType(r.recordType)),
+    const projectRecordsActive = projectRecordsEverything.filter(
+      (r) => r.status !== 'arquivado' && r.archivedAt === null
+    );
+    const matchesProjectFilters = (rec: (typeof records)[number]) => {
+      if (activeFront !== 'todas' && rec.frontName !== activeFront) return false;
+      if (epistemicFilter !== 'todos' && rec.epistemicType !== epistemicFilter) return false;
+      return true;
+    };
+
+    const pendingProjectTasks = sortWithFavoritesAndOrder(
+      projectRecordsActive.filter(
+        (r) => isTaskRecordType(r.recordType) && r.status !== 'concluido' && matchesProjectFilters(r)
+      ),
       (a, b) => {
-        const da = a.scheduledDate ?? '9999-12-31';
-        const db = b.scheduledDate ?? '9999-12-31';
+        const da = resolveTaskProximityYmd(a, todayYmd) ?? '9999-12-31';
+        const db = resolveTaskProximityYmd(b, todayYmd) ?? '9999-12-31';
         if (da !== db) return da.localeCompare(db);
         return a.createdAt.localeCompare(b.createdAt);
       }
     );
-    const pendingProjectActions = projectActions.filter((r) => r.status !== 'concluido');
-    const completedProjectActions = projectActions
-      .filter((r) => r.status === 'concluido')
+
+    const activeNotesAndRefs = sortWithFavoritesAndOrder(
+      projectRecordsActive.filter(
+        (r) => !isTaskRecordType(r.recordType) && matchesProjectFilters(r)
+      ),
+      (a, b) => b.updatedAt.localeCompare(a.updatedAt)
+    );
+
+    const completedOrArchivedTasks = projectRecordsEverything
+      .filter(
+        (r) =>
+          isTaskRecordType(r.recordType) &&
+          (r.status === 'concluido' || r.status === 'arquivado' || r.archivedAt !== null) &&
+          matchesProjectFilters(r)
+      )
       .slice()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const unscheduledProjectActions = pendingProjectActions.filter(
-      (r) => !r.scheduledDate && !r.startDate && !r.endDate
-    );
-    const scheduledProjectActions = pendingProjectActions.filter(
-      (r) => Boolean(r.scheduledDate || r.startDate || r.endDate)
-    );
+
+    const archivedNotesAndRefs = projectRecordsEverything
+      .filter(
+        (r) =>
+          !isTaskRecordType(r.recordType) &&
+          (r.status === 'arquivado' || r.archivedAt !== null) &&
+          matchesProjectFilters(r)
+      )
+      .slice()
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    const completedAndArchivedTotal =
+      completedOrArchivedTasks.length + archivedNotesAndRefs.length;
+
     const taskProg = computeProjectOverallProgress(selectedProject, records);
     const selectedHorizon = resolveProjectHorizon(selectedProject);
     const selectedIsFav = Boolean(selectedProject.isFavorite || selectedProject.isFeatured);
-
-    const projectNotesAll = projectRecordsAll.filter((r) => r.recordType === 'nota');
-    const projectReferencesAll = projectRecordsAll.filter((r) => r.recordType === 'referencia');
     const projectRefs = externalRefs.filter((r) => r.projectId === selectedProject.id);
-
-    const filtered = filterRecords(records, {
-      query: '',
-      areaId: 'todas',
-      projectId: selectedProject.id,
-      frontName: activeFront,
-      recordType: 'todos',
-      epistemicType: epistemicFilter,
-      privacyLevel: 'todos',
-      tag: 'todas',
-      includeArchived: false,
-    });
-    const filteredNotes = projectNotesAll.filter(
-      (r) => activeFront === 'todas' || r.frontName === activeFront
-    );
-    const filteredReferences = projectReferencesAll.filter(
-      (r) => activeFront === 'todas' || r.frontName === activeFront
-    );
-    const breakdown = computeEpistemicBreakdown(projectRecordsAll);
+    const breakdown = computeEpistemicBreakdown(projectRecordsActive);
     const areaNames = selectedProject.areaIds
       .map((id) => areaById.get(id))
       .filter(Boolean)
       .join(' · ');
 
-    const quickAddLabel =
-      workspaceSection === 'acoes'
-        ? 'Nova tarefa'
-        : workspaceSection === 'notas'
-          ? 'Nova nota'
-          : workspaceSection === 'referencias'
-            ? 'Nova referência'
-            : 'Adicionar registro';
-
-    const quickAddRecordType =
-      workspaceSection === 'acoes'
-        ? 'tarefa'
-        : workspaceSection === 'notas'
-          ? 'nota'
-          : workspaceSection === 'referencias'
-            ? 'referencia'
-            : selectedProject.requiresEpistemicTag
-              ? 'referencia'
-              : 'nota';
+    const orderedPendingTaskIds = pendingProjectTasks.map((t) => t.id);
 
     return (
-      <div className="space-y-8">
+      <div className="space-y-6">
         <div>
           <button
             type="button"
@@ -347,8 +339,7 @@ export function ProjectsView() {
               setSelectedProjectId(null);
               setActiveFront('todas');
               setEpistemicFilter('todos');
-              setWorkspaceSection('registros');
-              setCompletedTasksOpen(false);
+              setCompletedAndArchivedOpen(false);
             }}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)]"
           >
@@ -356,7 +347,7 @@ export function ProjectsView() {
             Voltar para Projetos
           </button>
 
-          <div className="mt-4 flex flex-col justify-between gap-4 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-end">
+          <div className="mt-4 flex flex-col justify-between gap-4 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-end">
             <div className="max-w-3xl">
               <p className="text-xs text-[var(--muted)]">
                 {OBJECTIVE_HORIZON_LABELS[selectedHorizon]} · {PROJECT_MODE_LABELS[selectedProject.mode]} ·{' '}
@@ -365,7 +356,7 @@ export function ProjectsView() {
                 {selectedProject.targetDate ? (
                   <>
                     {' · Meta '}
-                    <span className="font-mono-tabular">
+                    <span className="font-mono-tabular tabular-nums">
                       {formatShortDate(selectedProject.targetDate)}
                     </span>
                   </>
@@ -383,8 +374,26 @@ export function ProjectsView() {
               )}
               {selectedProject.indicatorLabel && (
                 <p className="mt-2 text-xs text-[var(--muted)]">
-                  Indicador: <span className="font-medium text-[var(--foreground)]">{selectedProject.indicatorLabel}</span>
+                  Indicador:{' '}
+                  <span className="font-medium text-[var(--foreground)]">
+                    {selectedProject.indicatorLabel}
+                  </span>
                 </p>
+              )}
+              {(taskProg.total > 0 || taskProg.source === 'manual') && (
+                <div className="mt-3 flex flex-wrap items-center gap-2.5 text-xs text-[var(--muted)]">
+                  <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
+                      style={{ width: `${taskProg.percent}%` }}
+                    />
+                  </div>
+                  <span className="font-mono-tabular font-medium text-[var(--foreground)] tabular-nums">
+                    {taskProg.source === 'manual'
+                      ? `${taskProg.percent}% (manual)`
+                      : `${taskProg.completed}/${taskProg.total} tarefas (${taskProg.percent}%)`}
+                  </span>
+                </div>
               )}
             </div>
 
@@ -424,7 +433,7 @@ export function ProjectsView() {
                 type="button"
                 onClick={() =>
                   openQuickCapture({
-                    recordType: quickAddRecordType,
+                    recordType: 'tarefa',
                     areaIds: selectedProject.areaIds.slice(0, 1),
                     projectId: selectedProject.id,
                     frontName:
@@ -437,102 +446,21 @@ export function ProjectsView() {
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {quickAddLabel}
+                Nova tarefa
               </button>
             </div>
           </div>
         </div>
 
-        {/* Workspace primary section switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="max-w-full overflow-x-auto pb-1">
-            <div
-              role="tablist"
-              aria-label="Seções do projeto"
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceSection === 'registros'}
-                onClick={() => setWorkspaceSection('registros')}
-                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                  workspaceSection === 'registros'
-                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                }`}
-              >
-                Registros ({projectRecordsAll.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceSection === 'acoes'}
-                onClick={() => setWorkspaceSection('acoes')}
-                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                  workspaceSection === 'acoes'
-                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                }`}
-              >
-                Tarefas ({projectActions.filter((a) => a.status !== 'concluido').length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceSection === 'notas'}
-                onClick={() => setWorkspaceSection('notas')}
-                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                  workspaceSection === 'notas'
-                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                }`}
-              >
-                Notas ({projectNotesAll.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceSection === 'referencias'}
-                onClick={() => setWorkspaceSection('referencias')}
-                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                  workspaceSection === 'referencias'
-                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                }`}
-              >
-                Referências ({projectReferencesAll.length + projectRefs.length})
-              </button>
-            </div>
-          </div>
-
-          {(taskProg.total > 0 || taskProg.source === 'manual') && (
-            <div className="flex items-center gap-2.5 text-xs text-[var(--muted)]">
-              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                <div
-                  className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
-                  style={{ width: `${taskProg.percent}%` }}
-                />
-              </div>
-              <span className="font-mono-tabular font-medium text-[var(--foreground)]">
-                {taskProg.source === 'manual'
-                  ? `${taskProg.percent}% (manual)`
-                  : `${taskProg.completed}/${taskProg.total} (${taskProg.percent}%)`}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* SECTION: REGISTROS */}
-        {workspaceSection === 'registros' && (
-          <div className="space-y-6">
-            {/* Epistemic Rigor Strip — single-elevation hairline grid */}
+        {/* Optional Fronts & Epistemic Filters */}
+        {(selectedProject.requiresEpistemicTag || selectedProject.fronts.length > 0) && (
+          <div className="space-y-4">
             {selectedProject.requiresEpistemicTag && (
-              <section className="space-y-3">
+              <section className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
                     <Scale className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                    <span>Distinção epistêmica dos registros</span>
+                    <span>Distinção epistêmica</span>
                   </div>
                   {epistemicFilter !== 'todos' && (
                     <button
@@ -555,7 +483,7 @@ export function ProjectsView() {
                           setEpistemicFilter((prev) => (prev === item.type ? 'todos' : item.type))
                         }
                         aria-pressed={active}
-                        className={`border-[var(--border)] px-4 py-3 text-left transition-colors ${
+                        className={`border-[var(--border)] px-4 py-2.5 text-left transition-colors ${
                           idx > 0 ? 'sm:border-l' : ''
                         } ${idx % 2 === 1 ? 'border-l sm:border-l' : ''} ${
                           idx >= 2 ? 'border-t sm:border-t-0' : ''
@@ -573,7 +501,7 @@ export function ProjectsView() {
                           {item.label}
                         </p>
                         <p
-                          className={`font-mono-tabular mt-1 text-xl font-medium ${
+                          className={`font-mono-tabular mt-0.5 text-lg font-medium tabular-nums ${
                             active ? 'text-[var(--accent)]' : 'text-[var(--foreground)]'
                           }`}
                         >
@@ -586,7 +514,6 @@ export function ProjectsView() {
               </section>
             )}
 
-            {/* Project Fronts Segmented Navigation */}
             {selectedProject.fronts.length > 0 && (
               <div className="overflow-x-auto pb-1">
                 <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
@@ -599,10 +526,10 @@ export function ProjectsView() {
                         : 'text-[var(--muted)] hover:text-[var(--foreground)]'
                     }`}
                   >
-                    Todas as frentes ({projectRecordsAll.length})
+                    Todas as frentes ({projectRecordsActive.length})
                   </button>
                   {selectedProject.fronts.map((front) => {
-                    const count = projectRecordsAll.filter((r) => r.frontName === front).length;
+                    const count = projectRecordsActive.filter((r) => r.frontName === front).length;
                     const active = activeFront === front;
                     return (
                       <button
@@ -622,405 +549,513 @@ export function ProjectsView() {
                 </div>
               </div>
             )}
-
-            {/* Records list */}
-            <section>
-              <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-                <h2 className="text-sm font-semibold">
-                  {activeFront === 'todas' ? 'Registros do projeto' : activeFront}
-                  {epistemicFilter !== 'todos' ? ` · ${EPISTEMIC_LABELS[epistemicFilter]}` : ''}
-                </h2>
-                <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                  {filtered.length} {filtered.length === 1 ? 'item' : 'itens'}
-                </span>
-              </div>
-
-              {filtered.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-[var(--muted)]">
-                    Nenhum registro encontrado nesta combinação de frente e natureza.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openQuickCapture({
-                        recordType: selectedProject.requiresEpistemicTag ? 'referencia' : 'nota',
-                        areaIds: selectedProject.areaIds.slice(0, 1),
-                        projectId: selectedProject.id,
-                        frontName: activeFront !== 'todas' ? activeFront : null,
-                        epistemicType: epistemicFilter !== 'todos' ? epistemicFilter : 'nao_definido',
-                      })
-                    }
-                    className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
-                  >
-                    Criar primeiro registro aqui
-                  </button>
-                </div>
-              ) : (
-                <ul className="divide-y divide-[var(--border)]">
-                  {filtered.map((rec) => (
-                    <li key={rec.id} className="py-4">
-                      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                        <button
-                          type="button"
-                          onClick={() => setOpenRecordId(rec.id)}
-                          className="group min-w-0 flex-1 text-left"
-                        >
-                          <h3 className="font-display text-lg font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                            {rec.title}
-                          </h3>
-                          <p className="mt-1 text-xs text-[var(--muted)]">
-                            <strong className="font-medium text-[var(--foreground)]">
-                              {rec.epistemicType !== 'nao_definido'
-                                ? EPISTEMIC_LABELS[rec.epistemicType]
-                                : RECORD_TYPE_LABELS[rec.recordType]}
-                            </strong>
-                            {rec.epistemicType !== 'nao_definido'
-                              ? ` · ${RECORD_TYPE_LABELS[rec.recordType]}`
-                              : ''}
-                            {rec.frontName ? ` · ${rec.frontName}` : ''}
-                            {rec.privacyLevel !== 'pessoal'
-                              ? ` · ${PRIVACY_LABELS[rec.privacyLevel]}`
-                              : ''}
-                            {rec.sourceLabel ? ` · Fonte: ${rec.sourceLabel}` : ''}
-                          </p>
-                          {rec.content && rec.content !== rec.title && (
-                            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-                              {rec.content}
-                            </p>
-                          )}
-                          {rec.tags.length > 0 && (
-                            <p className="mt-2 text-xs text-[var(--muted-soft)]">
-                              {rec.tags.map((t) => t.label).join(' · ')}
-                            </p>
-                          )}
-                        </button>
-
-                        <div className="flex shrink-0 items-center gap-3 text-xs text-[var(--muted-soft)]">
-                          {rec.sourceUrl && isSafeUrl(rec.sourceUrl) && (
-                            <a
-                              href={rec.sourceUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label={`Abrir fonte de "${rec.title}"`}
-                              className="text-[var(--muted)] hover:text-[var(--accent)]"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          )}
-                          <span className="font-mono-tabular">
-                            v{rec.version} · {formatShortDate(rec.updatedAt)}
-                          </span>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
           </div>
         )}
 
-        {/* SECTION: TAREFAS DO PROJETO */}
-        {workspaceSection === 'acoes' && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-3">
-              <div>
-                <h2 className="font-display text-xl font-semibold">Tarefas do projeto</h2>
-                <p className="mt-0.5 text-xs text-[var(--muted)]">
-                  Tarefas sem data permanecem nesta aba do projeto. Tarefas com data aparecem
-                  automaticamente em O seu dia hoje e no Calendário com a tag do projeto.
-                </p>
-              </div>
-              <span className="font-mono-tabular text-xs font-medium text-[var(--foreground)]">
-                {taskProg.total > 0
-                  ? `${taskProg.completed} de ${taskProg.total} concluídas (${taskProg.percent}%)`
-                  : '0 tarefas'}
+        {/* CARD 1: TAREFAS PENDENTES */}
+        <section
+          aria-label="Tarefas Pendentes"
+          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+            <div className="flex items-baseline gap-2.5">
+              <h2 className="font-display text-lg font-semibold text-[var(--foreground)]">
+                Tarefas Pendentes
+              </h2>
+              <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
+                {pendingProjectTasks.length}
               </span>
             </div>
+            <button
+              type="button"
+              onClick={() =>
+                openQuickCapture({
+                  recordType: 'tarefa',
+                  projectId: selectedProject.id,
+                  areaIds: selectedProject.areaIds.slice(0, 1),
+                  frontName: activeFront !== 'todas' ? activeFront : null,
+                })
+              }
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Adicionar com detalhes
+            </button>
+          </div>
 
-            {projectActions.length === 0 ? (
-              <div className="py-8 text-center">
-                <p className="text-sm text-[var(--muted)]">
-                  Nenhuma tarefa vinculada a este projeto ainda.
-                </p>
+          {pendingProjectTasks.length === 0 ? (
+            <p className="py-6 text-sm text-[var(--muted)]">
+              Nenhuma tarefa pendente neste projeto{activeFront !== 'todas' ? ` na frente ${activeFront}` : ''}.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[var(--border)]">
+              {pendingProjectTasks.map((rec, idx) => {
+                const targetYmd = resolveTaskProximityYmd(rec, todayYmd);
+                return (
+                  <li
+                    key={rec.id}
+                    className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void updateRecord(
+                            rec.id,
+                            { status: 'concluido' },
+                            'Tarefa concluída'
+                          )
+                        }
+                        aria-label={`Concluir "${rec.title}"`}
+                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] transition-colors hover:border-[var(--accent)]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => setOpenRecordId(rec.id)}
+                          className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                        >
+                          {rec.title}
+                        </button>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                          <span>
+                            {!rec.isFlexible &&
+                            (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
+                              ? 'Horário fixo'
+                              : 'Flexível'}
+                            {rec.frontName ? ` · ${rec.frontName}` : ''}
+                          </span>
+                          {rec.tags.map((t) => (
+                            <span
+                              key={t.label}
+                              className="text-[11px] text-[var(--muted-soft)]"
+                            >
+                              #{t.label}
+                            </span>
+                          ))}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="ml-8 flex shrink-0 flex-wrap items-center gap-1.5 sm:ml-0">
+                      <TemporalProximityBadge
+                        targetYmd={targetYmd}
+                        todayYmd={todayYmd}
+                        time={rec.scheduledTime}
+                        emptyLabel="Sem data"
+                        className="mr-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void toggleFavoriteRecord(rec.id)}
+                        aria-label={
+                          rec.isFavorite
+                            ? `Remover "${rec.title}" dos favoritos`
+                            : `Favoritar "${rec.title}"`
+                        }
+                        aria-pressed={Boolean(rec.isFavorite)}
+                        className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
+                          rec.isFavorite
+                            ? 'text-[var(--accent)]'
+                            : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                      </button>
+                      {pendingProjectTasks.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() =>
+                              void reorderRoutineTask(rec.id, 'up', orderedPendingTaskIds)
+                            }
+                            aria-label={`Mover tarefa "${rec.title}" para cima`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === pendingProjectTasks.length - 1}
+                            onClick={() =>
+                              void reorderRoutineTask(rec.id, 'down', orderedPendingTaskIds)
+                            }
+                            aria-label={`Mover tarefa "${rec.title}" para baixo`}
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {/* Compact Inline Quick-Add Task inside Card */}
+          <form
+            onSubmit={(e) => void handleQuickAddProjectTask(e, selectedProject)}
+            className="mt-3 space-y-2.5 border-t border-[var(--border)] pt-3.5"
+          >
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
+              <div
+                className={
+                  selectedProject.fronts.length > 0 ? 'sm:col-span-5' : 'sm:col-span-7'
+                }
+              >
+                <label htmlFor="proj-task-title" className="mb-1 block text-[11px] text-[var(--muted)]">
+                  Adicionar tarefa rápida
+                </label>
+                <input
+                  id="proj-task-title"
+                  type="text"
+                  value={taskTitle}
+                  onChange={(e) => {
+                    setTaskTitle(e.target.value);
+                    if (taskError) setTaskError('');
+                  }}
+                  placeholder="Ex.: Publicar versão revisada"
+                  className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-sm"
+                />
               </div>
-            ) : (
-              <div className="space-y-5">
-                {pendingProjectActions.length === 0 && (
-                  <p className="py-2 text-sm text-[var(--muted)]">
-                    Todas as tarefas deste projeto foram concluídas.
-                  </p>
-                )}
-                {unscheduledProjectActions.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold text-[var(--muted)]">
-                      Tarefas do projeto (sem data definida · {unscheduledProjectActions.length})
-                    </p>
-                    <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
-                      {unscheduledProjectActions.map((rec, idx) => {
-                        const done = rec.status === 'concluido';
-                        const orderedIds = unscheduledProjectActions.map((a) => a.id);
-                        return (
-                          <li
-                            key={rec.id}
-                            className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center"
-                          >
-                            <div className="flex min-w-0 flex-1 items-start gap-3">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void updateRecord(
-                                    rec.id,
-                                    { status: done ? 'ativo' : 'concluido' },
-                                    done ? 'Tarefa reaberta' : 'Tarefa concluída'
-                                  )
-                                }
-                                aria-label={done ? `Reabrir "${rec.title}"` : `Concluir "${rec.title}"`}
-                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                                  done
-                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
-                                    : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
-                                }`}
-                              >
-                                {done && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
-                              </button>
-                              <div className="min-w-0 flex-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setOpenRecordId(rec.id)}
-                                  className={`text-left text-sm font-medium hover:text-[var(--accent)] ${
-                                    done ? 'text-[var(--muted)] line-through' : 'text-[var(--foreground)]'
-                                  }`}
-                                >
-                                  {rec.title}
-                                </button>
-                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                                  <span>
-                                    {!rec.isFlexible &&
-                                    (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
-                                      ? 'Horário fixo'
-                                      : 'Flexível'}
-                                    {rec.frontName ? ` · ${rec.frontName}` : ''}
-                                  </span>
-                                  {rec.tags.map((t) => (
-                                    <span
-                                      key={t.label}
-                                      className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
-                                    >
-                                      #{t.label}
-                                    </span>
-                                  ))}
-                                </p>
-                              </div>
-                            </div>
-                            <div className="ml-8 flex shrink-0 items-center gap-1.5 sm:ml-0">
-                              <span className="font-mono-tabular mr-1 text-xs text-[var(--muted-soft)]">
-                                Sem data
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void toggleFavoriteRecord(rec.id)}
-                                aria-label={
-                                  rec.isFavorite
-                                    ? `Remover "${rec.title}" dos favoritos`
-                                    : `Favoritar "${rec.title}"`
-                                }
-                                aria-pressed={Boolean(rec.isFavorite)}
-                                className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
-                                  rec.isFavorite
-                                    ? 'text-[var(--accent)]'
-                                    : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
-                                }`}
-                              >
-                                <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => void reorderRoutineTask(rec.id, 'up', orderedIds)}
-                                aria-label={`Mover tarefa "${rec.title}" para cima`}
-                                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === unscheduledProjectActions.length - 1}
-                                onClick={() => void reorderRoutineTask(rec.id, 'down', orderedIds)}
-                                aria-label={`Mover tarefa "${rec.title}" para baixo`}
-                                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
+              {selectedProject.fronts.length > 0 && (
+                <div className="sm:col-span-3">
+                  <label htmlFor="proj-task-front" className="mb-1 block text-[11px] text-[var(--muted)]">
+                    Frente
+                  </label>
+                  <select
+                    id="proj-task-front"
+                    value={taskFront}
+                    onChange={(e) => setTaskFront(e.target.value)}
+                    className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Geral</option>
+                    {selectedProject.fronts.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="sm:col-span-2">
+                <label htmlFor="proj-task-date" className="mb-1 block text-[11px] text-[var(--muted)]">
+                  Data (opcional)
+                </label>
+                <input
+                  id="proj-task-date"
+                  type="date"
+                  value={taskDate}
+                  onChange={(e) => setTaskDate(e.target.value)}
+                  className="font-mono-tabular min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs tabular-nums"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Adicionar
+                </button>
+              </div>
+            </div>
+            {taskError && (
+              <p className="text-xs text-[var(--status-alert)]" role="alert">
+                {taskError}
+              </p>
+            )}
+          </form>
+        </section>
 
-                {scheduledProjectActions.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold text-[var(--muted)]">
-                      Agendadas em O seu dia hoje e no Calendário ({scheduledProjectActions.length})
-                    </p>
-                    <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
-                      {scheduledProjectActions.map((rec, idx) => {
-                        const done = rec.status === 'concluido';
-                        const orderedIds = scheduledProjectActions.map((a) => a.id);
-                        const dateDisplay = rec.scheduledDate
-                          ? formatShortDate(rec.scheduledDate)
-                          : rec.startDate
-                            ? formatShortDate(rec.startDate)
-                            : rec.endDate
-                              ? formatShortDate(rec.endDate)
-                              : 'Agendada';
-                        return (
-                          <li
-                            key={rec.id}
-                            className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center"
-                          >
-                            <div className="flex min-w-0 flex-1 items-start gap-3">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void updateRecord(
-                                    rec.id,
-                                    { status: done ? 'ativo' : 'concluido' },
-                                    done ? 'Tarefa reaberta' : 'Tarefa concluída'
-                                  )
-                                }
-                                aria-label={done ? `Reabrir "${rec.title}"` : `Concluir "${rec.title}"`}
-                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                                  done
-                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
-                                    : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
-                                }`}
-                              >
-                                {done && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
-                              </button>
-                              <div className="min-w-0 flex-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setOpenRecordId(rec.id)}
-                                  className={`text-left text-sm font-medium hover:text-[var(--accent)] ${
-                                    done ? 'text-[var(--muted)] line-through' : 'text-[var(--foreground)]'
-                                  }`}
-                                >
-                                  {rec.title}
-                                </button>
-                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                                  <span className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--foreground)]">
-                                    Calendário / Dia
-                                  </span>
-                                  <span>
-                                    {!rec.isFlexible &&
-                                    (rec.recordType === 'compromisso' || Boolean(rec.scheduledTime))
-                                      ? 'Horário fixo'
-                                      : 'Flexível'}
-                                    {rec.frontName ? ` · ${rec.frontName}` : ''}
-                                  </span>
-                                  {rec.tags.map((t) => (
-                                    <span
-                                      key={t.label}
-                                      className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
-                                    >
-                                      #{t.label}
-                                    </span>
-                                  ))}
-                                </p>
-                              </div>
-                            </div>
-                            <div className="ml-8 flex shrink-0 items-center gap-1.5 sm:ml-0">
-                              <span className="font-mono-tabular mr-1 text-xs text-[var(--muted-soft)]">
-                                {dateDisplay}
-                                {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void toggleFavoriteRecord(rec.id)}
-                                aria-label={
-                                  rec.isFavorite
-                                    ? `Remover "${rec.title}" dos favoritos`
-                                    : `Favoritar "${rec.title}"`
-                                }
-                                aria-pressed={Boolean(rec.isFavorite)}
-                                className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
-                                  rec.isFavorite
-                                    ? 'text-[var(--accent)]'
-                                    : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
-                                }`}
-                              >
-                                <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => void reorderRoutineTask(rec.id, 'up', orderedIds)}
-                                aria-label={`Mover tarefa "${rec.title}" para cima`}
-                                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === scheduledProjectActions.length - 1}
-                                onClick={() => void reorderRoutineTask(rec.id, 'down', orderedIds)}
-                                aria-label={`Mover tarefa "${rec.title}" para baixo`}
-                                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
-                {completedProjectActions.length > 0 && (
-                  <section className="space-y-2 border-t border-[var(--border)] pt-4">
+        {/* CARD 2: NOTAS & REFERÊNCIAS */}
+        <section
+          aria-label="Notas e Referências"
+          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+            <div className="flex items-baseline gap-2.5">
+              <h2 className="font-display text-lg font-semibold text-[var(--foreground)]">
+                Notas & Referências
+              </h2>
+              <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
+                {activeNotesAndRefs.length + projectRefs.length}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  openQuickCapture({
+                    recordType: 'nota',
+                    areaIds: selectedProject.areaIds.slice(0, 1),
+                    projectId: selectedProject.id,
+                    frontName: activeFront !== 'todas' ? activeFront : null,
+                    epistemicType: epistemicFilter !== 'todos' ? epistemicFilter : 'nao_definido',
+                  })
+                }
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Nova nota
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  openQuickCapture({
+                    recordType: 'referencia',
+                    areaIds: selectedProject.areaIds.slice(0, 1),
+                    projectId: selectedProject.id,
+                    frontName: activeFront !== 'todas' ? activeFront : null,
+                    epistemicType: epistemicFilter !== 'todos' ? epistemicFilter : 'nao_definido',
+                  })
+                }
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+              >
+                <Plus className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Nova referência
+              </button>
+            </div>
+          </div>
+
+          {activeNotesAndRefs.length === 0 ? (
+            <div className="py-6 text-center">
+              <p className="text-sm text-[var(--muted)]">
+                Nenhuma nota ou referência ativa neste projeto.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--border)]">
+              {activeNotesAndRefs.map((rec) => (
+                <li key={rec.id} className="py-4">
+                  <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
                     <button
                       type="button"
-                      onClick={() => setCompletedTasksOpen((prev) => !prev)}
-                      aria-expanded={completedTasksOpen}
-                      className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-1 py-1.5 text-left text-xs font-semibold text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
+                      onClick={() => setOpenRecordId(rec.id)}
+                      className="group min-w-0 flex-1 text-left"
                     >
-                      <span className="inline-flex items-center gap-1.5">
-                        {completedTasksOpen ? (
-                          <ChevronDown className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                        ) : (
-                          <ChevronRight className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-                        )}
-                        <span>
-                          Concluídas (
-                          <span className="font-mono-tabular tabular-nums">
-                            {completedProjectActions.length}
-                          </span>
-                          )
-                        </span>
-                      </span>
-                      <span className="text-[11px] font-normal text-[var(--muted-soft)]">
-                        {completedTasksOpen ? 'Recolher' : 'Expandir'}
-                      </span>
+                      <h3 className="font-display text-base font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                        {rec.title}
+                      </h3>
+                      <p className="mt-1 text-xs text-[var(--muted)]">
+                        <strong className="font-medium text-[var(--foreground)]">
+                          {rec.epistemicType !== 'nao_definido'
+                            ? EPISTEMIC_LABELS[rec.epistemicType]
+                            : RECORD_TYPE_LABELS[rec.recordType]}
+                        </strong>
+                        {rec.epistemicType !== 'nao_definido'
+                          ? ` · ${RECORD_TYPE_LABELS[rec.recordType]}`
+                          : ''}
+                        {rec.frontName ? ` · ${rec.frontName}` : ''}
+                        {rec.privacyLevel !== 'pessoal'
+                          ? ` · ${PRIVACY_LABELS[rec.privacyLevel]}`
+                          : ''}
+                        {rec.sourceLabel ? ` · Fonte: ${rec.sourceLabel}` : ''}
+                      </p>
+                      {rec.content && rec.content !== rec.title && (
+                        <p className="mt-2 max-w-3xl line-clamp-3 text-sm leading-relaxed text-[var(--muted)]">
+                          {rec.content}
+                        </p>
+                      )}
+                      {rec.tags.length > 0 && (
+                        <p className="mt-2 text-xs text-[var(--muted-soft)]">
+                          {rec.tags.map((t) => `#${t.label}`).join(' · ')}
+                        </p>
+                      )}
                     </button>
 
-                    {completedTasksOpen && (
-                      <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5">
-                        {completedProjectActions.map((rec) => {
-                          const dateDisplay = rec.scheduledDate
-                            ? formatShortDate(rec.scheduledDate)
-                            : rec.startDate
-                              ? formatShortDate(rec.startDate)
-                              : rec.endDate
-                                ? formatShortDate(rec.endDate)
-                                : null;
+                    <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--muted-soft)]">
+                      {rec.sourceUrl && isSafeUrl(rec.sourceUrl) && (
+                        <a
+                          href={rec.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Abrir fonte de "${rec.title}"`}
+                          className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent)]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                      <span className="font-mono-tabular tabular-nums">
+                        v{rec.version} · {formatShortDate(rec.updatedAt)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void toggleFavoriteRecord(rec.id)}
+                        aria-label={
+                          rec.isFavorite
+                            ? `Remover "${rec.title}" dos favoritos`
+                            : `Favoritar "${rec.title}"`
+                        }
+                        aria-pressed={Boolean(rec.isFavorite)}
+                        className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                          rec.isFavorite
+                            ? 'text-[var(--accent)]'
+                            : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void archiveRecord(rec.id, true)}
+                        aria-label={`Arquivar "${rec.title}"`}
+                        title="Arquivar e mover para Concluídos & Arquivados"
+                        className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                      >
+                        <Archive className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {/* Linked Google external references inside Notas & Referências */}
+          <div className="mt-4 space-y-3 border-t border-[var(--border)] pt-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-xs font-semibold text-[var(--foreground)]">
+                  Referências externas (Google)
+                </h3>
+                <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
+                  {projectRefs.length}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openIntegrations('drive')}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                >
+                  <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+                  <span>Vincular Drive</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openIntegrations('gmail')}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                >
+                  <Mail className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+                  <span>Capturar Gmail</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openIntegrations('calendar')}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+                  <span>Calendar</span>
+                </button>
+              </div>
+            </div>
+
+            {projectRefs.length === 0 ? (
+              <p className="text-xs text-[var(--muted)]">
+                Nenhum arquivo do Drive, e-mail ou evento vinculado diretamente a este projeto.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--border)]">
+                {projectRefs.map((ref) => {
+                  const safeUrl = sanitizeExternalUrl(ref.url);
+                  return (
+                    <li
+                      key={ref.id}
+                      className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-[var(--foreground)]">
+                          {ref.title}
+                        </p>
+                        <p className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
+                          {EXTERNAL_PROVIDER_LABELS[ref.provider]}
+                          {ref.subtitle ? ` · ${ref.subtitle}` : ''}
+                          {` · ${formatShortDate(ref.updatedAt)}`}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {ref.recordId && (
+                          <button
+                            type="button"
+                            onClick={() => setOpenRecordId(ref.recordId)}
+                            className="text-xs font-medium text-[var(--accent)] hover:underline"
+                          >
+                            Abrir registro
+                          </button>
+                        )}
+                        {safeUrl && (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                          >
+                            <span>Abrir</span>
+                            <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                          </a>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        {/* CARD 3: CONCLUÍDOS & ARQUIVADOS (Recolhido por padrão) */}
+        <section
+          aria-label="Concluídos e Arquivados"
+          className="rounded-xl border border-[var(--border)] bg-[var(--surface)]"
+        >
+          <button
+            type="button"
+            onClick={() => setCompletedAndArchivedOpen((prev) => !prev)}
+            aria-expanded={completedAndArchivedOpen}
+            className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-subtle)]/50 sm:px-5"
+          >
+            <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+              {completedAndArchivedOpen ? (
+                <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" strokeWidth={1.75} />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" strokeWidth={1.75} />
+              )}
+              <span>Concluídos & Arquivados</span>
+              <span className="font-mono-tabular text-xs font-normal text-[var(--muted)] tabular-nums">
+                ({completedAndArchivedTotal})
+              </span>
+            </span>
+            <span className="text-xs font-medium text-[var(--muted)]">
+              {completedAndArchivedOpen ? 'Recolher' : 'Expandir'}
+            </span>
+          </button>
+
+          {completedAndArchivedOpen && (
+            <div className="space-y-5 border-t border-[var(--border)] px-4 py-4 sm:px-5">
+              {completedAndArchivedTotal === 0 ? (
+                <p className="text-xs text-[var(--muted)]">
+                  Nenhuma tarefa concluída ou nota/referência arquivada neste projeto.
+                </p>
+              ) : (
+                <>
+                  {completedOrArchivedTasks.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-[var(--muted)]">
+                        Tarefas concluídas ou arquivadas ({completedOrArchivedTasks.length})
+                      </p>
+                      <ul className="divide-y divide-[var(--border)]">
+                        {completedOrArchivedTasks.map((rec) => {
+                          const targetYmd = resolveTaskProximityYmd(rec, todayYmd);
+                          const isArchTask =
+                            rec.status === 'arquivado' || rec.archivedAt !== null;
                           return (
                             <li
                               key={rec.id}
-                              className="flex flex-col justify-between gap-3 py-3 sm:flex-row sm:items-center"
+                              className="flex flex-col justify-between gap-2.5 py-3 sm:flex-row sm:items-center"
                             >
                               <div className="flex min-w-0 flex-1 items-start gap-3">
                                 <button
@@ -1029,11 +1064,11 @@ export function ProjectsView() {
                                     void updateRecord(
                                       rec.id,
                                       { status: 'ativo' },
-                                      'Tarefa reaberta'
+                                      isArchTask ? 'Tarefa restaurada' : 'Tarefa reaberta'
                                     )
                                   }
                                   aria-label={`Reabrir "${rec.title}"`}
-                                  title="Desmarcar e mover para pendentes"
+                                  title="Reabrir e mover para Tarefas Pendentes"
                                   className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--status-ok)] bg-[var(--status-ok)] text-white transition-opacity hover:opacity-85"
                                 >
                                   <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
@@ -1046,27 +1081,20 @@ export function ProjectsView() {
                                   >
                                     {rec.title}
                                   </button>
-                                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted-soft)]">
-                                    <span>
-                                      {!rec.isFlexible &&
-                                      (rec.recordType === 'compromisso' ||
-                                        Boolean(rec.scheduledTime))
-                                        ? 'Horário fixo'
-                                        : 'Flexível'}
-                                      {rec.frontName ? ` · ${rec.frontName}` : ''}
-                                    </span>
-                                    {rec.tags.map((t) => (
-                                      <span key={t.label}>#{t.label}</span>
-                                    ))}
+                                  <p className="mt-0.5 text-xs text-[var(--muted-soft)]">
+                                    {isArchTask ? 'Arquivada' : 'Concluída'}
+                                    {rec.frontName ? ` · ${rec.frontName}` : ''}
                                   </p>
                                 </div>
                               </div>
-                              <div className="ml-8 flex shrink-0 items-center gap-2 sm:ml-0">
-                                {dateDisplay && (
-                                  <span className="font-mono-tabular text-xs text-[var(--muted-soft)] tabular-nums">
-                                    {dateDisplay}
-                                    {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
-                                  </span>
+                              <div className="ml-8 flex shrink-0 items-center gap-2.5 sm:ml-0">
+                                {targetYmd && (
+                                  <TemporalProximityBadge
+                                    targetYmd={targetYmd}
+                                    todayYmd={todayYmd}
+                                    time={rec.scheduledTime}
+                                    mutedOnly
+                                  />
                                 )}
                                 <button
                                   type="button"
@@ -1074,464 +1102,76 @@ export function ProjectsView() {
                                     void updateRecord(
                                       rec.id,
                                       { status: 'ativo' },
-                                      'Tarefa reaberta'
+                                      isArchTask ? 'Tarefa restaurada' : 'Tarefa reaberta'
                                     )
                                   }
-                                  aria-label={`Reabrir "${rec.title}"`}
                                   className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
                                 >
                                   <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-                                  <span>Reabrir</span>
+                                  <span>{isArchTask ? 'Restaurar' : 'Reabrir'}</span>
                                 </button>
                               </div>
                             </li>
                           );
                         })}
                       </ul>
-                    )}
-                  </section>
-                )}
-              </div>
-            )}
+                    </div>
+                  )}
 
-            {/* Quick-add project task */}
-            <form
-              onSubmit={(e) => void handleQuickAddProjectTask(e, selectedProject)}
-              className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-            >
-              <p className="text-xs font-semibold text-[var(--foreground)]">
-                Adicionar tarefa no projeto
-              </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label htmlFor="proj-task-title" className="mb-1 block text-xs text-[var(--muted)]">
-                    Título da tarefa
-                  </label>
-                  <input
-                    id="proj-task-title"
-                    type="text"
-                    value={taskTitle}
-                    onChange={(e) => {
-                      setTaskTitle(e.target.value);
-                      if (taskError) setTaskError('');
-                    }}
-                    placeholder="Ex.: Publicar versão revisada da coluna"
-                    className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
-                  />
-                </div>
-                {selectedProject.fronts.length > 0 && (
-                  <div>
-                    <label htmlFor="proj-task-front" className="mb-1 block text-xs text-[var(--muted)]">
-                      Frente (opcional)
-                    </label>
-                    <select
-                      id="proj-task-front"
-                      value={taskFront}
-                      onChange={(e) => setTaskFront(e.target.value)}
-                      className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
-                    >
-                      <option value="">Geral</option>
-                      {selectedProject.fronts.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <div>
-                  <label htmlFor="proj-task-date" className="mb-1 block text-xs text-[var(--muted)]">
-                    Data planejada (opcional)
-                  </label>
-                  <input
-                    id="proj-task-date"
-                    type="date"
-                    value={taskDate}
-                    onChange={(e) => setTaskDate(e.target.value)}
-                    className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-xs"
-                  />
-                </div>
-              </div>
-              {taskError && (
-                <p className="text-xs text-[var(--status-alert)]" role="alert">
-                  {taskError}
-                </p>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    openQuickCapture({
-                      recordType: 'tarefa',
-                      projectId: selectedProject.id,
-                      areaIds: selectedProject.areaIds.slice(0, 1),
-                      frontName: activeFront !== 'todas' ? activeFront : null,
-                    })
-                  }
-                  className="text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:underline"
-                >
-                  Abrir formulário completo (etiquetas e horário)
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Adicionar tarefa
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* SECTION: NOTAS DO PROJETO */}
-        {workspaceSection === 'notas' && (
-          <div className="space-y-6">
-            {selectedProject.fronts.length > 0 && (
-              <div className="overflow-x-auto pb-1">
-                <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setActiveFront('todas')}
-                    className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      activeFront === 'todas'
-                        ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                    }`}
-                  >
-                    Todas as frentes ({projectNotesAll.length})
-                  </button>
-                  {selectedProject.fronts.map((front) => {
-                    const count = projectNotesAll.filter((r) => r.frontName === front).length;
-                    const active = activeFront === front;
-                    return (
-                      <button
-                        key={front}
-                        type="button"
-                        onClick={() => setActiveFront(front)}
-                        className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                          active
-                            ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                            : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                        }`}
-                      >
-                        {front} ({count})
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <section>
-              <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-                <h2 className="text-sm font-semibold">
-                  {activeFront === 'todas' ? 'Notas do projeto' : `Notas · ${activeFront}`}
-                </h2>
-                <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                  {filteredNotes.length} {filteredNotes.length === 1 ? 'nota' : 'notas'}
-                </span>
-              </div>
-
-              {filteredNotes.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-[var(--muted)]">
-                    Nenhuma nota vinculada a este projeto nesta frente.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openQuickCapture({
-                        recordType: 'nota',
-                        areaIds: selectedProject.areaIds.slice(0, 1),
-                        projectId: selectedProject.id,
-                        frontName: activeFront !== 'todas' ? activeFront : null,
-                      })
-                    }
-                    className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
-                  >
-                    Criar primeira nota aqui
-                  </button>
-                </div>
-              ) : (
-                <ul className="divide-y divide-[var(--border)]">
-                  {filteredNotes.map((rec) => (
-                    <li key={rec.id} className="py-4">
-                      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                        <button
-                          type="button"
-                          onClick={() => setOpenRecordId(rec.id)}
-                          className="group min-w-0 flex-1 text-left"
-                        >
-                          <h3 className="font-display text-lg font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                            {rec.title}
-                          </h3>
-                          <p className="mt-1 text-xs text-[var(--muted)]">
-                            <strong className="font-medium text-[var(--foreground)]">
-                              {rec.epistemicType !== 'nao_definido'
-                                ? EPISTEMIC_LABELS[rec.epistemicType]
-                                : RECORD_TYPE_LABELS[rec.recordType]}
-                            </strong>
-                            {rec.frontName ? ` · ${rec.frontName}` : ''}
-                            {rec.privacyLevel !== 'pessoal'
-                              ? ` · ${PRIVACY_LABELS[rec.privacyLevel]}`
-                              : ''}
-                          </p>
-                          {rec.content && rec.content !== rec.title && (
-                            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-                              {rec.content}
-                            </p>
-                          )}
-                          {rec.tags.length > 0 && (
-                            <p className="mt-2 text-xs text-[var(--muted-soft)]">
-                              {rec.tags.map((t) => t.label).join(' · ')}
-                            </p>
-                          )}
-                        </button>
-
-                        <div className="flex shrink-0 items-center gap-3 text-xs text-[var(--muted-soft)]">
-                          <span className="font-mono-tabular">
-                            v{rec.version} · {formatShortDate(rec.updatedAt)}
-                          </span>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
-        )}
-
-        {/* SECTION: REFERÊNCIAS DO PROJETO */}
-        {workspaceSection === 'referencias' && (
-          <div className="space-y-8">
-            <div className="space-y-6">
-              {selectedProject.fronts.length > 0 && (
-                <div className="overflow-x-auto pb-1">
-                  <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setActiveFront('todas')}
-                      className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                        activeFront === 'todas'
-                          ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                          : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                  {archivedNotesAndRefs.length > 0 && (
+                    <div
+                      className={`space-y-2 ${
+                        completedOrArchivedTasks.length > 0
+                          ? 'border-t border-[var(--border)] pt-4'
+                          : ''
                       }`}
                     >
-                      Todas as frentes ({projectReferencesAll.length})
-                    </button>
-                    {selectedProject.fronts.map((front) => {
-                      const count = projectReferencesAll.filter(
-                        (r) => r.frontName === front
-                      ).length;
-                      const active = activeFront === front;
-                      return (
-                        <button
-                          key={front}
-                          type="button"
-                          onClick={() => setActiveFront(front)}
-                          className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                            active
-                              ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                              : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                          }`}
-                        >
-                          {front} ({count})
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <section>
-                <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-                  <h2 className="text-sm font-semibold">
-                    {activeFront === 'todas'
-                      ? 'Referências do projeto'
-                      : `Referências · ${activeFront}`}
-                  </h2>
-                  <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                    {filteredReferences.length}{' '}
-                    {filteredReferences.length === 1 ? 'referência' : 'referências'}
-                  </span>
-                </div>
-
-                {filteredReferences.length === 0 ? (
-                  <div className="py-10 text-center">
-                    <p className="text-sm text-[var(--muted)]">
-                      Nenhuma referência registrada neste projeto nesta frente.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openQuickCapture({
-                          recordType: 'referencia',
-                          areaIds: selectedProject.areaIds.slice(0, 1),
-                          projectId: selectedProject.id,
-                          frontName: activeFront !== 'todas' ? activeFront : null,
-                        })
-                      }
-                      className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
-                    >
-                      Criar primeira referência aqui
-                    </button>
-                  </div>
-                ) : (
-                  <ul className="divide-y divide-[var(--border)]">
-                    {filteredReferences.map((rec) => (
-                      <li key={rec.id} className="py-4">
-                        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                          <button
-                            type="button"
-                            onClick={() => setOpenRecordId(rec.id)}
-                            className="group min-w-0 flex-1 text-left"
+                      <p className="text-xs font-semibold text-[var(--muted)]">
+                        Notas & referências arquivadas ({archivedNotesAndRefs.length})
+                      </p>
+                      <ul className="divide-y divide-[var(--border)]">
+                        {archivedNotesAndRefs.map((rec) => (
+                          <li
+                            key={rec.id}
+                            className="flex flex-col justify-between gap-2.5 py-3 sm:flex-row sm:items-center"
                           >
-                            <h3 className="font-display text-lg font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                              {rec.title}
-                            </h3>
-                            <p className="mt-1 text-xs text-[var(--muted)]">
-                              <strong className="font-medium text-[var(--foreground)]">
-                                {rec.epistemicType !== 'nao_definido'
-                                  ? EPISTEMIC_LABELS[rec.epistemicType]
-                                  : RECORD_TYPE_LABELS[rec.recordType]}
-                              </strong>
-                              {rec.frontName ? ` · ${rec.frontName}` : ''}
-                              {rec.privacyLevel !== 'pessoal'
-                                ? ` · ${PRIVACY_LABELS[rec.privacyLevel]}`
-                                : ''}
-                              {rec.sourceLabel ? ` · Fonte: ${rec.sourceLabel}` : ''}
-                            </p>
-                            {rec.content && rec.content !== rec.title && (
-                              <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--muted)]">
-                                {rec.content}
-                              </p>
-                            )}
-                            {rec.tags.length > 0 && (
-                              <p className="mt-2 text-xs text-[var(--muted-soft)]">
-                                {rec.tags.map((t) => t.label).join(' · ')}
-                              </p>
-                            )}
-                          </button>
-
-                          <div className="flex shrink-0 items-center gap-3 text-xs text-[var(--muted-soft)]">
-                            {rec.sourceUrl && isSafeUrl(rec.sourceUrl) && (
-                              <a
-                                href={rec.sourceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                aria-label={`Abrir fonte de "${rec.title}"`}
-                                className="text-[var(--muted)] hover:text-[var(--accent)]"
+                            <div className="min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => setOpenRecordId(rec.id)}
+                                className="text-left text-sm font-medium text-[var(--muted)] hover:text-[var(--accent)]"
                               >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </a>
-                            )}
-                            <span className="font-mono-tabular">
-                              v{rec.version} · {formatShortDate(rec.updatedAt)}
-                            </span>
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </div>
-
-            {/* Linked Google external references (Drive, Gmail, Calendar) */}
-            <section className="space-y-3 border-t border-[var(--border)] pt-6">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="font-display inline-block text-base font-semibold text-[var(--foreground)]">
-                    Referências externas (Google)
-                  </h2>
-                  <p className="font-mono-tabular mt-0.5 text-xs text-[var(--muted)]">
-                    {projectRefs.length}{' '}
-                    {projectRefs.length === 1 ? 'vínculo salvo' : 'vínculos salvos'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openIntegrations('drive')}
-                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                  >
-                    <HardDrive className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                    <span>Vincular Drive</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openIntegrations('gmail')}
-                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                  >
-                    <Mail className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                    <span>Capturar Gmail</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openIntegrations('calendar')}
-                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                  >
-                    <Calendar className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                    <span>Calendar</span>
-                  </button>
-                </div>
-              </div>
-
-              {projectRefs.length === 0 ? (
-                <p className="text-xs text-[var(--muted)]">
-                  Nenhum arquivo do Drive, e-mail ou evento vinculado diretamente a este projeto.
-                </p>
-              ) : (
-                <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)]">
-                  {projectRefs.map((ref) => {
-                    const safeUrl = sanitizeExternalUrl(ref.url);
-                    return (
-                      <li
-                        key={ref.id}
-                        className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-[var(--foreground)]">
-                            {ref.title}
-                          </p>
-                          <p className="font-mono-tabular text-xs text-[var(--muted)]">
-                            {EXTERNAL_PROVIDER_LABELS[ref.provider]}
-                            {ref.subtitle ? ` · ${ref.subtitle}` : ''}
-                            {` · ${formatShortDate(ref.updatedAt)}`}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          {ref.recordId && (
-                            <button
-                              type="button"
-                              onClick={() => setOpenRecordId(ref.recordId)}
-                              className="text-xs font-medium text-[var(--accent)] hover:underline"
-                            >
-                              Abrir registro
-                            </button>
-                          )}
-                          {safeUrl && (
-                            <a
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
-                            >
-                              <span>Abrir</span>
-                              <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
-                            </a>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                                {rec.title}
+                              </button>
+                              <p className="mt-0.5 text-xs text-[var(--muted-soft)]">
+                                {RECORD_TYPE_LABELS[rec.recordType]}
+                                {rec.frontName ? ` · ${rec.frontName}` : ''}
+                                {` · Arquivada em `}
+                                <span className="font-mono-tabular tabular-nums">
+                                  {formatShortDate(rec.archivedAt ?? rec.updatedAt)}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void archiveRecord(rec.id, false)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                              >
+                                <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
+                                <span>Restaurar</span>
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
               )}
-            </section>
-          </div>
-        )}
+            </div>
+          )}
+        </section>
 
         {formOpen && (
           <ProjectFormModal

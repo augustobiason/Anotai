@@ -38,6 +38,8 @@ import {
 } from '../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { RoutineCalendar } from '../RoutineCalendar';
+import { TemporalProximityBadge } from '../TemporalProximityBadge';
+import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 
 type RoutineTab = 'hoje' | 'calendario' | 'acoes' | 'habitos';
 
@@ -639,7 +641,11 @@ export function RoutineView() {
                             </div>
                           </div>
                           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                            <span>{renderMetaLine(rec)}</span>
+                            <TemporalProximityBadge
+                              targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
+                              todayYmd={todayYmd}
+                            />
+                            <span>· {renderMetaLine(rec)}</span>
                             {periodBadge && (
                               <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
                                 {periodBadge}
@@ -684,15 +690,25 @@ export function RoutineView() {
                           <button
                             type="button"
                             onClick={() => setOpenRecordId(rec.id)}
-                            className="group flex w-full items-baseline justify-between gap-3 text-left"
+                            className="group flex w-full items-center justify-between gap-3 text-left"
                           >
                             <span className="truncate text-sm text-[var(--foreground)] group-hover:text-[var(--accent)]">
                               {rec.title}
                             </span>
-                            <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                              {periodBadge ?? (rec.scheduledDate ? formatShortDate(rec.scheduledDate) : '')}
-                              {rec.scheduledTime ? ` · ${rec.scheduledTime}` : ''}
-                              {calendarLinkedRecordIds.has(rec.id) ? ' · Calendar' : ''}
+                            <span className="inline-flex shrink-0 items-center gap-1.5">
+                              <TemporalProximityBadge
+                                targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
+                                todayYmd={todayYmd}
+                                time={rec.scheduledTime}
+                              />
+                              {periodBadge && (
+                                <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
+                                  ({periodBadge})
+                                </span>
+                              )}
+                              {calendarLinkedRecordIds.has(rec.id) && (
+                                <span className="text-[11px] text-[var(--accent)]">· Calendar</span>
+                              )}
                             </span>
                           </button>
                         </li>
@@ -742,7 +758,11 @@ export function RoutineView() {
                                 {rec.title}
                               </button>
                               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                                <span>{renderMetaLine(rec)}</span>
+                                <TemporalProximityBadge
+                                  targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
+                                  todayYmd={todayYmd}
+                                />
+                                <span>· {renderMetaLine(rec)}</span>
                                 {periodBadge && (
                                   <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
                                     {periodBadge}
@@ -825,8 +845,7 @@ export function RoutineView() {
                         Em aberto de dias anteriores
                       </h3>
                       <p className="mt-0.5 text-xs text-[var(--muted)]">
-                        Sem marcação de atraso. Decida com calma o que trazer para hoje ou deixar
-                        na lista geral.
+                        Decida com calma o que trazer para hoje, reagendar ou deixar na lista geral.
                       </p>
                     </div>
                     <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
@@ -847,15 +866,16 @@ export function RoutineView() {
                           >
                             {rec.title}
                           </button>
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">
-                            Prevista em{' '}
-                            <span className="font-mono-tabular">
-                              {rec.scheduledDate ? formatShortDate(rec.scheduledDate) : '—'}
-                            </span>
-                            {rec.projectId && projectById.get(rec.projectId)
-                              ? ` · ${projectById.get(rec.projectId)}`
-                              : ''}
-                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--muted)]">
+                            <TemporalProximityBadge
+                              targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
+                              todayYmd={todayYmd}
+                              emptyLabel="Sem data"
+                            />
+                            {rec.projectId && projectById.get(rec.projectId) && (
+                              <span>· {projectById.get(rec.projectId)}</span>
+                            )}
+                          </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-3 text-xs">
                           <button
@@ -1187,9 +1207,13 @@ export function RoutineView() {
                           Planejar para hoje
                         </button>
                       )}
-                      <span className="font-mono-tabular text-[var(--muted-soft)]">
-                        {periodBadge ?? (rec.scheduledDate ? formatShortDate(rec.scheduledDate) : 'Sem data')}
-                      </span>
+                      <TemporalProximityBadge
+                        targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
+                        todayYmd={todayYmd}
+                        time={rec.scheduledTime}
+                        mutedOnly={done}
+                        emptyLabel="Sem data"
+                      />
                       <button
                         type="button"
                         onClick={() => void toggleFavoriteRecord(rec.id)}

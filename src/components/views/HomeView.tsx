@@ -79,6 +79,8 @@ import {
   getWeekdayShort,
   toYmd,
 } from '../../utils/format';
+import { TemporalProximityBadge } from '../TemporalProximityBadge';
+import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 import {
   buildDaySummaryIndex,
   buildWeekRangeDays,
@@ -1546,12 +1548,20 @@ export function HomeView() {
                                 </p>
                               </div>
                             </div>
-                            {rec.scheduledTime && (
-                              <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-xs text-[var(--accent)]">
-                                <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                                {rec.scheduledTime}
-                              </span>
-                            )}
+                            <div className="flex shrink-0 items-center gap-2">
+                              <TemporalProximityBadge
+                                targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
+                                todayYmd={todayYmd}
+                                time={rec.scheduledTime}
+                                mutedOnly={isDone}
+                              />
+                              {!resolveTaskProximityYmd(rec, todayYmd) && rec.scheduledTime && (
+                                <span className="font-mono-tabular flex shrink-0 items-center gap-1 text-xs text-[var(--accent)]">
+                                  <Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                                  {rec.scheduledTime}
+                                </span>
+                              )}
+                            </div>
                           </li>
                         );
                       })}
@@ -1568,8 +1578,8 @@ export function HomeView() {
                           {routine.carryoverFlexible.length}
                         </strong>{' '}
                         {routine.carryoverFlexible.length === 1
-                          ? 'tarefa em aberto de dias anteriores (sem atraso)'
-                          : 'tarefas em aberto de dias anteriores (sem atraso)'}
+                          ? 'tarefa em aberto de dias anteriores'
+                          : 'tarefas em aberto de dias anteriores'}
                       </span>
                       <ArrowRight className="h-3 w-3" />
                     </button>
@@ -1846,12 +1856,20 @@ export function HomeView() {
                           {proj.purpose}
                         </p>
                       </div>
-                      <div className="mt-3 flex items-baseline justify-between gap-4 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
-                        <span className="min-w-0 flex-1 truncate">
-                          <strong className="font-medium text-[var(--foreground)]">
-                            Próxima tarefa:
-                          </strong>{' '}
-                          {nextTask ? nextTask.title : 'Nenhuma tarefa pendente'}
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
+                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                          <span className="truncate">
+                            <strong className="font-medium text-[var(--foreground)]">
+                              Próxima tarefa:
+                            </strong>{' '}
+                            {nextTask ? nextTask.title : 'Nenhuma tarefa pendente'}
+                          </span>
+                          {nextTask && resolveTaskProximityYmd(nextTask, todayYmd) && (
+                            <TemporalProximityBadge
+                              targetYmd={resolveTaskProximityYmd(nextTask, todayYmd)}
+                              todayYmd={todayYmd}
+                            />
+                          )}
                         </span>
                         <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
                           {overallProg.percent}% ·{' '}

@@ -39,6 +39,8 @@ import {
 } from '../../utils/analytics';
 import { bankTheme, catMap, catMetaOf, MODS } from '../../utils/financeRules';
 import { brl, curYM, dim, dmy, mname, pad, pct, sum } from '../../utils/format';
+import { TemporalProximityBadge } from '../../../../components/TemporalProximityBadge';
+import { getTemporalProximity } from '../../../../utils/temporalProximity';
 
 interface PieSlice {
   label: string;
@@ -50,10 +52,9 @@ interface UpcomingBill {
   id: string;
   label: string;
   day: number;
+  dueYmd: string;
   amount: number | null;
   kind: 'sub' | 'card';
-  statusText: string;
-  tone: 'alert' | 'warn' | 'muted';
   sortOrder: number;
 }
 
@@ -592,84 +593,52 @@ export const OverviewView: React.FC = () => {
     const bills: UpcomingBill[] = [];
     subs.forEach((s) => {
       if (s.paid) return;
-      const monthLen = dim(s.ref || refMonthYm);
+      const subYm = s.ref || refMonthYm;
+      const monthLen = dim(subYm);
       const effectiveDay = Math.min(
         Math.max(1, Math.round(configs.assinaturas.dueDays?.[s.k] ?? s.day)),
         monthLen
       );
-      let statusText = `Dia ${pad(effectiveDay)}`;
-      let tone: UpcomingBill['tone'] = 'muted';
-      let sortOrder = effectiveDay;
-
-      if (isViewingCurMonth && s.ref === curMonthYm) {
-        const diff = effectiveDay - todayDay;
-        if (diff === 0) {
-          statusText = 'Vence hoje';
-          tone = 'alert';
-          sortOrder = 0;
-        } else if (diff === 1) {
-          statusText = 'Vence amanhã';
-          tone = 'warn';
-          sortOrder = 1;
-        } else if (diff > 1) {
-          statusText = `Em ${diff} dias · dia ${pad(effectiveDay)}`;
-          tone = diff <= 5 ? 'warn' : 'muted';
-          sortOrder = diff;
-        } else {
-          statusText = `Em aberto · dia ${pad(effectiveDay)}`;
-          tone = 'alert';
-          sortOrder = -1;
-        }
-      }
+      const dueYmd = `${subYm}-${pad(effectiveDay)}`;
+      const prox = getTemporalProximity(dueYmd);
+      const sortOrder = prox ? prox.diffDays : effectiveDay;
 
       bills.push({
         id: `sub-${s.k}`,
         label: s.name,
         day: effectiveDay,
+        dueYmd,
         amount: s.habit,
         kind: 'sub',
-        statusText,
-        tone,
         sortOrder,
       });
     });
 
     configs.formatos.formats.forEach((fmt) => {
       if (!fmt.dueDay || !Number.isFinite(fmt.dueDay)) return;
-      const clampedDue = Math.min(Math.max(1, Math.round(fmt.dueDay)), dim(curMonthYm));
-      const bankSpend = outBankMap[fmt.name] || 0;
-      let statusText = `Vence dia ${pad(clampedDue)}`;
-      let tone: UpcomingBill['tone'] = 'muted';
-      let sortOrder = clampedDue;
+      const rawDueDay = Math.max(1, Math.round(fmt.dueDay));
+      let targetYm = refMonthYm;
+      let clampedDue = Math.min(rawDueDay, dim(targetYm));
 
-      if (isViewingCurMonth) {
-        let diff = clampedDue - todayDay;
-        if (diff < 0) {
-          diff = dim(curMonthYm) - todayDay + clampedDue;
-        }
-        if (diff === 0) {
-          statusText = 'Vence hoje';
-          tone = 'alert';
-          sortOrder = 0;
-        } else if (diff === 1) {
-          statusText = 'Vence amanhã';
-          tone = 'warn';
-          sortOrder = 1;
-        } else {
-          statusText = `Em ${diff} dias · dia ${pad(clampedDue)}`;
-          tone = diff <= 5 ? 'warn' : 'muted';
-          sortOrder = diff;
-        }
+      if (isViewingCurMonth && clampedDue < todayDay) {
+        const [y, m] = curMonthYm.split('-').map(Number);
+        const nextDate = new Date(y, m, 1);
+        targetYm = `${nextDate.getFullYear()}-${pad(nextDate.getMonth() + 1)}`;
+        clampedDue = Math.min(rawDueDay, dim(targetYm));
       }
+
+      const dueYmd = `${targetYm}-${pad(clampedDue)}`;
+      const bankSpend = outBankMap[fmt.name] || 0;
+      const prox = getTemporalProximity(dueYmd);
+      const sortOrder = prox ? prox.diffDays : clampedDue;
 
       bills.push({
         id: `card-${fmt.id}`,
         label: `Fatura ${fmt.name}`,
         day: clampedDue,
+        dueYmd,
         amount: bankSpend > 0 ? bankSpend : null,
         kind: 'card',
-        statusText,
-        tone,
         sortOrder,
       });
     });
@@ -1097,47 +1066,37 @@ export const OverviewView: React.FC = () => {
               </div>
             ) : (
               <ul className="mt-1 divide-y divide-[var(--border)]">
-                {upcomingBills.slice(0, 5).map((bill) => {
-                  const toneClass =
-                    bill.tone === 'alert'
-                      ? 'text-[var(--status-alert)] font-semibold'
-                      : bill.tone === 'warn'
-                        ? 'text-[var(--status-warn)] font-medium'
-                        : 'text-[var(--muted)]';
-                  return (
-                    <li
-                      key={bill.id}
-                      className="flex items-center justify-between gap-3 py-2.5 first:pt-2.5 last:pb-0"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-subtle)] text-[var(--muted)]">
-                          {bill.kind === 'card' ? (
-                            <CreditCard size={14} aria-hidden="true" />
-                          ) : (
-                            <Repeat size={14} aria-hidden="true" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-[var(--foreground)]">
-                            {bill.label}
-                          </p>
-                          <p className={`text-[11px] tabular-nums ${toneClass}`}>
-                            {bill.statusText}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right tabular-nums">
-                        {bill.amount !== null ? (
-                          <span className="font-mono-tabular text-xs font-semibold text-[var(--foreground)]">
-                            {brl(bill.amount)}
-                          </span>
+                {upcomingBills.slice(0, 5).map((bill) => (
+                  <li
+                    key={bill.id}
+                    className="flex items-center justify-between gap-3 py-2.5 first:pt-2.5 last:pb-0"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-subtle)] text-[var(--muted)]">
+                        {bill.kind === 'card' ? (
+                          <CreditCard size={14} aria-hidden="true" />
                         ) : (
-                          <span className="text-[11px] text-[var(--muted)]">Cartão</span>
+                          <Repeat size={14} aria-hidden="true" />
                         )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-[var(--foreground)]">
+                          {bill.label}
+                        </p>
+                        <TemporalProximityBadge targetYmd={bill.dueYmd} className="mt-0.5" />
                       </div>
-                    </li>
-                  );
-                })}
+                    </div>
+                    <div className="shrink-0 text-right tabular-nums">
+                      {bill.amount !== null ? (
+                        <span className="font-mono-tabular text-xs font-semibold text-[var(--foreground)]">
+                          {brl(bill.amount)}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-[var(--muted)]">Cartão</span>
+                      )}
+                    </div>
+                  </li>
+                ))}
               </ul>
             )}
           </div>
