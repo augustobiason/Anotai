@@ -1269,6 +1269,112 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // 8. Financeiro: Batch transaction categorization with Gemini
+  app.post('/api/gemini/categorize-transactions', aiRateLimit, async (req, res) => {
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || !Array.isArray(body.items) || body.items.length === 0) {
+      res.status(400).json({ error: 'Envie os lançamentos para categorização.' });
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'A chave GEMINI_API_KEY não está configurada no servidor. Cadastre sua chave nas Configurações.',
+      });
+      return;
+    }
+
+    const items = body.items
+      .slice(0, 40)
+      .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+      .map((it) => ({
+        id: cleanStr(it.id, 80),
+        desc: cleanStr(it.desc, 220),
+        bank: cleanStr(it.bank, 60),
+        val: Number.isFinite(Number(it.val)) ? Number(it.val) : -1,
+        mod: cleanStr(it.mod, 40),
+      }))
+      .filter((it) => it.id && it.desc);
+
+    if (items.length === 0) {
+      res.json({ suggestions: [] });
+      return;
+    }
+
+    const catsOut = Array.isArray(body.catsOut)
+      ? body.catsOut.filter((c): c is string => typeof c === 'string').slice(0, 60)
+      : [];
+    const catsIn = Array.isArray(body.catsIn)
+      ? body.catsIn.filter((c): c is string => typeof c === 'string').slice(0, 40)
+      : [];
+    const catsNeutral = Array.isArray(body.catsNeutral)
+      ? body.catsNeutral.filter((c): c is string => typeof c === 'string').slice(0, 40)
+      : [];
+
+    try {
+      const response = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: TEXT_MODEL,
+          contents: JSON.stringify({
+            lancamentos: items.map((it) => ({
+              id: it.id,
+              descricao: it.desc,
+              banco: it.bank,
+              fluxo: it.val < 0 ? 'saida' : 'entrada',
+              modalidade: it.mod,
+            })),
+            categoriasSaida: catsOut,
+            categoriasEntrada: catsIn,
+            categoriasNeutras: catsNeutral,
+          }),
+          config: {
+            systemInstruction:
+              'Você é o classificador contábil do módulo Financeiro do Anotaí (em português do Brasil). ' +
+              'Analise a descrição, banco, modalidade e fluxo de cada lançamento e escolha EXATAMENTE UMA categoria entre as listas fornecidas. ' +
+              'Para fluxo="saida", priorize categoriasSaida (ou categoriasNeutras). ' +
+              'Para fluxo="entrada", priorize categoriasEntrada (ou categoriasNeutras). ' +
+              'Se não houver pista suficiente, retorne string vazia "". Nunca invente categorias fora das listas.',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                suggestions: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      cat: { type: Type.STRING },
+                    },
+                    required: ['id', 'cat'],
+                  },
+                },
+              },
+              required: ['suggestions'],
+            },
+          },
+        })
+      );
+
+      const parsed = JSON.parse(response.text || '{}') as { suggestions?: unknown[] };
+      const suggestions = (Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
+        .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+        .map((x) => ({
+          id: cleanStr(x.id, 80),
+          cat: cleanStr(x.cat, 80),
+        }))
+        .filter((x) => x.id && x.cat);
+
+      res.json({ suggestions });
+    } catch (err) {
+      const mapped = formatGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // Return JSON 404 for unknown /api/* paths
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Rota de API não encontrada.' });

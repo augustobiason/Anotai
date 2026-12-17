@@ -620,6 +620,7 @@ export function buildTransactionsFromTabular(params: {
   rules: CustomRule[];
   formats: BankFormat[];
   existingKeys: ReadonlySet<string>;
+  defaultCoupleId?: string;
 }): TabularBuildResult {
   const {
     rows,
@@ -632,6 +633,7 @@ export function buildTransactionsFromTabular(params: {
     rules,
     formats,
     existingKeys,
+    defaultCoupleId,
   } = params;
 
   const dateCol = mappings.indexOf('date');
@@ -782,13 +784,13 @@ export function buildTransactionsFromTabular(params: {
         txObj.cat = resolved;
       } else {
         txObj.cat = classify(txObj.orig, txObj.val, txObj.bank, catCfg);
-        applyRule(txObj, rules);
+        applyRule(txObj, rules, defaultCoupleId);
         txObj = migrateRow(txObj, catCfg.ren);
         autoCategorizedCount++;
       }
     } else {
       txObj.cat = classify(txObj.orig, txObj.val, txObj.bank, catCfg);
-      applyRule(txObj, rules);
+      applyRule(txObj, rules, defaultCoupleId);
       txObj = migrateRow(txObj, catCfg.ren);
       autoCategorizedCount++;
     }

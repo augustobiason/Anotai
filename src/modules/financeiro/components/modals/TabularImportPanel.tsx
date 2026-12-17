@@ -8,6 +8,8 @@ import {
   Table2,
   Wand2,
 } from 'lucide-react';
+import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
+import { requestFinanceCategorizeAi } from '../../../../services/aiClient';
 import type { BatchImportProgress } from '../../context/FinanceContext';
 import { useFinance } from '../../context/FinanceContext';
 import type { BankFormat, Transaction } from '../../types/finance';
@@ -42,7 +44,10 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
   onImportingChange,
   onCompleted,
 }) => {
-  const { configs, updateConfig, addTransactionsBatch, showToast } = useFinance();
+  const { user, coupleId, isTestMode, configs, updateConfig, addTransactionsBatch, showToast } =
+    useFinance();
+  const geminiKey = useGeminiKeyStatus(user.uid);
+  const defaultCoupleId = coupleId || (isTestMode ? 'couple_sandbox_casal' : undefined);
 
   const [sheetIndex, setSheetIndex] = useState(source.activeSheetIndex || 0);
   const activeSheet = source.sheets[sheetIndex] || source.sheets[0];
@@ -66,6 +71,8 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
   });
   const [customFixedBank, setCustomFixedBank] = useState('');
   const [bankOverrides, setBankOverrides] = useState<Record<string, string>>({});
+  const [aiCatOverrides, setAiCatOverrides] = useState<Record<number, string>>({});
+  const [aiCategorizing, setAiCategorizing] = useState(false);
 
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState<BatchImportProgress | null>(null);
@@ -80,6 +87,7 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
     setSkipRows(1);
     setMappings(suggestColumnMappings(firstSheet?.rows || [], 1));
     setBankOverrides({});
+    setAiCatOverrides({});
     setInvertSign(false);
     setProgress(null);
     if (source.suggestedBank && bankCatalog.includes(source.suggestedBank)) {
@@ -93,6 +101,7 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
     setSheetIndex(nextIdx);
     setMappings(suggestColumnMappings(target.rows, skipRows));
     setBankOverrides({});
+    setAiCatOverrides({});
   };
 
   const handleSkipRowsChange = (rawVal: number) => {
@@ -187,6 +196,7 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
       rules: configs.regras.rules,
       formats: configs.formatos.formats,
       existingKeys,
+      defaultCoupleId,
     });
   }, [
     activeSheet,
@@ -200,7 +210,26 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
     configs.regras.rules,
     configs.formatos.formats,
     existingKeys,
+    defaultCoupleId,
   ]);
+
+  const resolvedItems = useMemo(
+    () =>
+      buildResult.items.map((item, idx) =>
+        aiCatOverrides[idx]
+          ? { ...item, tx: { ...item.tx, cat: aiCatOverrides[idx] }, aiSuggested: true }
+          : { ...item, aiSuggested: false }
+      ),
+    [buildResult.items, aiCatOverrides]
+  );
+
+  const pendingAiRows = useMemo(
+    () =>
+      resolvedItems
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ item }) => !item.isDup && (!item.tx.cat || norm(item.tx.cat) === 'outros')),
+    [resolvedItems]
+  );
 
   const sampleRowsCount = Math.min(activeSheet?.rows.length || 0, Math.max(7, skipRows + 6));
   const sampleRows = useMemo(
@@ -220,6 +249,65 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
     });
   };
 
+  const handleCategorizePendingWithAi = async () => {
+    if (aiCategorizing || pendingAiRows.length === 0) return;
+    if (!geminiKey.configured) {
+      showToast('Cadastre sua chave da API Gemini nas Configurações para usar a IA.');
+      return;
+    }
+
+    setAiCategorizing(true);
+    try {
+      const sigMap = new Map<
+        string,
+        { sample: (typeof pendingAiRows)[number]['item']['tx']; indices: number[] }
+      >();
+      for (const entry of pendingAiRows) {
+        const sig = `${norm(entry.item.tx.desc)}|${norm(entry.item.tx.bank)}|${
+          entry.item.tx.val < 0 ? 'out' : 'in'
+        }`;
+        const existing = sigMap.get(sig);
+        if (existing) existing.indices.push(entry.idx);
+        else sigMap.set(sig, { sample: entry.item.tx, indices: [entry.idx] });
+      }
+
+      const entries = Array.from(sigMap.entries());
+      const res = await requestFinanceCategorizeAi({
+        items: entries.map(([sig, entry]) => ({
+          id: sig,
+          desc: entry.sample.desc,
+          bank: entry.sample.bank,
+          val: entry.sample.val,
+          mod: entry.sample.mod,
+        })),
+        catsOut: configs.categorias.out,
+        catsIn: configs.categorias.inn,
+        catsNeutral: configs.categorias.neu,
+      });
+
+      const nextOverrides: Record<number, string> = { ...aiCatOverrides };
+      let updatedCount = 0;
+      for (const sug of res.suggestions) {
+        const match = sigMap.get(sug.id);
+        if (!match || !sug.cat) continue;
+        for (const rowIdx of match.indices) {
+          nextOverrides[rowIdx] = sug.cat;
+          updatedCount++;
+        }
+      }
+      setAiCatOverrides(nextOverrides);
+      showToast(
+        updatedCount > 0
+          ? `${updatedCount} lançamento(s) categorizado(s) com IA.`
+          : 'A IA não encontrou sugestões adicionais.'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao categorizar planilha com IA.');
+    } finally {
+      setAiCategorizing(false);
+    }
+  };
+
   const handleConfirmImport = async () => {
     if (importing || !mappingReady) return;
     if (bankAnalysis.hasBankColumn && unresolvedUnknownBanks.length > 0) {
@@ -227,7 +315,7 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
       return;
     }
 
-    const toInsert: Omit<Transaction, 'id'>[] = buildResult.items
+    const toInsert: Omit<Transaction, 'id'>[] = resolvedItems
       .filter((it) => !it.isDup)
       .map((it) => it.tx);
 
@@ -660,6 +748,26 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
                 </>
               )}
             </div>
+
+            {pendingAiRows.length > 0 && (
+              <button
+                type="button"
+                disabled={importing || aiCategorizing}
+                onClick={() => void handleCategorizePendingWithAi()}
+                className="btn btn-secondary btn--xs"
+              >
+                {aiCategorizing ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <Sparkles size={12} className="text-[var(--accent)]" />
+                )}
+                <span>
+                  {aiCategorizing
+                    ? 'Categorizando com IA...'
+                    : `Categorizar pendentes com IA (${pendingAiRows.length})`}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Batch Progress Bar (IDB single-tx + Firestore <=400 writeBatch) */}
@@ -690,11 +798,11 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
           )}
 
           {/* Preview of transformed entries (capped at 60 rows for instant performance) */}
-          {buildResult.items.length > 0 && (
+          {resolvedItems.length > 0 && (
             <div className="space-y-1">
               <div className="text-[11px] text-[var(--muted)]">
-                Prévia transformada (primeiros {Math.min(60, buildResult.items.length)} de{' '}
-                {buildResult.items.length.toLocaleString('pt-BR')} lançamentos válidos)
+                Prévia transformada (primeiros {Math.min(60, resolvedItems.length)} de{' '}
+                {resolvedItems.length.toLocaleString('pt-BR')} lançamentos válidos)
               </div>
               <div className="max-h-52 overflow-auto rounded-[var(--radius-md)] border border-[var(--border)]">
                 <table className="pf-table w-full min-w-[580px]">
@@ -711,7 +819,7 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {buildResult.items.slice(0, 60).map((m, idx) => (
+                    {resolvedItems.slice(0, 60).map((m, idx) => (
                       <tr key={idx} className={m.isDup ? 'opacity-50' : ''}>
                         <td className="tabular-nums">{dmy(m.tx.date)}</td>
                         <td className="truncate font-medium">{m.tx.bank || '—'}</td>
@@ -720,6 +828,11 @@ export const TabularImportPanel: React.FC<TabularImportPanelProps> = ({
                         </td>
                         <td className="max-w-[150px] truncate text-xs text-[var(--muted)]">
                           {m.tx.cat || 'Outros'}
+                          {m.aiSuggested && (
+                            <span className="ml-1 text-[10px] font-semibold text-[var(--accent)]">
+                              (IA)
+                            </span>
+                          )}
                         </td>
                         <td>
                           <span className={`bdg ${m.isDup ? '' : 'on'}`}>

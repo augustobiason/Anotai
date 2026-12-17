@@ -6,10 +6,11 @@ import { allCatsOf, MODS } from '../../utils/financeRules';
 
 interface TxEditModalProps {
   tx: Transaction;
+  onCategoryChanged?: (updatedTx: Transaction, prevCat: string, nextCat: string) => void;
   onClose: () => void;
 }
 
-export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onClose }) => {
+export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onCategoryChanged, onClose }) => {
   const {
     configs,
     partnerLink,
@@ -87,9 +88,10 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onClose }) => {
         return;
       }
 
+      const roundedMyVal = Math.round(myNum * 100) / 100;
       updateTransaction(tx.id, {
         date,
-        val: Math.round(myNum * 100) / 100,
+        val: roundedMyVal,
         desc: desc.trim(),
         bank: bank.trim(),
         cat,
@@ -97,6 +99,23 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onClose }) => {
         kind,
         ign,
       });
+      if (cat !== tx.cat && cat.trim()) {
+        onCategoryChanged?.(
+          {
+            ...tx,
+            date,
+            val: roundedMyVal,
+            desc: desc.trim(),
+            bank: bank.trim(),
+            cat,
+            mod,
+            kind,
+            ign,
+          },
+          tx.cat,
+          cat
+        );
+      }
 
       try {
         await shareTransactionWithPartner(tx.id, totalNum, myNum, partnerNum);
@@ -107,9 +126,10 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onClose }) => {
       return;
     }
 
+    const roundedVal = Math.round(parsedVal * 100) / 100;
     updateTransaction(tx.id, {
       date,
-      val: Math.round(parsedVal * 100) / 100,
+      val: roundedVal,
       desc: desc.trim(),
       bank: bank.trim(),
       cat,
@@ -118,6 +138,24 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onClose }) => {
       ign,
       sharedWith: shareEnabled ? tx.sharedWith : null,
     });
+    if (cat !== tx.cat && cat.trim()) {
+      onCategoryChanged?.(
+        {
+          ...tx,
+          date,
+          val: roundedVal,
+          desc: desc.trim(),
+          bank: bank.trim(),
+          cat,
+          mod,
+          kind,
+          ign,
+          sharedWith: shareEnabled ? tx.sharedWith : null,
+        },
+        tx.cat,
+        cat
+      );
+    }
     showToast('Lançamento atualizado.');
     onClose();
   };

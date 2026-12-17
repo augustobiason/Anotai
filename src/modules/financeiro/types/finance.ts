@@ -90,6 +90,7 @@ export interface CustomRule {
   id: number;
   kw: string;
   bank: string;
+  flow?: '' | 'in' | 'out';
   cat: string;
   kind: TxKind;
   mod: Modality;

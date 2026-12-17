@@ -22,6 +22,7 @@ import { useGoogleWorkspace } from '../../../../context/GoogleWorkspaceContext';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
 import {
   isGeminiKeyConfigError,
+  requestFinanceCategorizeAi,
   requestFinanceQuickEntryAi,
 } from '../../../../services/aiClient';
 import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
@@ -53,7 +54,7 @@ import {
   migrateRow,
   MODS,
 } from '../../utils/financeRules';
-import { brl, dmy, dupId, isoOffset } from '../../utils/format';
+import { brl, dmy, dupId, isoOffset, norm } from '../../utils/format';
 import {
   bankFromOrg,
   buildTxFromParsed,
@@ -101,6 +102,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 }) => {
   const {
     user,
+    coupleId,
+    isTestMode,
     allTransactions,
     configs,
     partnerLink,
@@ -114,6 +117,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     handleGoogleAuthExpired,
     showToast,
   } = useFinance();
+  const defaultCoupleId = coupleId || (isTestMode ? 'couple_sandbox_casal' : undefined);
 
   const {
     googleCalendars,
@@ -141,6 +145,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   const [manualMod, setManualMod] = useState<Modality>('');
   const [manualKind, setManualKind] = useState<'' | 'fixa' | 'variavel'>('');
   const [manualSharePartner, setManualSharePartner] = useState(false);
+  const [manualCatTouched, setManualCatTouched] = useState(false);
+  const [manualCatSource, setManualCatSource] = useState<'' | 'rule' | 'ai'>('');
+  const [manualAiLoading, setManualAiLoading] = useState(false);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualError, setManualError] = useState('');
 
@@ -178,6 +185,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   const [fileKind, setFileKind] = useState('');
   const [fileBank, setFileBank] = useState('');
   const [fileInvert, setFileInvert] = useState(false);
+  const [fileAiOverrides, setFileAiOverrides] = useState<Record<number, string>>({});
+  const [fileAiLoading, setFileAiLoading] = useState(false);
   const [fileTabularSource, setFileTabularSource] = useState<TabularSource | null>(null);
   const [batchImporting, setBatchImporting] = useState(false);
   const [simpleBatchProgress, setSimpleBatchProgress] = useState<BatchImportProgress | null>(null);
@@ -230,6 +239,93 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     const list = nextType === 'despesa' ? configs.categorias.out : configs.categorias.inn;
     if (list.length > 0 && !list.includes(manualCat) && !configs.categorias.neu.includes(manualCat)) {
       setManualCat(list[0]);
+      setManualCatTouched(false);
+      setManualCatSource('');
+    }
+  };
+
+  const applyManualRulesPreview = (nextDesc: string, nextBank: string, nextType: 'despesa' | 'receita') => {
+    const probe: Transaction = {
+      id: 0,
+      date: manualDate,
+      bank: nextBank.trim(),
+      desc: nextDesc.trim(),
+      cat: '',
+      val: nextType === 'despesa' ? -10 : 10,
+      mod: '',
+      kind: '',
+      ign: false,
+      orig: nextDesc.trim(),
+    };
+    if (!applyRule(probe, configs.regras.rules, defaultCoupleId)) return false;
+    if (probe.mod && !manualMod) setManualMod(probe.mod);
+    if (probe.kind && !manualKind) setManualKind(probe.kind);
+    if (probe.coupleId && partnerLink) setManualSharePartner(true);
+    if (!manualCatTouched && probe.cat) {
+      setManualCat(probe.cat);
+      setManualCatSource('rule');
+    }
+    return Boolean(probe.cat);
+  };
+
+  useEffect(() => {
+    if (manualBank) {
+      applyManualRulesPreview(manualDesc, manualBank, manualType);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSuggestManualCategory = async (silent = false) => {
+    const cleanDesc = manualDesc.trim();
+    if (!cleanDesc) {
+      if (!silent) setManualError('Informe a descrição antes de sugerir categoria com IA.');
+      return;
+    }
+
+    const ruleMatchedCat = applyManualRulesPreview(cleanDesc, manualBank, manualType);
+    if (ruleMatchedCat && silent) return;
+
+    if (!geminiKey.configured) {
+      if (!silent) {
+        showToast('Cadastre sua chave da API Gemini nas Configurações para usar a IA.');
+      }
+      return;
+    }
+
+    setManualAiLoading(true);
+    if (!silent) setManualError('');
+    try {
+      const signedVal = manualType === 'despesa' ? -10 : 10;
+      const res = await requestFinanceCategorizeAi({
+        items: [
+          {
+            id: 'manual_entry',
+            desc: cleanDesc,
+            bank: manualBank.trim(),
+            val: signedVal,
+            mod: manualMod,
+          },
+        ],
+        catsOut: configs.categorias.out,
+        catsIn: configs.categorias.inn,
+        catsNeutral: configs.categorias.neu,
+      });
+      const hit = res.suggestions[0];
+      if (hit?.cat) {
+        setManualCat(hit.cat);
+        setManualCatTouched(false);
+        setManualCatSource('ai');
+      } else if (!silent) {
+        showToast('A IA não identificou uma categoria específica; selecione manualmente.');
+      }
+    } catch (err) {
+      if (!silent) {
+        setManualError(
+          err instanceof Error ? err.message : 'Não foi possível sugerir categoria com IA.'
+        );
+      }
+    } finally {
+      setManualAiLoading(false);
     }
   };
 
@@ -291,9 +387,18 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         },
         configs.categorias.ren
       );
-      if (!manualCat.trim()) {
-        applyRule(row, configs.regras.rules);
+
+      // Aplica regras automáticas flexíveis (ex.: banco -> pagamento/casal) sem sobrescrever escolha explícita do usuário
+      const ruleProbe: Transaction = { ...row, cat: '', mod: '', kind: '' };
+      if (applyRule(ruleProbe, configs.regras.rules, defaultCoupleId)) {
+        if (!manualCatTouched && ruleProbe.cat) row.cat = ruleProbe.cat;
+        if (!row.mod && ruleProbe.mod) row.mod = ruleProbe.mod;
+        if (!row.kind && ruleProbe.kind) row.kind = ruleProbe.kind;
+        if (ruleProbe.ign) row.ign = true;
+        if (ruleProbe.desc && ruleProbe.desc !== cleanDesc.slice(0, 300)) row.desc = ruleProbe.desc;
+        if (ruleProbe.coupleId && !manualSharePartner) row.coupleId = ruleProbe.coupleId;
       }
+
       const { id: _id, ...rest } = row;
       const created = addTransactions([rest]);
       if (manualSharePartner && partnerLink && created[0]) {
@@ -310,6 +415,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         setManualAmount('');
         setManualDesc('');
         setManualSharePartner(false);
+        setManualCatTouched(false);
+        setManualCatSource('');
       } else {
         onClose();
       }
@@ -423,7 +530,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         },
         configs.categorias.ren
       );
-      applyRule(row, configs.regras.rules);
+      applyRule(row, configs.regras.rules, defaultCoupleId);
       const { id: _id, ...rest } = row;
       return rest;
     });
@@ -442,6 +549,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   // --- File Import ---
   const resetFileState = () => {
     setFileRows([]);
+    setFileAiOverrides({});
     setFileTabularSource(null);
     setFileStatus('');
     setSimpleBatchProgress(null);
@@ -452,6 +560,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     setFileBusy(true);
     setFileStatus(`Lendo ${file.name}...`);
     setFileRows([]);
+    setFileAiOverrides({});
     setFileTabularSource(null);
     setSimpleBatchProgress(null);
     try {
@@ -663,19 +772,84 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
   const filePreviewMeta = useMemo(() => {
     let dupCount = 0;
-    const mapped = fileRows.map((r) => {
+    let pendingAiCount = 0;
+    const mapped = fileRows.map((r, idx) => {
       const tx = buildTxFromParsed(r, {
         overrideBank: fileBank.trim() || 'Importado',
         invertSign: fileInvert,
         catCfg: configs.categorias,
         rules: configs.regras.rules,
+        defaultCoupleId,
       });
+      if (fileAiOverrides[idx]) {
+        tx.cat = fileAiOverrides[idx];
+      }
       const isDup = existingKeys.has(dupId(tx));
       if (isDup) dupCount++;
-      return { tx, isDup };
+      else if (!tx.cat || norm(tx.cat) === 'outros') pendingAiCount++;
+      return { tx, isDup, idx };
     });
-    return { mapped, dupCount, newCount: mapped.length - dupCount };
-  }, [fileRows, fileBank, fileInvert, configs, existingKeys]);
+    return { mapped, dupCount, newCount: mapped.length - dupCount, pendingAiCount };
+  }, [fileRows, fileBank, fileInvert, fileAiOverrides, configs, existingKeys, defaultCoupleId]);
+
+  const handleCategorizeFileWithAi = async () => {
+    if (fileAiLoading) return;
+    if (!geminiKey.configured) {
+      showToast('Cadastre sua chave da API Gemini nas Configurações para usar a IA.');
+      return;
+    }
+    const pending = filePreviewMeta.mapped.filter(
+      (m) => !m.isDup && (!m.tx.cat || norm(m.tx.cat) === 'outros')
+    );
+    if (!pending.length) {
+      showToast('Todos os novos lançamentos já estão categorizados.');
+      return;
+    }
+    setFileAiLoading(true);
+    try {
+      const sigMap = new Map<string, { item: (typeof pending)[number]; indices: number[] }>();
+      for (const m of pending) {
+        const sig = `${norm(m.tx.desc)}|${norm(m.tx.bank)}|${m.tx.val < 0 ? 'out' : 'in'}`;
+        const existing = sigMap.get(sig);
+        if (existing) existing.indices.push(m.idx);
+        else sigMap.set(sig, { item: m, indices: [m.idx] });
+      }
+      const sigEntries = Array.from(sigMap.entries());
+      const res = await requestFinanceCategorizeAi({
+        items: sigEntries.map(([sig, entry]) => ({
+          id: sig,
+          desc: entry.item.tx.desc,
+          bank: entry.item.tx.bank,
+          val: entry.item.tx.val,
+          mod: entry.item.tx.mod,
+        })),
+        catsOut: configs.categorias.out,
+        catsIn: configs.categorias.inn,
+        catsNeutral: configs.categorias.neu,
+      });
+
+      const nextOverrides: Record<number, string> = { ...fileAiOverrides };
+      let updatedCount = 0;
+      for (const s of res.suggestions) {
+        const match = sigMap.get(s.id);
+        if (!match || !s.cat) continue;
+        for (const rowIdx of match.indices) {
+          nextOverrides[rowIdx] = s.cat;
+          updatedCount++;
+        }
+      }
+      setFileAiOverrides(nextOverrides);
+      showToast(
+        updatedCount > 0
+          ? `${updatedCount} lançamento(s) categorizado(s) com IA.`
+          : 'A IA não encontrou sugestões adicionais.'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao categorizar com IA.');
+    } finally {
+      setFileAiLoading(false);
+    }
+  };
 
   const handleConfirmFile = async () => {
     const newOnes = filePreviewMeta.mapped.filter((x) => !x.isDup).map((x) => x.tx);
@@ -732,6 +906,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
           format: selectedFormat,
           catCfg: configs.categorias,
           rules: configs.regras.rules,
+          defaultCoupleId,
         })
       );
       const unique = built.filter((tx) => !existingKeys.has(dupId(tx)));
@@ -902,18 +1077,55 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     setManualDesc(e.target.value);
                     if (manualError) setManualError('');
                   }}
+                  onBlur={() => {
+                    if (manualDesc.trim().length >= 3 && !manualCatTouched) {
+                      void handleSuggestManualCategory(true);
+                    }
+                  }}
                   placeholder="Ex: Supermercado, Farmácia, Combustível..."
                   className="pf-input mt-1 min-h-[44px] w-full"
                 />
               </label>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-xs font-medium text-[var(--muted)]">
-                  Categoria
+                <div className="text-xs font-medium text-[var(--muted)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="manual-cat-select">
+                      Categoria
+                      {manualCatSource === 'ai' && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-[var(--accent)]">
+                          (IA)
+                        </span>
+                      )}
+                      {manualCatSource === 'rule' && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-[var(--status-ok)]">
+                          (Regra)
+                        </span>
+                      )}
+                    </label>
+                    <button
+                      type="button"
+                      disabled={manualSaving || manualAiLoading || !manualDesc.trim()}
+                      onClick={() => void handleSuggestManualCategory(false)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline disabled:opacity-45"
+                    >
+                      {manualAiLoading ? (
+                        <Loader2 size={11} className="animate-spin" />
+                      ) : (
+                        <Sparkles size={11} />
+                      )}
+                      <span>{manualAiLoading ? 'Analisando...' : 'Sugerir com IA'}</span>
+                    </button>
+                  </div>
                   <select
+                    id="manual-cat-select"
                     value={manualCat}
                     disabled={manualSaving}
-                    onChange={(e) => setManualCat(e.target.value)}
+                    onChange={(e) => {
+                      setManualCat(e.target.value);
+                      setManualCatTouched(true);
+                      setManualCatSource('');
+                    }}
                     className="pf-select mt-1 min-h-[44px] w-full"
                   >
                     {manualCategoryOptions.map((c) => (
@@ -922,7 +1134,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       </option>
                     ))}
                   </select>
-                </label>
+                </div>
 
                 <label className="text-xs font-medium text-[var(--muted)]">
                   Banco / Cartão
@@ -931,7 +1143,11 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     list="manual-bank-options"
                     disabled={manualSaving}
                     value={manualBank}
-                    onChange={(e) => setManualBank(e.target.value)}
+                    onChange={(e) => {
+                      const nextBank = e.target.value;
+                      setManualBank(nextBank);
+                      applyManualRulesPreview(manualDesc, nextBank, manualType);
+                    }}
                     placeholder="Ex: Nubank, Santander, Pluxee..."
                     className="pf-input mt-1 min-h-[44px] w-full"
                   />
@@ -1309,23 +1525,44 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                       · Já existentes:{' '}
                       <strong className="tabular-nums">{filePreviewMeta.dupCount}</strong>
                     </span>
-                    <button
-                      type="button"
-                      disabled={filePreviewMeta.newCount === 0 || batchImporting}
-                      onClick={() => void handleConfirmFile()}
-                      className="btn btn-primary"
-                    >
-                      {batchImporting ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <Check size={14} />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {filePreviewMeta.pendingAiCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={fileAiLoading || batchImporting}
+                          onClick={() => void handleCategorizeFileWithAi()}
+                          className="btn btn-secondary btn--sm"
+                        >
+                          {fileAiLoading ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Sparkles size={13} className="text-[var(--accent)]" />
+                          )}
+                          <span>
+                            {fileAiLoading
+                              ? 'Categorizando...'
+                              : `Categorizar pendentes com IA (${filePreviewMeta.pendingAiCount})`}
+                          </span>
+                        </button>
                       )}
-                      <span>
-                        {batchImporting
-                          ? 'Importando...'
-                          : `Importar ${filePreviewMeta.newCount} novo(s)`}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={filePreviewMeta.newCount === 0 || batchImporting}
+                        onClick={() => void handleConfirmFile()}
+                        className="btn btn-primary"
+                      >
+                        {batchImporting ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Check size={14} />
+                        )}
+                        <span>
+                          {batchImporting
+                            ? 'Importando...'
+                            : `Importar ${filePreviewMeta.newCount} novo(s)`}
+                        </span>
+                      </button>
+                    </div>
                   </div>
 
                   {batchImporting && simpleBatchProgress && (
@@ -1354,6 +1591,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                         <tr>
                           <th style={{ width: 92 }}>Data</th>
                           <th>Descrição</th>
+                          <th style={{ width: 140 }}>Categoria</th>
                           <th style={{ width: 110 }}>Status</th>
                           <th className="r" style={{ width: 100 }}>
                             Valor
@@ -1365,6 +1603,14 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                           <tr key={idx} className={m.isDup ? 'opacity-50' : ''}>
                             <td className="tabular-nums">{dmy(m.tx.date)}</td>
                             <td title={m.tx.desc}>{m.tx.desc}</td>
+                            <td className="max-w-[140px] truncate text-xs text-[var(--muted)]">
+                              {m.tx.cat || 'Outros'}
+                              {fileAiOverrides[m.idx] && (
+                                <span className="ml-1 text-[10px] font-semibold text-[var(--accent)]">
+                                  (IA)
+                                </span>
+                              )}
+                            </td>
                             <td>
                               <span className={`bdg ${m.isDup ? '' : 'on'}`}>
                                 {m.isDup ? 'Já existe' : 'Novo'}

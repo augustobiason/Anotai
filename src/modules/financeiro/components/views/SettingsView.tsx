@@ -33,6 +33,8 @@ type FinanceSettingsTab = 'cats' | 'rules' | 'banks';
 export const SettingsView: React.FC = () => {
   const {
     role,
+    coupleId,
+    isTestMode,
     allTransactions,
     configs,
     updateConfig,
@@ -70,12 +72,14 @@ export const SettingsView: React.FC = () => {
   const [editingRuleId, setEditingRuleId] = useState<number | null>(null);
   const [ruleKw, setRuleKw] = useState('');
   const [ruleBank, setRuleBank] = useState('');
+  const [ruleFlow, setRuleFlow] = useState<'' | 'in' | 'out'>('');
   const [ruleCat, setRuleCat] = useState('');
   const [ruleKind, setRuleKind] = useState<TxKind>('');
   const [ruleMod, setRuleMod] = useState<Modality>('');
   const [ruleIgn, setRuleIgn] = useState<'' | 'sim' | 'nao'>('');
   const [ruleSimp, setRuleSimp] = useState('');
   const [ruleTag, setRuleTag] = useState('');
+  const [ruleShare, setRuleShare] = useState<'' | 'casal' | 'privado'>('');
 
   // Bank format creation / editing state
   const [fmtName, setFmtName] = useState('');
@@ -86,6 +90,16 @@ export const SettingsView: React.FC = () => {
   const [bankDraft, setBankDraft] = useState<BankFormat | null>(null);
 
   const allCats = useMemo(() => allCatsOf(configs.categorias), [configs.categorias]);
+  const ruleBankSuggestions = useMemo(() => {
+    const names = new Set<string>();
+    configs.formatos.formats.forEach((f) => {
+      if (f.name) names.add(f.name);
+    });
+    allTransactions.forEach((tx) => {
+      if (tx.bank) names.add(tx.bank);
+    });
+    return [...names].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [configs.formatos.formats, allTransactions]);
 
   // --- Categories handlers ---
   const addCategory = (e: React.FormEvent) => {
@@ -186,31 +200,35 @@ export const SettingsView: React.FC = () => {
     setEditingRuleId(null);
     setRuleKw('');
     setRuleBank('');
+    setRuleFlow('');
     setRuleCat('');
     setRuleKind('');
     setRuleMod('');
     setRuleIgn('');
     setRuleSimp('');
     setRuleTag('');
+    setRuleShare('');
   };
 
   const startEditRule = (r: CustomRule) => {
     setEditingRuleId(r.id);
     setRuleKw(r.kw);
     setRuleBank(r.bank);
+    setRuleFlow(r.flow || '');
     setRuleCat(r.cat);
     setRuleKind(r.kind);
     setRuleMod(r.mod);
     setRuleIgn(r.ign);
     setRuleSimp(r.simp);
     setRuleTag(r.tag);
+    setRuleShare(r.share || '');
   };
 
   const cloneRule = (r: CustomRule) => {
     const copy: CustomRule = {
       ...r,
       id: Date.now(),
-      kw: `${r.kw} (cópia)`,
+      kw: r.kw ? `${r.kw} (cópia)` : '',
     };
     updateConfig('regras', {
       ...configs.regras,
@@ -222,21 +240,32 @@ export const SettingsView: React.FC = () => {
 
   const saveRule = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ruleKw.trim()) {
-      showToast('Informe uma palavra-chave para a regra.');
+    const hasCondition = Boolean(ruleKw.trim() || ruleBank.trim());
+    if (!hasCondition) {
+      showToast('Informe uma palavra-chave ou selecione um banco/conta como condição.');
       return;
     }
+    const hasAction = Boolean(
+      ruleCat || ruleKind || ruleMod || ruleIgn || ruleSimp.trim() || ruleTag.trim() || ruleShare
+    );
+    if (!hasAction) {
+      showToast('Defina ao menos uma ação (categoria, modalidade, compartilhamento, etc.).');
+      return;
+    }
+
     const normalized: CustomRule = normRule(
       {
         id: editingRuleId ?? Date.now(),
         kw: ruleKw.trim(),
         bank: ruleBank.trim(),
+        flow: ruleFlow,
         cat: ruleCat,
         kind: ruleKind,
         mod: ruleMod,
         ign: ruleIgn,
         simp: ruleSimp.trim(),
         tag: ruleTag.trim(),
+        share: ruleShare,
       },
       configs.categorias.ren
     );
@@ -268,10 +297,11 @@ export const SettingsView: React.FC = () => {
 
   const reapplyRules = () => {
     const snapshot = allTransactions;
+    const defaultCid = coupleId || (isTestMode ? 'couple_sandbox_casal' : undefined);
     let changed = 0;
     const next = allTransactions.map((r) => {
       const copy = { ...r };
-      if (applyRule(copy, configs.regras.rules)) changed++;
+      if (applyRule(copy, configs.regras.rules, defaultCid)) changed++;
       return copy;
     });
     replaceTransactions(next);
@@ -535,117 +565,152 @@ export const SettingsView: React.FC = () => {
 
       {subTab === 'rules' && (
         <div className="space-y-4">
-          <form onSubmit={saveRule} className="card grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-3">
-              Palavra-chave
-              <input
-                type="text"
-                value={ruleKw}
-                onChange={(e) => setRuleKw(e.target.value)}
-                placeholder="Ex: ifood"
-                className="pf-input mt-1 w-full"
-              />
-            </label>
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
-              Banco (opcional)
-              <input
-                type="text"
-                value={ruleBank}
-                onChange={(e) => setRuleBank(e.target.value)}
-                placeholder="Nubank"
-                className="pf-input mt-1 w-full"
-              />
-            </label>
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-3">
-              Categoria destino
-              <select
-                value={ruleCat}
-                onChange={(e) => setRuleCat(e.target.value)}
-                className="pf-select mt-1 w-full"
-              >
-                <option value="">Manter</option>
-                {allCats.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
-              Tipo
-              <select
-                value={ruleKind}
-                onChange={(e) => setRuleKind(e.target.value as TxKind)}
-                className="pf-select mt-1 w-full"
-              >
-                <option value="">Manter</option>
-                <option value="fixa">Fixa</option>
-                <option value="variavel">Variável</option>
-              </select>
-            </label>
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
-              Ignorar gráficos
-              <select
-                value={ruleIgn}
-                onChange={(e) => setRuleIgn(e.target.value as '' | 'sim' | 'nao')}
-                className="pf-select mt-1 w-full"
-              >
-                <option value="">Manter</option>
-                <option value="nao">Não ignorar</option>
-                <option value="sim">Ignorar</option>
-              </select>
-            </label>
-
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-3">
-              Modalidade
-              <select
-                value={ruleMod}
-                onChange={(e) => setRuleMod(e.target.value as Modality)}
-                className="pf-select mt-1 w-full"
-              >
-                {MODS.map((m) => (
-                  <option key={m || 'none'} value={m}>
-                    {m || 'Manter'}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-4">
-              Simplificar descrição
-              <input
-                type="text"
-                value={ruleSimp}
-                onChange={(e) => setRuleSimp(e.target.value)}
-                placeholder="Ex: iFood"
-                className="pf-input mt-1 w-full"
-              />
-            </label>
-            <label className="text-xs font-medium text-[var(--muted)] sm:col-span-3">
-              Tag (#)
-              <input
-                type="text"
-                value={ruleTag}
-                onChange={(e) => setRuleTag(e.target.value)}
-                placeholder="#delivery"
-                className="pf-input mt-1 w-full"
-              />
-            </label>
-            <div className="flex gap-1.5 sm:col-span-2">
-              <button type="submit" className="btn btn-primary flex-1">
-                {editingRuleId !== null ? <Check size={14} /> : <Plus size={14} />}
-                <span>{editingRuleId !== null ? 'Salvar' : 'Criar'}</span>
-              </button>
-              {editingRuleId !== null && (
-                <button
-                  type="button"
-                  onClick={resetRuleForm}
-                  className="btn btn-secondary !px-2.5"
-                  aria-label="Cancelar edição"
+          <form onSubmit={saveRule} className="card space-y-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-3">
+                Descrição / palavra-chave (opcional)
+                <input
+                  type="text"
+                  value={ruleKw}
+                  onChange={(e) => setRuleKw(e.target.value)}
+                  placeholder="Opcional (ex: ifood)"
+                  className="pf-input mt-1 w-full"
+                />
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-3">
+                Banco / Conta / Cartão
+                <input
+                  type="text"
+                  list="rule-bank-options"
+                  value={ruleBank}
+                  onChange={(e) => setRuleBank(e.target.value)}
+                  placeholder="Ex: Nubank"
+                  className="pf-input mt-1 w-full"
+                />
+                <datalist id="rule-bank-options">
+                  {ruleBankSuggestions.map((b) => (
+                    <option key={b} value={b} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Movimentação
+                <select
+                  value={ruleFlow}
+                  onChange={(e) => setRuleFlow(e.target.value as '' | 'in' | 'out')}
+                  className="pf-select mt-1 w-full"
                 >
-                  <X size={14} />
+                  <option value="">Qualquer</option>
+                  <option value="out">Saídas (-)</option>
+                  <option value="in">Entradas (+)</option>
+                </select>
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Categoria destino
+                <select
+                  value={ruleCat}
+                  onChange={(e) => setRuleCat(e.target.value)}
+                  className="pf-select mt-1 w-full"
+                >
+                  <option value="">Manter</option>
+                  {allCats.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Tipo
+                <select
+                  value={ruleKind}
+                  onChange={(e) => setRuleKind(e.target.value as TxKind)}
+                  className="pf-select mt-1 w-full"
+                >
+                  <option value="">Manter</option>
+                  <option value="fixa">Fixa</option>
+                  <option value="variavel">Variável</option>
+                </select>
+              </label>
+
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Pagamento
+                <select
+                  value={ruleMod}
+                  onChange={(e) => setRuleMod(e.target.value as Modality)}
+                  className="pf-select mt-1 w-full"
+                >
+                  {MODS.map((m) => (
+                    <option key={m || 'none'} value={m}>
+                      {m || 'Manter'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Compartilhamento
+                <select
+                  value={ruleShare}
+                  onChange={(e) => setRuleShare(e.target.value as '' | 'casal' | 'privado')}
+                  className="pf-select mt-1 w-full"
+                >
+                  <option value="">Manter</option>
+                  <option value="casal">Casal</option>
+                  <option value="privado">Privado</option>
+                </select>
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Ignorar gráficos
+                <select
+                  value={ruleIgn}
+                  onChange={(e) => setRuleIgn(e.target.value as '' | 'sim' | 'nao')}
+                  className="pf-select mt-1 w-full"
+                >
+                  <option value="">Manter</option>
+                  <option value="nao">Não ignorar</option>
+                  <option value="sim">Ignorar</option>
+                </select>
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Simplificar texto
+                <input
+                  type="text"
+                  value={ruleSimp}
+                  onChange={(e) => setRuleSimp(e.target.value)}
+                  placeholder="Ex: iFood"
+                  className="pf-input mt-1 w-full"
+                />
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                Tag (#)
+                <input
+                  type="text"
+                  value={ruleTag}
+                  onChange={(e) => setRuleTag(e.target.value)}
+                  placeholder="#delivery"
+                  className="pf-input mt-1 w-full"
+                />
+              </label>
+              <div className="flex gap-1.5 sm:col-span-2">
+                <button type="submit" className="btn btn-primary min-h-[40px] flex-1">
+                  {editingRuleId !== null ? <Check size={14} /> : <Plus size={14} />}
+                  <span>{editingRuleId !== null ? 'Salvar' : 'Criar'}</span>
                 </button>
-              )}
+                {editingRuleId !== null && (
+                  <button
+                    type="button"
+                    onClick={resetRuleForm}
+                    className="btn btn-secondary min-h-[40px] !px-2.5"
+                    aria-label="Cancelar edição"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
             </div>
+            <p className="text-[11px] text-[var(--muted)]">
+              A palavra-chave é opcional: informe uma descrição, um banco/cartão ou ambos (com filtro opcional de saída/entrada) para definir padrões automáticos.
+            </p>
           </form>
 
           <div className="card space-y-3">
@@ -658,58 +723,69 @@ export const SettingsView: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              {configs.regras.rules.map((r) => (
-                <div
-                  key={r.id}
-                  className={`flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border px-3 py-2 text-xs ${
-                    editingRuleId === r.id
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]/40'
-                      : 'border-[var(--border)] bg-[var(--surface-subtle)]'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono-tabular font-semibold text-[var(--accent)]">
-                      &ldquo;{r.kw}&rdquo;
-                    </span>
-                    {r.bank && <span className="tag">{r.bank}</span>}
-                    {r.cat && <span className="bdg on">{r.cat}</span>}
-                    {r.kind && <span className="tag">{r.kind}</span>}
-                    {r.mod && <span className="tag">{r.mod}</span>}
-                    {r.ign === 'sim' && <span className="bdg warn">Ignorar</span>}
-                    {r.simp && <span className="text-[var(--muted)]">-&gt; {r.simp}</span>}
-                    {r.tag && <span className="tag">{r.tag}</span>}
+              {configs.regras.rules.map((r) => {
+                const ruleLabel = r.kw || r.bank || 'Regra';
+                return (
+                  <div
+                    key={r.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border px-3 py-2 text-xs ${
+                      editingRuleId === r.id
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]/40'
+                        : 'border-[var(--border)] bg-[var(--surface-subtle)]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      {r.kw ? (
+                        <span className="font-mono-tabular font-semibold text-[var(--accent)]">
+                          &ldquo;{r.kw}&rdquo;
+                        </span>
+                      ) : (
+                        <span className="text-[var(--muted)]">Qualquer descrição</span>
+                      )}
+                      {r.bank && <span className="tag">{r.bank}</span>}
+                      {r.flow === 'out' && <span className="tag">Saídas (-)</span>}
+                      {r.flow === 'in' && <span className="tag">Entradas (+)</span>}
+                      {r.cat && <span className="bdg on">{r.cat}</span>}
+                      {r.kind && <span className="tag">{r.kind}</span>}
+                      {r.mod && <span className="tag">{r.mod}</span>}
+                      {r.share === 'casal' && <span className="bdg info">Casal</span>}
+                      {r.share === 'privado' && <span className="tag">Privado</span>}
+                      {r.ign === 'sim' && <span className="bdg warn">Ignorar</span>}
+                      {r.simp && <span className="text-[var(--muted)]">-&gt; {r.simp}</span>}
+                      {r.tag && <span className="tag">{r.tag}</span>}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditRule(r)}
+                        className="icon-square-btn icon-square-btn--xs"
+                        title="Editar regra"
+                        aria-label={`Editar regra ${ruleLabel}`}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cloneRule(r)}
+                        className="icon-square-btn icon-square-btn--xs"
+                        title="Duplicar regra"
+                        aria-label={`Duplicar regra ${ruleLabel}`}
+                      >
+                        <Copy size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteRule(r.id)}
+                        className="icon-square-btn icon-square-btn--xs hover:text-[var(--status-alert)]"
+                        title="Remover regra"
+                        aria-label={`Remover regra ${ruleLabel}`}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEditRule(r)}
-                      className="icon-square-btn icon-square-btn--xs"
-                      title="Editar regra"
-                      aria-label={`Editar regra ${r.kw}`}
-                    >
-                      <Pencil size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => cloneRule(r)}
-                      className="icon-square-btn icon-square-btn--xs"
-                      title="Duplicar regra"
-                      aria-label={`Duplicar regra ${r.kw}`}
-                    >
-                      <Copy size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteRule(r.id)}
-                      className="icon-square-btn icon-square-btn--xs hover:text-[var(--status-alert)]"
-                      title="Remover regra"
-                      aria-label={`Remover regra ${r.kw}`}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

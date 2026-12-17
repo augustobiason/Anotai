@@ -482,10 +482,12 @@ export const fmtRuleTag = (s: string): string =>
 
 export function normRule(r: Partial<CustomRule>, ren: Record<string, string> = {}): CustomRule {
   const share = r.share === 'casal' || r.share === 'privado' ? r.share : '';
+  const flow = r.flow === 'in' || r.flow === 'out' ? r.flow : '';
   return {
     id: Number(r.id) || Date.now(),
     kw: String(r.kw || '').trim(),
     bank: String(r.bank || '').trim(),
+    flow,
     cat: catMap(String(r.cat || ''), ren),
     kind: (r.kind || '') as TxKind,
     mod: (r.mod || '') as Modality,
@@ -503,18 +505,24 @@ export function applyRule(row: Transaction, rules: CustomRule[], defaultCoupleId
     .filter((r) => {
       const k = norm(r.kw);
       const b = norm(r.bank);
+      const flow = r.flow === 'in' || r.flow === 'out' ? r.flow : '';
       // Pelo menos uma condição (palavra-chave ou banco) deve existir
       if (!k && !b) return false;
       // Se tiver palavra-chave, precisa bater no texto
       if (k && !txt.includes(k)) return false;
       // Se tiver banco, precisa bater no banco do lançamento
       if (b && b !== rb) return false;
+      // Se tiver tipo de movimentação, precisa bater no sinal do valor
+      if (flow === 'out' && row.val >= 0) return false;
+      if (flow === 'in' && row.val <= 0) return false;
       return true;
     })
     .sort((a, b) => {
       // Regras mais genéricas (só banco) rodam primeiro; regras com kw e banco rodam por último
-      const scoreA = (a.bank && a.kw ? 200 : a.kw ? 100 : 20) + norm(a.kw).length;
-      const scoreB = (b.bank && b.kw ? 200 : b.kw ? 100 : 20) + norm(b.kw).length;
+      const flowBoostA = a.flow ? 10 : 0;
+      const flowBoostB = b.flow ? 10 : 0;
+      const scoreA = (a.bank && a.kw ? 200 : a.kw ? 100 : 20) + flowBoostA + norm(a.kw).length;
+      const scoreB = (b.bank && b.kw ? 200 : b.kw ? 100 : 20) + flowBoostB + norm(b.kw).length;
       return scoreA - scoreB;
     });
 

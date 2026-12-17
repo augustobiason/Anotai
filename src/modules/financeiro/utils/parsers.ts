@@ -661,9 +661,10 @@ export function buildTxFromParsed(
     invertSign?: boolean;
     catCfg: CategoryConfig;
     rules: CustomRule[];
+    defaultCoupleId?: string;
   }
 ): Omit<Transaction, 'id'> {
-  const { format, overrideBank, invertSign, catCfg, rules } = opts;
+  const { format, overrideBank, invertSign, catCfg, rules, defaultCoupleId } = opts;
   const raw = r.raw || r.desc;
   let val = r.val;
   if (!format && invertSign) val = -val;
@@ -698,7 +699,7 @@ export function buildTxFromParsed(
     const sug = r.cat ? catMap(r.cat, catCfg.ren) : '';
     finalized.cat = all.includes(sug) ? sug : classify(raw, val, bank, catCfg);
     if (format?.mod === 'Benefício' && val > 0) finalized.cat = 'Benefício';
-    applyRule(finalized, rules);
+    applyRule(finalized, rules, defaultCoupleId);
     finalized = migrateRow(finalized, catCfg.ren);
   }
 

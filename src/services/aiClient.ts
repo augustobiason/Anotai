@@ -1470,3 +1470,152 @@ export async function requestAiParseRecipe(rawText: string): Promise<ParsedAiRec
   }
 }
 
+export interface FinanceCategorizeInputItem {
+  id: string;
+  desc: string;
+  bank?: string;
+  val: number;
+  mod?: string;
+}
+
+export interface FinanceCategorizeSuggestion {
+  id: string;
+  cat: string;
+}
+
+function normalizeCategoryLookup(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export async function requestFinanceCategorizeAi(payload: {
+  items: FinanceCategorizeInputItem[];
+  catsOut: string[];
+  catsIn: string[];
+  catsNeutral: string[];
+}): Promise<{ suggestions: FinanceCategorizeSuggestion[] }> {
+  const cleanItems = (payload.items ?? [])
+    .map((it) => ({
+      id: cleanStr(it.id, 80),
+      desc: cleanStr(it.desc, 220),
+      bank: cleanStr(it.bank || '', 60),
+      val: Number.isFinite(Number(it.val)) ? Number(it.val) : -1,
+      mod: cleanStr(it.mod || '', 40),
+    }))
+    .filter((it) => it.id && it.desc);
+
+  if (cleanItems.length === 0) {
+    return { suggestions: [] };
+  }
+
+  const catsOut = (payload.catsOut ?? []).map((c) => cleanStr(c, 80)).filter(Boolean).slice(0, 60);
+  const catsIn = (payload.catsIn ?? []).map((c) => cleanStr(c, 80)).filter(Boolean).slice(0, 40);
+  const catsNeutral = (payload.catsNeutral ?? []).map((c) => cleanStr(c, 80)).filter(Boolean).slice(0, 40);
+
+  const canonicalMap = new Map<string, string>();
+  [...catsOut, ...catsIn, ...catsNeutral].forEach((c) => {
+    const key = normalizeCategoryLookup(c);
+    if (key && !canonicalMap.has(key)) canonicalMap.set(key, c);
+  });
+
+  if (canonicalMap.size === 0) {
+    return { suggestions: [] };
+  }
+
+  const useProxy = await shouldUseServerProxy();
+  const CHUNK_SIZE = 35;
+  const allSuggestions: FinanceCategorizeSuggestion[] = [];
+
+  for (let offset = 0; offset < cleanItems.length; offset += CHUNK_SIZE) {
+    const chunk = cleanItems.slice(offset, offset + CHUNK_SIZE);
+
+    if (useProxy) {
+      const res = await postServerAi<{ suggestions: FinanceCategorizeSuggestion[] }>(
+        '/api/gemini/categorize-transactions',
+        {
+          items: chunk,
+          catsOut,
+          catsIn,
+          catsNeutral,
+        }
+      );
+      for (const s of res.suggestions || []) {
+        const canonical = canonicalMap.get(normalizeCategoryLookup(cleanStr(s.cat, 80))) || '';
+        if (s.id && canonical) {
+          allSuggestions.push({ id: s.id, cat: canonical });
+        }
+      }
+      continue;
+    }
+
+    const ai = getClientOrThrow();
+    ensureOnline();
+
+    try {
+      const response = await generateTextWithModelPriority(ai, {
+        contents: JSON.stringify({
+          lancamentos: chunk.map((it) => ({
+            id: it.id,
+            descricao: it.desc,
+            banco: it.bank,
+            fluxo: it.val < 0 ? 'saida' : 'entrada',
+            modalidade: it.mod,
+          })),
+          categoriasSaida: catsOut,
+          categoriasEntrada: catsIn,
+          categoriasNeutras: catsNeutral,
+        }),
+        config: {
+          systemInstruction:
+            'Você é o classificador contábil do módulo Financeiro do Anotaí (em português do Brasil). ' +
+            'Analise a descrição, banco, modalidade e fluxo (saída ou entrada) de cada lançamento e escolha EXATAMENTE UMA categoria entre as listas fornecidas. ' +
+            'Para lançamentos com fluxo="saida", priorize categoriasSaida (ou categoriasNeutras se for transferência entre contas próprias / pagamento de fatura / investimento). ' +
+            'Para lançamentos com fluxo="entrada", priorize categoriasEntrada (ou categoriasNeutras). ' +
+            'Evite escolher "Outros" se houver outra categoria específica compatível (como Alimentação, Transporte, Mercado, Saúde, Lazer e Entretenimento, Moradia e Contas, Educação, Serviços/Assinaturas). ' +
+            'Se realmente não houver pista alguma na descrição, retorne string vazia "". Nunca invente nomes de categorias fora das listas.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              suggestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING, description: 'ID exato do lançamento' },
+                    cat: { type: Type.STRING, description: 'Nome exato de uma categoria cadastrada ou string vazia' },
+                  },
+                  required: ['id', 'cat'],
+                },
+              },
+            },
+            required: ['suggestions'],
+          },
+        },
+      });
+
+      const parsed = parseGeminiJson<{ suggestions?: unknown[] }>(response.text);
+      const rawList = Array.isArray(parsed.suggestions) ? parsed.suggestions : [];
+      for (const entry of rawList) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rec = entry as Record<string, unknown>;
+        const id = cleanStr(rec.id, 80);
+        const rawCat = cleanStr(rec.cat, 80);
+        const canonical = canonicalMap.get(normalizeCategoryLookup(rawCat)) || '';
+        if (id && canonical) {
+          allSuggestions.push({ id, cat: canonical });
+        }
+      }
+    } catch (err) {
+      throw mapGeminiClientError(err);
+    }
+  }
+
+  return { suggestions: allSuggestions };
+}
+
+

@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   BookmarkCheck,
+  Check,
   CheckSquare,
   ChevronDown,
   Download,
@@ -11,15 +12,20 @@ import {
   EyeOff,
   Filter,
   ListChecks,
+  Loader2,
   Lock,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
+import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
+import { requestFinanceCategorizeAi } from '../../../../services/aiClient';
 import { useFinance } from '../../context/FinanceContext';
 import type { Modality, Transaction, TxKind } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
@@ -28,7 +34,13 @@ import { TxEditModal } from '../modals/TxEditModal';
 import { computeIrrData, isExcludedRow } from '../../utils/analytics';
 import { copyTsv, exportCsv, exportXlsx } from '../../utils/exporters';
 import { MES, brl, keyNorm, norm, sum, tagsOf } from '../../utils/format';
-import { allCatsOf, bankTheme, catMetaOf, MODS } from '../../utils/financeRules';
+import { allCatsOf, bankTheme, catMetaOf, MODS, normRule } from '../../utils/financeRules';
+import {
+  detectBatchRuleSuggestion,
+  detectRecurrentRuleSuggestion,
+  findMatchingTransactionsForRule,
+  type RecurrentRuleSuggestion,
+} from '../../utils/ruleSuggestion';
 import { resolveCoupleSpaceForShopping } from '../../services/shoppingSync';
 
 type SortCol = 'date' | 'bank' | 'desc' | 'cat' | 'val' | 'mod' | 'kind';
@@ -100,6 +112,23 @@ export const TransactionsView: React.FC = () => {
   const [bulkMod, setBulkMod] = useState<'' | Modality>('');
   const [bulkKind, setBulkKind] = useState<'' | TxKind>('');
   const [bulkTag, setBulkTag] = useState('');
+
+  // AI categorization & recurrent rule suggestion state
+  const geminiKey = useGeminiKeyStatus(user.uid);
+  const [aiCategorizing, setAiCategorizing] = useState(false);
+  const [aiReviewItems, setAiReviewItems] = useState<
+    Array<{
+      txId: number;
+      date: string;
+      desc: string;
+      bank: string;
+      val: number;
+      suggestedCat: string;
+      included: boolean;
+    }>
+  >([]);
+  const [ruleSuggestion, setRuleSuggestion] = useState<RecurrentRuleSuggestion | null>(null);
+  const [dismissedRuleKeys, setDismissedRuleKeys] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     const qParam = searchParams.get('q');
@@ -345,6 +374,200 @@ export const TransactionsView: React.FC = () => {
     [allTransactions, selectedIds]
   );
 
+  const pendingAiTargetRows = useMemo(() => {
+    const pool = selectedIds.size > 0 ? selectedTransactions : filteredRows;
+    return pool.filter((r) => !r.cat || norm(r.cat) === 'outros');
+  }, [selectedIds.size, selectedTransactions, filteredRows]);
+
+  const offerRuleSuggestion = (candidate: RecurrentRuleSuggestion | null) => {
+    if (!candidate) return;
+    const key = `${norm(candidate.kw)}|${norm(candidate.bank)}|${norm(candidate.cat)}`;
+    if (dismissedRuleKeys.has(key)) return;
+    setRuleSuggestion(candidate);
+  };
+
+  const handleCategoryChanged = (
+    updatedTx: Transaction,
+    newCat: string,
+    alreadyPersisted = false
+  ) => {
+    if (!alreadyPersisted) {
+      updateTransaction(updatedTx.id, { cat: newCat });
+    }
+    const nextRows = allTransactions.map((r) =>
+      r.id === updatedTx.id ? { ...updatedTx, cat: newCat } : r
+    );
+    const cand = detectRecurrentRuleSuggestion({
+      editedTx: { ...updatedTx, cat: newCat },
+      newCat,
+      allTransactions: nextRows,
+      existingRules: configs.regras.rules,
+    });
+    offerRuleSuggestion(cand);
+  };
+
+  const handleRunAiCategorization = async () => {
+    if (aiCategorizing) return;
+    if (!pendingAiTargetRows.length) {
+      showToast('Todos os lançamentos visíveis já possuem categoria definida.');
+      return;
+    }
+    if (!geminiKey.configured) {
+      showToast('Cadastre sua chave da API Gemini nas Configurações para usar a IA.');
+      return;
+    }
+
+    setAiCategorizing(true);
+    try {
+      const sigMap = new Map<string, { sample: Transaction; rows: Transaction[] }>();
+      for (const row of pendingAiTargetRows) {
+        const sig = `${norm(row.desc)}|${norm(row.bank)}|${row.val < 0 ? 'out' : 'in'}`;
+        const existing = sigMap.get(sig);
+        if (existing) existing.rows.push(row);
+        else sigMap.set(sig, { sample: row, rows: [row] });
+      }
+
+      const entries = Array.from(sigMap.entries());
+      const res = await requestFinanceCategorizeAi({
+        items: entries.map(([sig, entry]) => ({
+          id: sig,
+          desc: entry.sample.desc,
+          bank: entry.sample.bank,
+          val: entry.sample.val,
+          mod: entry.sample.mod,
+        })),
+        catsOut: configs.categorias.out,
+        catsIn: configs.categorias.inn,
+        catsNeutral: configs.categorias.neu,
+      });
+
+      const reviewList: Array<{
+        txId: number;
+        date: string;
+        desc: string;
+        bank: string;
+        val: number;
+        suggestedCat: string;
+        included: boolean;
+      }> = [];
+
+      for (const sug of res.suggestions) {
+        if (!sug.cat || norm(sug.cat) === 'outros') continue;
+        const match = sigMap.get(sug.id);
+        if (!match) continue;
+        for (const r of match.rows) {
+          reviewList.push({
+            txId: r.id,
+            date: r.date,
+            desc: r.desc,
+            bank: r.bank,
+            val: r.val,
+            suggestedCat: sug.cat,
+            included: true,
+          });
+        }
+      }
+
+      if (reviewList.length === 0) {
+        showToast('A IA não identificou categorias mais específicas para estes lançamentos.');
+        return;
+      }
+
+      reviewList.sort((a, b) => b.date.localeCompare(a.date));
+      setAiReviewItems(reviewList);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao categorizar lançamentos com IA.');
+    } finally {
+      setAiCategorizing(false);
+    }
+  };
+
+  const handleApplyAiSuggestions = () => {
+    const approved = aiReviewItems.filter((item) => item.included && item.suggestedCat.trim());
+    if (!approved.length) {
+      setAiReviewItems([]);
+      return;
+    }
+
+    const catById = new Map(approved.map((item) => [item.txId, item.suggestedCat]));
+    const snapshot = allTransactions;
+    const updatedRows = allTransactions.map((tx) => {
+      const nextCat = catById.get(tx.id);
+      return nextCat ? { ...tx, cat: nextCat } : tx;
+    });
+
+    replaceTransactions(updatedRows, Array.from(catById.keys()));
+    showToast(`${approved.length} categoria(s) aplicada(s) com IA.`, () =>
+      replaceTransactions(snapshot)
+    );
+    setAiReviewItems([]);
+
+    const batchItems = approved
+      .map((item) => {
+        const tx = updatedRows.find((r) => r.id === item.txId);
+        return tx ? { tx, newCat: item.suggestedCat } : null;
+      })
+      .filter((x): x is { tx: Transaction; newCat: string } => Boolean(x));
+
+    const cand = detectBatchRuleSuggestion(batchItems, updatedRows, configs.regras.rules);
+    offerRuleSuggestion(cand);
+  };
+
+  const handleAcceptSuggestedRule = (applyToExisting: boolean) => {
+    if (!ruleSuggestion) return;
+    const createdRule = normRule(
+      {
+        id: Date.now(),
+        kw: ruleSuggestion.kw,
+        bank: ruleSuggestion.bank,
+        flow: ruleSuggestion.flow,
+        cat: ruleSuggestion.cat,
+      },
+      configs.categorias.ren
+    );
+
+    updateConfig('regras', {
+      ...configs.regras,
+      rules: [...configs.regras.rules, createdRule],
+    });
+
+    if (applyToExisting) {
+      const matches = findMatchingTransactionsForRule(
+        {
+          kw: ruleSuggestion.kw,
+          bank: ruleSuggestion.bank,
+          flow: ruleSuggestion.flow,
+          cat: ruleSuggestion.cat,
+        },
+        allTransactions
+      );
+      if (matches.length > 0) {
+        const matchIds = new Set(matches.map((m) => m.id));
+        const snapshot = allTransactions;
+        const nextRows = allTransactions.map((tx) =>
+          matchIds.has(tx.id) ? { ...tx, cat: ruleSuggestion.cat } : tx
+        );
+        replaceTransactions(nextRows, Array.from(matchIds));
+        showToast(
+          `Regra criada e aplicada em ${matches.length} lançamento(s) existente(s).`,
+          () => replaceTransactions(snapshot)
+        );
+        setRuleSuggestion(null);
+        return;
+      }
+    }
+
+    showToast(`Regra automática criada para "${ruleSuggestion.displayCondition}".`);
+    setRuleSuggestion(null);
+  };
+
+  const handleDismissRuleSuggestion = () => {
+    if (!ruleSuggestion) return;
+    const key = `${norm(ruleSuggestion.kw)}|${norm(ruleSuggestion.bank)}|${norm(ruleSuggestion.cat)}`;
+    setDismissedRuleKeys((prev) => new Set(prev).add(key));
+    setRuleSuggestion(null);
+  };
+
   const allSelectedShared = useMemo(
     () =>
       selectedTransactions.length > 0 &&
@@ -552,6 +775,33 @@ export const TransactionsView: React.FC = () => {
           >
             <Filter size={15} />
             <span className="hidden lg:inline">Filtros</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={aiCategorizing || pendingAiTargetRows.length === 0}
+            onClick={() => void handleRunAiCategorization()}
+            aria-label="Categorizar com IA"
+            title={
+              pendingAiTargetRows.length > 0
+                ? `Categorizar ${pendingAiTargetRows.length} lançamento(s) sem categoria ou "Outros" com IA`
+                : 'Todos os lançamentos visíveis já estão categorizados'
+            }
+            className="btn btn-secondary btn--sm inline-flex shrink-0 !px-2 lg:!px-3 disabled:opacity-45"
+          >
+            {aiCategorizing ? (
+              <Loader2 size={15} className="animate-spin text-[var(--accent)]" />
+            ) : (
+              <Sparkles size={15} className="text-[var(--accent)]" />
+            )}
+            <span className="hidden lg:inline">
+              {aiCategorizing ? 'Analisando...' : 'Categorizar com IA'}
+            </span>
+            {pendingAiTargetRows.length > 0 && (
+              <span className="font-mono-tabular text-[11px] font-semibold text-[var(--accent)] tabular-nums">
+                {pendingAiTargetRows.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -764,6 +1014,166 @@ export const TransactionsView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Recurrent Rule Suggestion Banner */}
+      {ruleSuggestion && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-md)] border border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 px-3.5 py-2.5 text-xs text-[var(--foreground)]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Wand2 size={15} className="shrink-0 text-[var(--accent)]" />
+            <span className="leading-snug">
+              Criar regra automática para sempre classificar{' '}
+              <strong className="font-semibold text-[var(--foreground)]">
+                &ldquo;{ruleSuggestion.displayCondition}&rdquo;
+              </strong>{' '}
+              como{' '}
+              <strong className="font-semibold text-[var(--accent)]">
+                &ldquo;{ruleSuggestion.cat}&rdquo;
+              </strong>
+              ?
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {ruleSuggestion.matchCount > 0 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleAcceptSuggestedRule(true)}
+                  className="btn btn-primary btn--sm"
+                >
+                  <Check size={13} />
+                  <span className="tabular-nums">
+                    Criar regra e aplicar ({ruleSuggestion.matchCount})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAcceptSuggestedRule(false)}
+                  className="btn btn-secondary btn--sm"
+                >
+                  Só criar regra
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleAcceptSuggestedRule(false)}
+                className="btn btn-primary btn--sm"
+              >
+                <Check size={13} />
+                <span>Criar regra</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleDismissRuleSuggestion}
+              className="icon-square-btn icon-square-btn--xs"
+              aria-label="Ignorar sugestão de regra"
+              title="Ignorar"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* AI Categorization Review Panel */}
+      {aiReviewItems.length > 0 && (
+        <div className="card space-y-3 border-[var(--accent)]/40">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+              <Sparkles size={15} className="text-[var(--accent)]" />
+              <span className="tabular-nums">
+                Sugestões da IA ({aiReviewItems.filter((x) => x.included).length} de{' '}
+                {aiReviewItems.length} selecionadas)
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAiReviewItems([])}
+                className="btn btn-secondary btn--sm"
+              >
+                Descartar
+              </button>
+              <button
+                type="button"
+                disabled={aiReviewItems.filter((x) => x.included && x.suggestedCat).length === 0}
+                onClick={handleApplyAiSuggestions}
+                className="btn btn-primary btn--sm"
+              >
+                <Check size={13} />
+                <span className="tabular-nums">
+                  Aplicar sugestões ({aiReviewItems.filter((x) => x.included && x.suggestedCat).length})
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-64 overflow-auto rounded-[var(--radius-md)] border border-[var(--border)]">
+            <table className="pf-table w-full min-w-[560px]">
+              <thead>
+                <tr>
+                  <th style={{ width: 34 }} />
+                  <th>Descrição</th>
+                  <th style={{ width: 110 }}>Banco</th>
+                  <th style={{ width: 200 }}>Categoria sugerida</th>
+                  <th className="r" style={{ width: 100 }}>
+                    Valor
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {aiReviewItems.map((item) => (
+                  <tr key={item.txId} className={item.included ? '' : 'opacity-50'}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={item.included}
+                        onChange={(e) =>
+                          setAiReviewItems((prev) =>
+                            prev.map((x) =>
+                              x.txId === item.txId ? { ...x, included: e.target.checked } : x
+                            )
+                          )
+                        }
+                        className="accent-[var(--accent)]"
+                        aria-label={`Aprovar sugestão para ${item.desc}`}
+                      />
+                    </td>
+                    <td className="max-w-[240px] truncate font-medium" title={item.desc}>
+                      {item.desc}
+                    </td>
+                    <td className="truncate text-xs text-[var(--muted)]">{item.bank || '—'}</td>
+                    <td>
+                      <select
+                        value={item.suggestedCat}
+                        onChange={(e) =>
+                          setAiReviewItems((prev) =>
+                            prev.map((x) =>
+                              x.txId === item.txId ? { ...x, suggestedCat: e.target.value } : x
+                            )
+                          )
+                        }
+                        className="pf-select w-full !py-1 lg:!text-xs"
+                      >
+                        <option value="">Sem categoria</option>
+                        {allCats.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className={`r tabular-nums ${item.val < 0 ? 'neg' : 'pos'}`}>
+                      {brl(item.val)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Irregularity Audit Banner */}
       {(irrData.n > 0 || irrData.dismissed > 0) && (
@@ -1201,7 +1611,7 @@ export const TransactionsView: React.FC = () => {
                           </span>
                           <select
                             value={r.cat}
-                            onChange={(e) => updateTransaction(r.id, { cat: e.target.value })}
+                            onChange={(e) => handleCategoryChanged(r, e.target.value, false)}
                             className="w-full truncate bg-transparent text-xs font-medium outline-none"
                             aria-label={`Categoria de ${r.desc}`}
                           >
@@ -1403,7 +1813,15 @@ export const TransactionsView: React.FC = () => {
         )}
       </div>
 
-      {editingTx && <TxEditModal tx={editingTx} onClose={() => setEditingTx(null)} />}
+      {editingTx && (
+        <TxEditModal
+          tx={editingTx}
+          onCategoryChanged={(updatedTx, _prevCat, nextCat) =>
+            handleCategoryChanged(updatedTx, nextCat, true)
+          }
+          onClose={() => setEditingTx(null)}
+        />
+      )}
     </div>
   );
 };
