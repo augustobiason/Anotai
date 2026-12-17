@@ -1,9 +1,10 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GoogleWorkspaceProvider } from './context/GoogleWorkspaceContext';
 import { AnotaiProvider, useAnotai } from './context/AnotaiContext';
 import { CloudSyncProvider } from './context/CloudSyncContext';
+import { scrollToTop } from './utils/scrollReset';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGateView } from './components/AuthGateView';
 import { Layout } from './components/Layout';
@@ -96,9 +97,23 @@ function ViewLoadingSkeleton() {
 }
 
 function AnotaiShell() {
+  const location = useLocation();
   const { firebaseConfigured, authReady, profileReady, user, userProfile, isFinanceOnly } =
     useAuth();
-  const { activeModule, setActiveModule, isLoading, createRecord, notify } = useAnotai();
+  const {
+    activeModule,
+    setActiveModule,
+    isLoading,
+    createRecord,
+    notify,
+    selectedProjectId,
+    selectedAreaId,
+  } = useAnotai();
+
+  // Reset scroll position to top whenever route, active module, or active detail opens
+  useEffect(() => {
+    scrollToTop();
+  }, [location.pathname, activeModule, selectedProjectId, selectedAreaId]);
 
   // Capture incoming Web Share Target, ?texto=, & ?gasto= params immediately and normalize browser URL
   useEffect(() => {

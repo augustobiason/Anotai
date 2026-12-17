@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArrowDown,
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { TemporalProximityBadge } from '../TemporalProximityBadge';
+import { scrollToTop } from '../../utils/scrollReset';
 import { useAnotai } from '../../context/AnotaiContext';
 import type {
   EpistemicType,
@@ -115,6 +116,12 @@ export function ProjectsView() {
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
   );
+
+  useEffect(() => {
+    if (selectedProjectId) {
+      scrollToTop();
+    }
+  }, [selectedProjectId]);
 
   const visibleProjects = useMemo(() => {
     const filtered = projects.filter((p) => {

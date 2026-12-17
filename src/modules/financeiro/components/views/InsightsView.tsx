@@ -157,7 +157,7 @@ export const InsightsView: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="seg">
+        <div className="seg flex-wrap w-full sm:w-auto">
           <button
             type="button"
             aria-pressed={subTab === 'gargalos'}

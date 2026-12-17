@@ -1027,7 +1027,7 @@ export function IntegrationsView() {
       <div
         role="tablist"
         aria-label="Serviços do Google"
-        className="flex items-center gap-4 overflow-x-auto border-b border-[var(--border)] sm:gap-6"
+        className="flex flex-wrap items-center gap-3 border-b border-[var(--border)] sm:gap-6"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;

@@ -777,7 +777,8 @@ export async function requestAiAssist(payload: {
             '1) Nunca misture fato com interpretação ou hipótese. Preencha separadamente: facts (somente afirmações diretamente amparadas nos registrosPermitidos, com sourceRecordIds exatos!), interpretations (leitura contextual), hypotheses (possibilidades que exigem verificação), suggestions (próximos passos). ' +
             '2) Se não houver registro suficiente para afirmar um fato, diga claramente no summary e deixe facts vazio ou apenas com o que existe. Nunca invente IDs de registros. ' +
             '3) Registros marcados como Sensível são excluídos por privacidade antes de chegar aqui; nunca especule sobre eles. ' +
-            `4) ${autonomyRules[autonomyLevel]}`,
+            `4) ${autonomyRules[autonomyLevel]} ` +
+            '5) SUGESTÃO SUTIL: Quando pertinente ao contexto da conversa, sugira de forma sutil e discreta (em exatamente uma frase curta no final do summary, sem insistência) alguma funcionalidade útil do Anotaí que possa ajudar o usuário naquele fluxo (como vincular notas a um projeto, definir frentes, agendar na rotina, usar o radar, a busca global ou o cofre). Se não for pertinente, não force sugestão.',
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
@@ -785,7 +786,8 @@ export async function requestAiAssist(payload: {
             properties: {
               summary: {
                 type: Type.STRING,
-                description: 'Síntese direta respondendo à pergunta (2 a 4 frases, sem emojis).',
+                description:
+                  'Síntese direta respondendo à pergunta (2 a 4 frases, sem emojis). Quando pertinente, encerre com 1 frase curta e sutil sugerindo uma funcionalidade útil do Anotaí para apoiar o fluxo.',
               },
               facts: {
                 type: Type.ARRAY,
@@ -1355,7 +1357,8 @@ export async function requestFinanceChatAi(payload: {
             'Você é o assistente financeiro pessoal do módulo Financeiro do Anotaí. ' +
             'Responda sempre em português do Brasil, de forma objetiva, clara, respeitosa e sem emojis. ' +
             'Baseie todas as análises, totais, categorias e recomendações exclusivamente no contexto financeiro fornecido abaixo. ' +
-            'Nunca invente lançamentos ou números ausentes do contexto.\n\n' +
+            'Nunca invente lançamentos ou números ausentes do contexto. ' +
+            'Quando pertinente ao contexto da conversa, encerre com uma frase curta e sutil sugerindo alguma funcionalidade útil do Painel Financeiro ou do Anotaí para apoiar o fluxo (como Metas de orçamento, Comparativo mensal, Radar de assinaturas ou regras de categorias).\n\n' +
             `=== CONTEXTO FINANCEIRO ===\n${financialContext}`,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },

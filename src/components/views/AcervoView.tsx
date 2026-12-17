@@ -23,7 +23,7 @@ export function AcervoView() {
       <div
         role="tablist"
         aria-label="Seções do Acervo"
-        className="flex items-center gap-6 border-b border-[var(--border)]"
+        className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--surface-subtle)] p-1 sm:inline-flex sm:items-center sm:gap-6 sm:rounded-none sm:bg-transparent sm:p-0 sm:border-b sm:border-[var(--border)]"
       >
         <button
           type="button"
@@ -33,10 +33,10 @@ export function AcervoView() {
             setSelectedAreaId(null);
             setAcervoTab('biblioteca');
           }}
-          className={`inline-flex min-h-[40px] items-center gap-2 border-b-2 px-1 py-2 text-sm transition-colors ${
+          className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:rounded-none sm:border-b-2 sm:px-1 sm:py-2 sm:text-sm ${
             acervoTab === 'biblioteca'
-              ? 'border-[var(--accent)] font-semibold text-[var(--accent)]'
-              : 'border-transparent font-medium text-[var(--muted)] hover:text-[var(--foreground)]'
+              ? 'bg-[var(--surface)] text-[var(--accent)] font-semibold shadow-xs sm:bg-transparent sm:border-[var(--accent)] sm:shadow-none'
+              : 'text-[var(--muted)] hover:text-[var(--foreground)] sm:border-transparent'
           }`}
         >
           <BookMarked className="h-4 w-4" strokeWidth={1.75} />
@@ -48,10 +48,10 @@ export function AcervoView() {
           role="tab"
           aria-selected={acervoTab === 'areas'}
           onClick={() => setAcervoTab('areas')}
-          className={`inline-flex min-h-[40px] items-center gap-2 border-b-2 px-1 py-2 text-sm transition-colors ${
+          className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:rounded-none sm:border-b-2 sm:px-1 sm:py-2 sm:text-sm ${
             acervoTab === 'areas'
-              ? 'border-[var(--accent)] font-semibold text-[var(--accent)]'
-              : 'border-transparent font-medium text-[var(--muted)] hover:text-[var(--foreground)]'
+              ? 'bg-[var(--surface)] text-[var(--accent)] font-semibold shadow-xs sm:bg-transparent sm:border-[var(--accent)] sm:shadow-none'
+              : 'text-[var(--muted)] hover:text-[var(--foreground)] sm:border-transparent'
           }`}
         >
           <Compass className="h-4 w-4" strokeWidth={1.75} />

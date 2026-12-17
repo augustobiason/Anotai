@@ -639,7 +639,7 @@ export function SettingsView() {
       {/* 4 Abas Principais */}
       <nav
         aria-label="Seções de Configurações"
-        className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border)] pb-2.5"
+        className="grid grid-cols-2 gap-1.5 border-b border-[var(--border)] pb-2.5 sm:flex sm:items-center"
       >
         {SETTINGS_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -650,14 +650,14 @@ export function SettingsView() {
               type="button"
               onClick={() => selectTab(tab.id)}
               aria-pressed={active}
-              className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors sm:shrink-0 sm:whitespace-nowrap ${
                 active
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
                   : 'border-transparent bg-[var(--surface-subtle)] text-[var(--muted)] hover:text-[var(--foreground)]'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-              <span>{tab.label}</span>
+              <span className="truncate">{tab.label}</span>
             </button>
           );
         })}

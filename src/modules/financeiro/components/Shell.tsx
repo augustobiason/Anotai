@@ -32,6 +32,7 @@ import type { AnalysisPeriod } from '../types/finance';
 import { smartDefaultAP } from '../utils/analytics';
 import { AnalysisPeriodNotice, AnalysisPeriodPopover } from './AnalysisPeriodPopover';
 import { FinanceTipsPopup } from './FinanceTipCard';
+import { scrollToTop } from '../../../utils/scrollReset';
 
 export interface FinanceOutletContext {
   ap: AnalysisPeriod;
@@ -89,6 +90,11 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
 
   const location = useLocation();
   const navigate = useNavigate();
+
+  // Scroll to top on every financial route change
+  useEffect(() => {
+    scrollToTop();
+  }, [location.pathname]);
 
   const [ap, setAp] = useState<AnalysisPeriod>(() => smartDefaultAP(allTransactions));
   const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
@@ -483,13 +489,13 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             to="/financeiro"
             end
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              `flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
                 isActive ? 'text-[var(--accent)] font-semibold' : 'text-[var(--muted)]'
               }`
             }
           >
             <LayoutDashboard size={18} />
-            <span>Início</span>
+            <span className="truncate max-w-[68px]">Painel Financeiro</span>
           </NavLink>
 
           <NavLink

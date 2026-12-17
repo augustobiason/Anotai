@@ -370,20 +370,20 @@ export function RoutineView() {
       </header>
 
       {/* Tabs */}
-      <div className="overflow-x-auto border-b border-[var(--border)] pb-4">
+      <div className="border-b border-[var(--border)] pb-4">
         <div
           role="tablist"
           aria-label="Visões de tarefas e hábitos"
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1"
+          className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--surface-subtle)] p-1 sm:inline-flex sm:items-center sm:gap-1"
         >
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'hoje'}
             onClick={() => setTab('hoje')}
-            className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`min-h-[40px] rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:py-1.5 sm:whitespace-nowrap ${
               tab === 'hoje'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-xs'
                 : 'text-[var(--muted)] hover:text-[var(--foreground)]'
             }`}
           >
@@ -394,9 +394,9 @@ export function RoutineView() {
             role="tab"
             aria-selected={tab === 'calendario'}
             onClick={() => setTab('calendario')}
-            className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`min-h-[40px] rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:py-1.5 sm:whitespace-nowrap ${
               tab === 'calendario'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-xs'
                 : 'text-[var(--muted)] hover:text-[var(--foreground)]'
             }`}
           >
@@ -407,9 +407,9 @@ export function RoutineView() {
             role="tab"
             aria-selected={tab === 'acoes'}
             onClick={() => setTab('acoes')}
-            className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`min-h-[40px] rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:py-1.5 sm:whitespace-nowrap ${
               tab === 'acoes'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-xs'
                 : 'text-[var(--muted)] hover:text-[var(--foreground)]'
             }`}
           >
@@ -420,9 +420,9 @@ export function RoutineView() {
             role="tab"
             aria-selected={tab === 'habitos'}
             onClick={() => setTab('habitos')}
-            className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`min-h-[40px] rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:py-1.5 sm:whitespace-nowrap ${
               tab === 'habitos'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-xs'
                 : 'text-[var(--muted)] hover:text-[var(--foreground)]'
             }`}
           >

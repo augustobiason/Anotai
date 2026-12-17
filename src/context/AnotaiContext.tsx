@@ -102,6 +102,7 @@ import {
 } from '../utils/conflicts';
 import { areDashboardConfigsEqual, normalizeDashboardConfig } from '../utils/cloudSync';
 import { createId } from '../utils/format';
+import { scrollToTop } from '../utils/scrollReset';
 import { type GoogleWorkspaceUserInfo } from '../services/googleAuth';
 import { useGoogleWorkspace } from './GoogleWorkspaceContext';
 import { useAuth } from './AuthContext';
@@ -742,7 +743,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           actionLabel: options?.actionLabel,
         },
       ]);
-      const durationMs = options?.durationMs ?? (options?.onClick ? 7000 : 3400);
+      const durationMs = options?.durationMs ?? (options?.onClick ? 7000 : 2000);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, durationMs);
@@ -1642,6 +1643,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       if (target !== 'projetos') {
         setSelectedProjectId(null);
       }
+      scrollToTop();
     },
     [userProfile]
   );
@@ -1673,6 +1675,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }
       setSelectedProjectId(projectId);
       navigateToModule('projetos');
+      scrollToTop();
     },
     [userProfile, navigateToModule]
   );
@@ -1686,6 +1689,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setAcervoTab('areas');
       setSelectedAreaId(areaId);
       navigateToModule('acervo');
+      scrollToTop();
     },
     [userProfile, navigateToModule]
   );
@@ -1779,9 +1783,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setRecords((prev) => [inMemoryRecord, ...prev]);
       setSyncQueue((prev) => [queueItem, ...prev]);
       await localRepo.saveRecord(sealedForDisk, queueItem);
+      notify('Salvo', 'ok', { durationMs: 2000 });
       return inMemoryRecord;
     },
-    [deviceId]
+    [deviceId, notify]
   );
 
   const updateRecord = useCallback(
@@ -1869,6 +1874,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setVersions((prev) => [inMemorySnapshot, ...prev]);
       setSyncQueue((prev) => [queueItem, ...prev]);
       await localRepo.saveRecord(sealedForDisk, queueItem, sealedSnapshot);
+      const isStatusOnly = patch.status !== undefined && Object.keys(patch).length === 1;
+      if (!isStatusOnly) {
+        notify('Salvo', 'ok', { durationMs: 2000 });
+      }
     },
     [records, deviceId, notify]
   );
@@ -2365,7 +2374,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setProjects((prev) => [project, ...prev]);
       setSyncQueue((prev) => [...prev, queueItem]);
       await localRepo.saveProject(project, queueItem);
-      notify(`Projeto "${project.name}" criado.`, 'ok');
+      notify('Salvo', 'ok', { durationMs: 2000 });
       return project;
     },
     [projects, deviceId, notify]
@@ -2426,7 +2435,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
           new CustomEvent('anotai-featured-remove', { detail: { kind: 'project', id } })
         );
       }
-      notify('Projeto atualizado.', 'ok');
+      notify('Salvo', 'ok', { durationMs: 2000 });
     },
     [projects, deviceId, notify]
   );
@@ -2743,7 +2752,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setHabits((prev) => [...prev, habit]);
       setSyncQueue((prev) => [...prev, queueItem]);
       await localRepo.saveHabit(habit, queueItem);
-      notify(`Hábito "${habit.name}" criado.`, 'ok');
+      notify('Salvo', 'ok', { durationMs: 2000 });
       return habit;
     },
     [habits, deviceId, notify]
@@ -2791,8 +2800,9 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setHabits((prev) => prev.map((h) => (h.id === id ? updated : h)));
       setSyncQueue((prev) => [...prev, queueItem]);
       await localRepo.saveHabit(updated, queueItem);
+      notify('Salvo', 'ok', { durationMs: 2000 });
     },
-    [habits, deviceId]
+    [habits, deviceId, notify]
   );
 
   const reorderHabit = useCallback(
