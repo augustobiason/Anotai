@@ -11,7 +11,9 @@ import {
   deleteShoppingCategoryCloud,
   deleteShoppingItemCloud,
   deleteShoppingItemsBatchCloud,
+  fetchShoppingServerSnapshot,
   resolveCoupleSpaceForShopping,
+  resolveUserDocCoupleId,
   subscribeCoupleSpaceForShopping,
   subscribePersonalShopping,
   subscribeSharedShopping,
@@ -121,8 +123,9 @@ function mergeScopeWithPending<T extends SyncedShoppingRow>(
 }
 
 export function useShoppingList(onToast?: (message: string) => void) {
-  const { user: authUser, isTestMode } = useAuth();
+  const { user: authUser, userProfile, authReady, profileReady, isTestMode } = useAuth();
   const effectiveUid = isTestMode ? SANDBOX_TEST_UID : authUser?.uid || '';
+  const profileCoupleId = !isTestMode ? String(userProfile?.coupleId || '').trim() : '';
   const user = useMemo(
     () => ({
       uid: effectiveUid,
@@ -139,6 +142,11 @@ export function useShoppingList(onToast?: (message: string) => void) {
   );
 
   const [ready, setReady] = useState(false);
+  const [coupleResolved, setCoupleResolved] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const [listenerGeneration, setListenerGeneration] = useState(0);
   const [partnerLink, setPartnerLink] = useState<PartnerLink | null>(null);
   const [rawCategories, setRawCategories] = useState<ShoppingCategory[]>([]);
   const [items, setItems] = useState<ShoppingItem[]>([]);
@@ -153,6 +161,8 @@ export function useShoppingList(onToast?: (message: string) => void) {
   const pendingOpsRef = useRef<ShoppingPendingOp[]>([]);
   const deletedCategoryIdsRef = useRef<string[]>([]);
   const coupleIdRef = useRef<string>('');
+  const coupleResolvedRef = useRef<boolean>(false);
+  const coupleResolutionPromiseRef = useRef<Promise<string> | null>(null);
   const flushingRef = useRef(false);
 
   categoriesRef.current = rawCategories;
@@ -160,6 +170,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
   catalogRef.current = catalog;
   deletedCategoryIdsRef.current = deletedCategoryIds;
   coupleIdRef.current = coupleId;
+  coupleResolvedRef.current = coupleResolved;
 
   const categories = useMemo(
     () => mergeCategoriesWithDefaults(rawCategories, user.uid, coupleId, deletedCategoryIds),
@@ -190,8 +201,80 @@ export function useShoppingList(onToast?: (message: string) => void) {
     []
   );
 
+  const stampOrphanedSharedRowsWithCoupleId = useCallback(async (resolvedCoupleId: string) => {
+    if (!resolvedCoupleId) return;
+
+    let catsChanged = false;
+    const nextCats = categoriesRef.current.map((cat) => {
+      if (cat.isShared && !cat.coupleId) {
+        catsChanged = true;
+        return { ...cat, coupleId: resolvedCoupleId };
+      }
+      return cat;
+    });
+    if (catsChanged) {
+      categoriesRef.current = nextCats;
+      setRawCategories(nextCats);
+      for (const c of nextCats) {
+        if (c.isShared && c.coupleId === resolvedCoupleId) {
+          await storeRef.current?.saveCategory(c);
+        }
+      }
+    }
+
+    let itemsChanged = false;
+    const nextItems = itemsRef.current.map((item) => {
+      if (item.isShared && !item.coupleId) {
+        itemsChanged = true;
+        return { ...item, coupleId: resolvedCoupleId };
+      }
+      return item;
+    });
+    if (itemsChanged) {
+      itemsRef.current = nextItems;
+      setItems(nextItems);
+      for (const it of nextItems) {
+        if (it.isShared && it.coupleId === resolvedCoupleId) {
+          await storeRef.current?.saveItem(it);
+        }
+      }
+    }
+
+    let catalogChanged = false;
+    const nextCatalog = catalogRef.current.map((entry) => {
+      if (entry.isShared && !entry.coupleId) {
+        catalogChanged = true;
+        return { ...entry, coupleId: resolvedCoupleId };
+      }
+      return entry;
+    });
+    if (catalogChanged) {
+      catalogRef.current = nextCatalog;
+      setCatalog(nextCatalog);
+      for (const entry of nextCatalog) {
+        if (entry.isShared && entry.coupleId === resolvedCoupleId) {
+          await storeRef.current?.saveCatalogEntry(entry);
+        }
+      }
+    }
+
+    let opsChanged = false;
+    const nextOps = pendingOpsRef.current.map((op) => {
+      if (op.scope === 'shared' && !op.coupleId) {
+        opsChanged = true;
+        return { ...op, coupleId: resolvedCoupleId };
+      }
+      return op;
+    });
+    if (opsChanged) {
+      pendingOpsRef.current = nextOps;
+      await storeRef.current?.savePendingOps(nextOps);
+    }
+  }, []);
+
   const flushPendingOps = useCallback(async () => {
     if (isTestMode || !FIREBASE_CONFIGURED || flushingRef.current) return;
+    if (!coupleResolvedRef.current) return;
     if (!auth.currentUser || auth.currentUser.uid !== user.uid || !auth.currentUser.emailVerified) {
       return;
     }
@@ -280,16 +363,28 @@ export function useShoppingList(onToast?: (message: string) => void) {
     }
   }, [isTestMode, removePendingOp, user.uid]);
 
+  const waitForCoupleResolution = useCallback(async () => {
+    if (isTestMode || coupleResolvedRef.current) return;
+    if (coupleResolutionPromiseRef.current) {
+      try {
+        await coupleResolutionPromiseRef.current;
+      } catch {
+        // non-blocking fallback
+      }
+    }
+  }, [isTestMode]);
+
   const ensureSharedWriteReady = useCallback(
-    (isShared: boolean): boolean => {
+    async (isShared: boolean): Promise<boolean> => {
       if (!isShared || isTestMode) return true;
+      await waitForCoupleResolution();
       if (coupleIdRef.current) return true;
       showToast(
         'Vincule o parceiro em Configurações > Acesso & Casal antes de alterar a lista compartilhada.'
       );
       return false;
     },
-    [isTestMode, showToast]
+    [isTestMode, showToast, waitForCoupleResolution]
   );
 
   const applyCloudSnapshot = useCallback(
@@ -321,14 +416,14 @@ export function useShoppingList(onToast?: (message: string) => void) {
     []
   );
 
-  // Effect 1: Initialize IndexedDB cache + attach personal Firestore listeners
+  // Effect 1: Initialize IndexedDB cache only (listeners wait for coupleId resolution)
   useEffect(() => {
     if (!user.uid) return;
     let active = true;
-    let unsubPersonal: (() => void) | null = null;
-    let unsubToken: (() => void) | null = null;
 
     setReady(false);
+    setCoupleResolved(false);
+    setSyncError('');
     if (storeRef.current) {
       storeRef.current.close();
       storeRef.current = null;
@@ -336,51 +431,6 @@ export function useShoppingList(onToast?: (message: string) => void) {
 
     const store = new ShoppingIdbStore(user.uid, isTestMode);
     storeRef.current = store;
-
-    const startPersonalListeners = () => {
-      if (!active || unsubPersonal || isTestMode || !FIREBASE_CONFIGURED) return;
-      if (!auth.currentUser || auth.currentUser.uid !== user.uid) return;
-
-      unsubPersonal = subscribePersonalShopping(user.uid, false, {
-        onLists: () => {
-          // Legacy lists collection no longer drives UI; ignored cleanly
-        },
-        onCategories: (cloudCats) => {
-          if (!active) return;
-          applyCloudSnapshot(
-            false,
-            'category',
-            cloudCats,
-            setRawCategories,
-            categoriesRef,
-            (s, flag, list) => s.replaceScopeCategories(flag, list),
-            deletedCategoryIdsRef.current
-          );
-        },
-        onItems: (cloudItems) => {
-          if (!active) return;
-          applyCloudSnapshot(
-            false,
-            'item',
-            cloudItems,
-            setItems,
-            itemsRef,
-            (s, flag, list) => s.replaceScopeItems(flag, list)
-          );
-        },
-        onCatalog: (cloudCatalog) => {
-          if (!active) return;
-          applyCloudSnapshot(
-            false,
-            'catalog',
-            cloudCatalog,
-            setCatalog,
-            catalogRef,
-            (s, flag, list) => s.replaceScopeCatalog(flag, list)
-          );
-        },
-      });
-    };
 
     (async () => {
       await store.open();
@@ -391,7 +441,9 @@ export function useShoppingList(onToast?: (message: string) => void) {
       deletedCategoryIdsRef.current = loaded.deletedCategoryIds;
       setDeletedCategoryIds(loaded.deletedCategoryIds);
 
-      const initialCouple = isTestMode ? 'couple_sandbox_casal' : loaded.cachedCoupleId;
+      const initialCouple = isTestMode
+        ? 'couple_sandbox_casal'
+        : profileCoupleId || loaded.cachedCoupleId || '';
       coupleIdRef.current = initialCouple;
       setCoupleId(initialCouple);
 
@@ -402,51 +454,39 @@ export function useShoppingList(onToast?: (message: string) => void) {
       setItems(loaded.items);
       setCatalog(loaded.catalog);
       setReady(true);
-
-      if (isTestMode || !FIREBASE_CONFIGURED) return;
-
-      startPersonalListeners();
-      void flushPendingOps();
-
-      unsubToken = onIdTokenChanged(auth, (fbUser) => {
-        if (!active) return;
-        if (fbUser && fbUser.uid === user.uid) {
-          startPersonalListeners();
-          void flushPendingOps();
-        }
-      });
     })().catch((err) => {
       console.error('Erro ao inicializar Lista de Compras:', err);
       if (active) setReady(true);
     });
 
-    const onOnline = () => {
-      void flushPendingOps();
-    };
-    window.addEventListener('online', onOnline);
-
     return () => {
       active = false;
-      window.removeEventListener('online', onOnline);
-      if (unsubToken) unsubToken();
-      if (unsubPersonal) unsubPersonal();
       store.close();
       if (storeRef.current === store) {
         storeRef.current = null;
       }
     };
-  }, [applyCloudSnapshot, flushPendingOps, isTestMode, user.uid]);
+  }, [isTestMode, profileCoupleId, user.uid]);
 
-  // Effect 2: Live couple space discovery & provisioning (PC + mobile real-time discovery)
+  // Effect 2: Resolve coupleId from users/{uid} + shared_finances BEFORE opening shopping listeners/writes
   useEffect(() => {
     if (!ready || !user.uid) return;
     if (isTestMode) {
       coupleIdRef.current = 'couple_sandbox_casal';
       setCoupleId('couple_sandbox_casal');
       setPartnerLink(null);
+      coupleResolvedRef.current = true;
+      setCoupleResolved(true);
       return;
     }
-    if (!FIREBASE_CONFIGURED) return;
+    if (!FIREBASE_CONFIGURED) {
+      coupleResolvedRef.current = true;
+      setCoupleResolved(true);
+      return;
+    }
+    if (!authReady || !profileReady) {
+      return;
+    }
 
     let active = true;
     let unsubSpace: (() => void) | null = null;
@@ -474,13 +514,15 @@ export function useShoppingList(onToast?: (message: string) => void) {
     const applyCoupleId = (nextId: string | null) => {
       if (!active) return;
       if (nextId) {
-        if (coupleIdRef.current !== nextId) {
-          coupleIdRef.current = nextId;
+        const changed = coupleIdRef.current !== nextId;
+        coupleIdRef.current = nextId;
+        if (changed) {
           setCoupleId(nextId);
           void storeRef.current?.saveCachedCoupleId(nextId);
           purgeSharedStateForCouple(nextId);
         }
-      } else if (!activeHint) {
+        void stampOrphanedSharedRowsWithCoupleId(nextId);
+      } else if (!activeHint && !profileCoupleId) {
         if (coupleIdRef.current !== '') {
           coupleIdRef.current = '';
           setCoupleId('');
@@ -490,42 +532,86 @@ export function useShoppingList(onToast?: (message: string) => void) {
       }
     };
 
-    const bindSpaceDiscovery = (hint: PartnerLink | null, forceRebind = false) => {
-      if (!active || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
-      if (forceRebind && unsubSpace) {
-        unsubSpace();
-        unsubSpace = null;
-      }
-      if (!unsubSpace) {
-        unsubSpace = subscribeCoupleSpaceForShopping(user.uid, hint, false, applyCoupleId);
-      }
-      void resolveCoupleSpaceForShopping(user.uid, hint, false)
-        .then((fetched) => applyCoupleId(fetched))
-        .catch(() => {});
-    };
+    const resolveNow = async (forceServer = false, forceRebind = false): Promise<string> => {
+      if (!active) return coupleIdRef.current;
 
-    const refreshPartnerLinkAndBind = (forceRebind = false) => {
-      void fetchPartnerLinkHint(user.uid, false).then((remotePartner) => {
-        if (!active) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const offlineCouple = profileCoupleId || coupleIdRef.current;
+        if (offlineCouple) applyCoupleId(offlineCouple);
+        if (active) {
+          coupleResolvedRef.current = true;
+          setCoupleResolved(true);
+        }
+        return offlineCouple;
+      }
+
+      if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+        const fallbackCouple = profileCoupleId || coupleIdRef.current;
+        if (fallbackCouple) applyCoupleId(fallbackCouple);
+        if (active) {
+          coupleResolvedRef.current = true;
+          setCoupleResolved(true);
+        }
+        return fallbackCouple;
+      }
+
+      try {
+        const [docCoupleId, remotePartner] = await Promise.all([
+          resolveUserDocCoupleId(user.uid, false, forceServer).then(
+            (id) => id || profileCoupleId
+          ),
+          fetchPartnerLinkHint(user.uid, false),
+        ]);
+        if (!active) return coupleIdRef.current;
+
         activeHint = remotePartner ?? null;
         setPartnerLink(remotePartner ?? null);
-        if (!remotePartner) {
-          applyCoupleId(null);
+
+        if (forceRebind && unsubSpace) {
+          unsubSpace();
+          unsubSpace = null;
         }
-        bindSpaceDiscovery(activeHint, forceRebind);
-      });
+        if (!unsubSpace) {
+          unsubSpace = subscribeCoupleSpaceForShopping(user.uid, activeHint, false, applyCoupleId);
+        }
+
+        const resolved = await resolveCoupleSpaceForShopping(
+          user.uid,
+          activeHint,
+          false,
+          docCoupleId
+        );
+        if (!active) return coupleIdRef.current;
+
+        if (resolved) {
+          applyCoupleId(resolved);
+        } else if (!docCoupleId && !activeHint) {
+          applyCoupleId(null);
+        } else if (docCoupleId) {
+          applyCoupleId(docCoupleId);
+        }
+        return resolved || docCoupleId || '';
+      } catch {
+        return profileCoupleId || coupleIdRef.current;
+      } finally {
+        if (active) {
+          coupleResolvedRef.current = true;
+          setCoupleResolved(true);
+        }
+      }
     };
 
-    refreshPartnerLinkAndBind(false);
+    const initialPromise = resolveNow(false, false);
+    coupleResolutionPromiseRef.current = initialPromise;
 
     const onPartnerLinkChanged = () => {
-      refreshPartnerLinkAndBind(true);
+      coupleResolutionPromiseRef.current = resolveNow(true, true);
     };
     window.addEventListener(PARTNER_LINK_CHANGED_EVENT, onPartnerLinkChanged);
 
     const unsubToken = onIdTokenChanged(auth, (fbUser) => {
       if (active && fbUser && fbUser.uid === user.uid) {
-        bindSpaceDiscovery(activeHint, false);
+        coupleResolutionPromiseRef.current = resolveNow(false, false);
       }
     });
 
@@ -535,72 +621,285 @@ export function useShoppingList(onToast?: (message: string) => void) {
       unsubToken();
       if (unsubSpace) unsubSpace();
     };
-  }, [ready, user.uid, isTestMode]);
+  }, [
+    authReady,
+    isTestMode,
+    profileCoupleId,
+    profileReady,
+    ready,
+    stampOrphanedSharedRowsWithCoupleId,
+    user.uid,
+  ]);
 
-  // Effect 3: Subscribe to couple-shared shopping collections whenever coupleId is ready
+  // Effect 3: Subscribe to personal and couple-shared shopping collections ONLY after coupleId resolves
   useEffect(() => {
-    if (!ready || isTestMode || !FIREBASE_CONFIGURED || !coupleId) return;
+    if (!ready || !coupleResolved || isTestMode || !FIREBASE_CONFIGURED || !user.uid) return;
 
     let active = true;
+    let unsubPersonal: (() => void) | null = null;
     let unsubShared: (() => void) | null = null;
 
-    const bindShared = () => {
-      if (!active || unsubShared || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
-      unsubShared = subscribeSharedShopping(user.uid, coupleId, false, {
-        onLists: () => {
-          // Legacy lists collection no longer drives UI; ignored cleanly
-        },
-        onCategories: (cloudCats) => {
-          if (!active) return;
-          applyCloudSnapshot(
-            true,
-            'category',
-            cloudCats,
-            setRawCategories,
-            categoriesRef,
-            (s, flag, list) => s.replaceScopeCategories(flag, list),
-            deletedCategoryIdsRef.current
-          );
-        },
-        onItems: (cloudItems) => {
-          if (!active) return;
-          applyCloudSnapshot(
-            true,
-            'item',
-            cloudItems,
-            setItems,
-            itemsRef,
-            (s, flag, list) => s.replaceScopeItems(flag, list)
-          );
-        },
-        onCatalog: (cloudCatalog) => {
-          if (!active) return;
-          applyCloudSnapshot(
-            true,
-            'catalog',
-            cloudCatalog,
-            setCatalog,
-            catalogRef,
-            (s, flag, list) => s.replaceScopeCatalog(flag, list)
-          );
-        },
-      });
+    const handleSyncEvent = (info: {
+      source: 'categories' | 'items' | 'catalog';
+      ok: boolean;
+      error?: string;
+    }) => {
+      if (!active) return;
+      if (info.ok) {
+        setSyncError('');
+        setLastSyncAt(new Date().toISOString());
+      } else if (info.error) {
+        setSyncError(info.error);
+      }
+    };
+
+    const bindListeners = () => {
+      if (!active || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
+
+      if (!unsubPersonal) {
+        unsubPersonal = subscribePersonalShopping(user.uid, false, {
+          onLists: () => {},
+          onCategories: (cloudCats) => {
+            if (!active) return;
+            applyCloudSnapshot(
+              false,
+              'category',
+              cloudCats,
+              setRawCategories,
+              categoriesRef,
+              (s, flag, list) => s.replaceScopeCategories(flag, list),
+              deletedCategoryIdsRef.current
+            );
+          },
+          onItems: (cloudItems) => {
+            if (!active) return;
+            applyCloudSnapshot(
+              false,
+              'item',
+              cloudItems,
+              setItems,
+              itemsRef,
+              (s, flag, list) => s.replaceScopeItems(flag, list)
+            );
+          },
+          onCatalog: (cloudCatalog) => {
+            if (!active) return;
+            applyCloudSnapshot(
+              false,
+              'catalog',
+              cloudCatalog,
+              setCatalog,
+              catalogRef,
+              (s, flag, list) => s.replaceScopeCatalog(flag, list)
+            );
+          },
+          onSyncEvent: handleSyncEvent,
+        });
+      }
+
+      if (coupleId && !unsubShared) {
+        unsubShared = subscribeSharedShopping(user.uid, coupleId, false, {
+          onLists: () => {},
+          onCategories: (cloudCats) => {
+            if (!active) return;
+            applyCloudSnapshot(
+              true,
+              'category',
+              cloudCats,
+              setRawCategories,
+              categoriesRef,
+              (s, flag, list) => s.replaceScopeCategories(flag, list),
+              deletedCategoryIdsRef.current
+            );
+          },
+          onItems: (cloudItems) => {
+            if (!active) return;
+            applyCloudSnapshot(
+              true,
+              'item',
+              cloudItems,
+              setItems,
+              itemsRef,
+              (s, flag, list) => s.replaceScopeItems(flag, list)
+            );
+          },
+          onCatalog: (cloudCatalog) => {
+            if (!active) return;
+            applyCloudSnapshot(
+              true,
+              'catalog',
+              cloudCatalog,
+              setCatalog,
+              catalogRef,
+              (s, flag, list) => s.replaceScopeCatalog(flag, list)
+            );
+          },
+          onSyncEvent: handleSyncEvent,
+        });
+      }
+
       void flushPendingOps();
     };
 
-    bindShared();
+    bindListeners();
+
+    const onOnline = () => {
+      bindListeners();
+      void flushPendingOps();
+    };
+    window.addEventListener('online', onOnline);
+
     const unsubToken = onIdTokenChanged(auth, (fbUser) => {
       if (active && fbUser && fbUser.uid === user.uid) {
-        bindShared();
+        bindListeners();
       }
     });
 
     return () => {
       active = false;
+      window.removeEventListener('online', onOnline);
       unsubToken();
+      if (unsubPersonal) unsubPersonal();
       if (unsubShared) unsubShared();
     };
-  }, [ready, isTestMode, coupleId, user.uid, applyCloudSnapshot, flushPendingOps]);
+  }, [
+    applyCloudSnapshot,
+    coupleId,
+    coupleResolved,
+    flushPendingOps,
+    isTestMode,
+    listenerGeneration,
+    ready,
+    user.uid,
+  ]);
+
+  const refreshNow = useCallback(async () => {
+    if (!user.uid || syncingNow) return;
+    if (isTestMode) {
+      setLastSyncAt(new Date().toISOString());
+      showToast('Lista local atualizada.');
+      return;
+    }
+    if (!FIREBASE_CONFIGURED) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast('Sem conexão no momento. Alterações ficam salvas neste dispositivo.');
+      return;
+    }
+
+    setSyncingNow(true);
+    setSyncError('');
+    try {
+      const [docCoupleId, remotePartner] = await Promise.all([
+        resolveUserDocCoupleId(user.uid, false, true).then((id) => id || profileCoupleId),
+        fetchPartnerLinkHint(user.uid, false),
+      ]);
+      setPartnerLink(remotePartner ?? null);
+
+      const resolvedCoupleId =
+        (await resolveCoupleSpaceForShopping(user.uid, remotePartner ?? null, false, docCoupleId)) ||
+        docCoupleId ||
+        '';
+
+      if (resolvedCoupleId && resolvedCoupleId !== coupleIdRef.current) {
+        coupleIdRef.current = resolvedCoupleId;
+        setCoupleId(resolvedCoupleId);
+        await storeRef.current?.saveCachedCoupleId(resolvedCoupleId);
+      }
+      if (resolvedCoupleId) {
+        await stampOrphanedSharedRowsWithCoupleId(resolvedCoupleId);
+      }
+
+      coupleResolvedRef.current = true;
+      setCoupleResolved(true);
+
+      await flushPendingOps();
+
+      const snapshot = await fetchShoppingServerSnapshot({
+        uid: user.uid,
+        coupleId: resolvedCoupleId,
+        isTestMode: false,
+      });
+
+      if (snapshot) {
+        applyCloudSnapshot(
+          false,
+          'category',
+          snapshot.personalCategories,
+          setRawCategories,
+          categoriesRef,
+          (s, flag, list) => s.replaceScopeCategories(flag, list),
+          deletedCategoryIdsRef.current
+        );
+        applyCloudSnapshot(
+          false,
+          'item',
+          snapshot.personalItems,
+          setItems,
+          itemsRef,
+          (s, flag, list) => s.replaceScopeItems(flag, list)
+        );
+        applyCloudSnapshot(
+          false,
+          'catalog',
+          snapshot.personalCatalog,
+          setCatalog,
+          catalogRef,
+          (s, flag, list) => s.replaceScopeCatalog(flag, list)
+        );
+
+        if (resolvedCoupleId) {
+          applyCloudSnapshot(
+            true,
+            'category',
+            snapshot.sharedCategories,
+            setRawCategories,
+            categoriesRef,
+            (s, flag, list) => s.replaceScopeCategories(flag, list),
+            deletedCategoryIdsRef.current
+          );
+          applyCloudSnapshot(
+            true,
+            'item',
+            snapshot.sharedItems,
+            setItems,
+            itemsRef,
+            (s, flag, list) => s.replaceScopeItems(flag, list)
+          );
+          applyCloudSnapshot(
+            true,
+            'catalog',
+            snapshot.sharedCatalog,
+            setCatalog,
+            catalogRef,
+            (s, flag, list) => s.replaceScopeCatalog(flag, list)
+          );
+        }
+      }
+
+      setListenerGeneration((g) => g + 1);
+      setLastSyncAt(new Date().toISOString());
+      showToast(
+        resolvedCoupleId
+          ? 'Lista sincronizada com o casal.'
+          : 'Lista atualizada (vincule o casal para sincronizar listas compartilhadas).'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao sincronizar com o servidor.';
+      setSyncError(msg);
+      showToast('Não foi possível atualizar agora. Tente novamente.');
+    } finally {
+      setSyncingNow(false);
+    }
+  }, [
+    applyCloudSnapshot,
+    flushPendingOps,
+    isTestMode,
+    profileCoupleId,
+    showToast,
+    stampOrphanedSharedRowsWithCoupleId,
+    syncingNow,
+    user.uid,
+  ]);
 
   const upsertCatalogForAddedItem = useCallback(
     async (name: string, category: ShoppingCategory, scopeIsShared: boolean) => {
@@ -695,7 +994,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
       if (!targetCategory) return false;
 
       const scopeIsShared = targetCategory.isShared;
-      if (!ensureSharedWriteReady(scopeIsShared)) return false;
+      if (!(await ensureSharedWriteReady(scopeIsShared))) return false;
 
       const nowIso = new Date().toISOString();
       const activeCoupleId = scopeIsShared ? coupleIdRef.current : '';
@@ -752,6 +1051,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
             checkedAt: '',
             addedByUid: user.uid,
             addedByName: user.displayName || user.email || 'Você',
+            createdBy: user.uid,
             deletedAt: null,
             clientCreatedAt: nowIso,
             clientUpdatedAt: nowIso,
@@ -817,7 +1117,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
       const nextNorm = normalizeShoppingName(cleanName);
       const targetCategory = categories.find((c) => c.id === updates.categoryId);
       if (!target || !cleanName || !nextNorm || !targetCategory) return false;
-      if (!ensureSharedWriteReady(target.isShared || targetCategory.isShared)) return false;
+      if (!(await ensureSharedWriteReady(target.isShared || targetCategory.isShared))) return false;
 
       if (!target.checked) {
         const duplicate = itemsRef.current.find(
@@ -964,7 +1264,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
         (item) => item.id === itemId && typeof item.deletedAt !== 'number'
       );
       if (!target) return;
-      if (!ensureSharedWriteReady(target.isShared)) return;
+      if (!(await ensureSharedWriteReady(target.isShared))) return;
 
       const nowIso = new Date().toISOString();
       const nextChecked = !target.checked;
@@ -1017,7 +1317,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
         (item) => item.id === itemId && typeof item.deletedAt !== 'number'
       );
       if (!target) return;
-      if (!ensureSharedWriteReady(target.isShared)) return;
+      if (!(await ensureSharedWriteReady(target.isShared))) return;
 
       const deletedTs = Date.now();
       const nowIso = new Date(deletedTs).toISOString();
@@ -1080,7 +1380,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
           (selectedCategoryId === 'all' || item.categoryId === selectedCategoryId)
       );
       if (toRemove.length === 0) return;
-      if (toRemove.some((item) => item.isShared) && !ensureSharedWriteReady(true)) {
+      if (toRemove.some((item) => item.isShared) && !(await ensureSharedWriteReady(true))) {
         return;
       }
 
@@ -1152,7 +1452,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
       const cleanName = cleanDisplayShoppingName(rawName).slice(0, 80);
       const normName = normalizeShoppingName(cleanName);
       if (!cleanName || !normName) return null;
-      if (!ensureSharedWriteReady(isShared)) return null;
+      if (!(await ensureSharedWriteReady(isShared))) return null;
 
       const duplicate = categories.find(
         (cat) => normalizeShoppingName(cat.name) === normName
@@ -1165,6 +1465,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
       const nowIso = new Date().toISOString();
       const activeCoupleId = isShared ? coupleIdRef.current : '';
       const maxOrder = categories.reduce((mx, c) => Math.max(mx, c.sortOrder), 60);
+      const nextOrder = Math.min(999, maxOrder + 10);
       const created: ShoppingCategory = {
         id: buildShoppingCategoryId(cleanName, isShared),
         ownerUid: user.uid,
@@ -1172,7 +1473,9 @@ export function useShoppingList(onToast?: (message: string) => void) {
         name: cleanName,
         isShared,
         isDefault: false,
-        sortOrder: Math.min(999, maxOrder + 10),
+        sortOrder: nextOrder,
+        order: nextOrder,
+        createdBy: user.uid,
         deletedAt: null,
         clientCreatedAt: nowIso,
         clientUpdatedAt: nowIso,
@@ -1228,7 +1531,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
       const cleanName = cleanDisplayShoppingName(updates.name).slice(0, 80);
       const normName = normalizeShoppingName(cleanName);
       if (!target || !cleanName || !normName) return false;
-      if (!ensureSharedWriteReady(target.isShared || updates.isShared)) return false;
+      if (!(await ensureSharedWriteReady(target.isShared || updates.isShared))) return false;
 
       const duplicate = categories.find(
         (cat) => cat.id !== categoryId && normalizeShoppingName(cat.name) === normName
@@ -1556,7 +1859,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
         remainingCats[0] ||
         null;
       const nextIsShared = fallbackCat ? fallbackCat.isShared : false;
-      if (!ensureSharedWriteReady(target.isShared || nextIsShared)) return;
+      if (!(await ensureSharedWriteReady(target.isShared || nextIsShared))) return;
 
       const deletedTs = Date.now();
       const nowIso = new Date(deletedTs).toISOString();
@@ -1704,7 +2007,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
         (e) => e.id === catalogId && typeof e.deletedAt !== 'number'
       );
       if (!target) return;
-      if (!ensureSharedWriteReady(target.isShared)) return;
+      if (!(await ensureSharedWriteReady(target.isShared))) return;
 
       const deletedTs = Date.now();
       const nowIso = new Date(deletedTs).toISOString();
@@ -1760,15 +2063,25 @@ export function useShoppingList(onToast?: (message: string) => void) {
     () => catalog.filter((entry) => typeof entry.deletedAt !== 'number'),
     [catalog]
   );
+  const sharedCategoryCount = useMemo(
+    () => categories.filter((c) => c.isShared).length,
+    [categories]
+  );
 
   return {
     ready,
+    coupleResolved,
+    syncingNow,
+    lastSyncAt,
+    syncError,
+    sharedCategoryCount,
     categories,
     items: activeItems,
     catalog: activeCatalog,
     coupleId,
     hasCoupleSpace: Boolean(coupleId) || isTestMode,
     partnerName: partnerLink?.partnerName || '',
+    refreshNow,
     addItem,
     updateItem,
     toggleItemChecked,

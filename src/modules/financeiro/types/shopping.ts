@@ -20,6 +20,8 @@ export interface ShoppingCategory {
   isShared: boolean;
   isDefault: boolean;
   sortOrder: number;
+  order?: number;
+  createdBy?: string;
   deletedAt?: number | null;
   clientCreatedAt: string;
   clientUpdatedAt: string;
@@ -40,6 +42,8 @@ export interface ShoppingItem {
   checkedAt: string;
   addedByUid: string;
   addedByName: string;
+  createdBy?: string;
+  order?: number;
   deletedAt?: number | null;
   clientCreatedAt: string;
   clientUpdatedAt: string;

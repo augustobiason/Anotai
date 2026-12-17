@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Lock,
   Pencil,
   Plus,
+  RefreshCw,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -34,11 +37,17 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
   const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const {
     ready,
+    coupleResolved,
+    syncingNow,
+    lastSyncAt,
+    syncError,
+    sharedCategoryCount,
     categories,
     items,
     catalog,
     hasCoupleSpace,
     partnerName,
+    refreshNow,
     addItem,
     updateItem,
     toggleItemChecked,
@@ -182,6 +191,13 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
     [categories]
   );
 
+  const formattedSyncTime = useMemo(() => {
+    if (!lastSyncAt) return '';
+    const d = new Date(lastSyncAt);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }, [lastSyncAt]);
+
   const startEditItem = (item: (typeof items)[number]) => {
     const fallbackCatId = categoryById.has(item.categoryId)
       ? item.categoryId
@@ -258,6 +274,18 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
   const activeCategory =
     selectedCategoryId !== 'all' ? categoryById.get(selectedCategoryId) : null;
 
+  const toggleNewCategoryOpen = () => {
+    setNewCatOpen((open) => {
+      const next = !open;
+      if (next) {
+        setNewCatShared(true);
+      }
+      return next;
+    });
+    setEditingCatId(null);
+    setConfirmDeleteCatId(null);
+  };
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5 overflow-x-hidden pb-8">
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -266,30 +294,86 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
             Lista de Compras
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Checklist por categorias do casal e individuais, sem impacto no saldo financeiro{' '}
-            <span aria-hidden="true">·</span>{' '}
-            {isTestMode
-              ? 'Modo Sandbox local'
-              : hasCoupleSpace
-                ? partnerName
-                  ? `Sincronizado com ${partnerName}`
-                  : 'Sincronizado com o casal'
-                : 'Salvo neste dispositivo'}.
+            Checklist por categorias do casal e individuais, sem impacto no saldo financeiro.
           </p>
+
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            {isTestMode ? (
+              <span className="text-[var(--muted)]">Modo Sandbox local</span>
+            ) : !coupleResolved ? (
+              <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+                <RefreshCw size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                <span>Verificando vínculo do casal...</span>
+              </span>
+            ) : syncError ? (
+              <span className="inline-flex items-center gap-1.5 text-[var(--status-alert)]">
+                <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+                <span>Erro na sincronização: {syncError}</span>
+              </span>
+            ) : hasCoupleSpace ? (
+              <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+                <CheckCircle2
+                  size={13}
+                  className="shrink-0 text-[var(--status-ok)]"
+                  aria-hidden="true"
+                />
+                <span>
+                  {partnerName ? `Sincronizado com ${partnerName}` : 'Sincronizado com casal'} ·{' '}
+                  <span className="tabular-nums">{sharedCategoryCount}</span>{' '}
+                  {sharedCategoryCount === 1 ? 'lista' : 'listas'}
+                  {formattedSyncTime ? (
+                    <>
+                      {' '}
+                      · <span className="tabular-nums">{formattedSyncTime}</span>
+                    </>
+                  ) : null}
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--status-alert)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+                  <span>Casal não vinculado — listas compartilhadas aguardando vínculo</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openSettingsTab('acesso')}
+                  className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline"
+                >
+                  Vincular casal
+                </button>
+              </span>
+            )}
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setNewCatOpen((open) => !open);
-            setEditingCatId(null);
-            setConfirmDeleteCatId(null);
-          }}
-          className="inline-flex min-h-[40px] self-start shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] sm:self-auto"
-        >
-          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-          <span>Nova categoria</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {!isTestMode && (
+            <button
+              type="button"
+              onClick={() => void refreshNow()}
+              disabled={syncingNow}
+              aria-label="Atualizar lista de compras agora"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-60 sm:min-h-[40px]"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncingNow ? 'motion-safe:animate-spin' : ''}`}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span>{syncingNow ? 'Atualizando...' : 'Atualizar agora'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleNewCategoryOpen}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] sm:min-h-[40px]"
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            <span>Nova categoria</span>
+          </button>
+        </div>
       </header>
 
       {/* Horizontal Scrollable Categories Bar */}
@@ -417,11 +501,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
 
           <button
             type="button"
-            onClick={() => {
-              setNewCatOpen((open) => !open);
-              setEditingCatId(null);
-              setConfirmDeleteCatId(null);
-            }}
+            onClick={toggleNewCategoryOpen}
             className="inline-flex min-h-[44px] sm:min-h-[38px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-dashed border-[var(--border-strong)] bg-transparent px-3 py-1.5 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--foreground)]"
           >
             <Plus size={13} />

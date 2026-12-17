@@ -125,11 +125,18 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == request.auth.uid;
     }
 
-    // Master Gate: verify caller is in shared_finances/{coupleId}.members
+    // Master Gate: verify caller is in shared_finances/{coupleId}.members or linked via users/{uid}.coupleId
     function isCoupleMember(coupleId) {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/shared_finances/$(coupleId))
-        && request.auth.uid in get(/databases/$(database)/documents/shared_finances/$(coupleId)).data.members;
+      return isSignedIn() && (
+        (
+          exists(/databases/$(database)/documents/shared_finances/$(coupleId))
+          && request.auth.uid in get(/databases/$(database)/documents/shared_finances/$(coupleId)).data.members
+        )
+        || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coupleId == coupleId
+        )
+      );
     }
 
     // 3. Entity Validation Blueprints (called on BOTH create & update)
@@ -141,7 +148,7 @@ service cloud.firestore {
           'lastSyncedClientAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerUid', 'email', 'displayName', 'role', 'modules',
+          'ownerUid', 'email', 'displayName', 'role', 'modules', 'coupleId',
           'lastDeviceId', 'lastDeviceLabel', 'schemaVersion',
           'lastSyncedClientAt', 'createdAt', 'updatedAt'
         ])
@@ -153,6 +160,7 @@ service cloud.firestore {
         && data.role in ['admin', 'finance_only']
         && data.modules is list && data.modules.size() >= 1 && data.modules.size() <= 20 && data.modules[0] is string
         && (data.role != 'finance_only' || (data.modules.size() >= 1 && data.modules.size() <= 3 && data.modules.hasOnly(['financeiro', 'compras', 'alimentacao'])))
+        && (!('coupleId' in data) || isOptString(data.coupleId, 128))
         && data.lastDeviceId is string && data.lastDeviceId.size() <= 128 && data.lastDeviceId.matches('^[a-zA-Z0-9_\\-]*$')
         && data.lastDeviceLabel is string && data.lastDeviceLabel.size() <= 120
         && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 20
@@ -874,7 +882,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerUid', 'coupleId', 'name', 'isShared', 'isDefault', 'sortOrder',
-          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'order', 'createdBy', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == categoryId
         && isValidId(data.id)
@@ -885,6 +893,8 @@ service cloud.firestore {
         && data.isShared is bool && data.isShared == expectShared
         && data.isDefault is bool
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && (!('order' in data) || isOptNumber(data.order, 0, 1000000))
+        && (!('createdBy' in data) || isOptString(data.createdBy, 128))
         && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
@@ -900,13 +910,14 @@ service cloud.firestore {
           'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerUid', 'coupleId', 'name', 'normalizedName',
+          'id', 'listId', 'ownerUid', 'coupleId', 'name', 'normalizedName',
           'categoryId', 'categoryName', 'isShared', 'checked',
           'checkedByUid', 'checkedAt', 'addedByUid', 'addedByName',
-          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'createdBy', 'order', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == itemId
         && isValidId(data.id)
+        && (!('listId' in data) || isOptString(data.listId, 128))
         && isValidId(data.ownerUid)
         && data.coupleId is string && data.coupleId.size() <= 128
         && (expectShared ? data.coupleId == scopeId : (data.coupleId == '' && data.ownerUid == scopeId))
@@ -920,6 +931,8 @@ service cloud.firestore {
         && data.checkedAt is string && data.checkedAt.size() <= 40
         && isValidId(data.addedByUid)
         && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 120
+        && (!('createdBy' in data) || isOptString(data.createdBy, 128))
+        && (!('order' in data) || isOptNumber(data.order, 0, 1000000))
         && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
@@ -1158,7 +1171,7 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().modules == existing().modules
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'lastDeviceId', 'lastDeviceLabel',
+              'displayName', 'coupleId', 'lastDeviceId', 'lastDeviceLabel',
               'schemaVersion', 'lastSyncedClientAt', 'updatedAt'
             ])
           )
@@ -1167,14 +1180,14 @@ service cloud.firestore {
             && (!('role' in existing()) || !('modules' in existing()) || !('email' in existing()))
             && (incoming().role == 'finance_only' || isBootstrapAdmin())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'email', 'role', 'modules', 'updatedAt'
+              'email', 'role', 'modules', 'coupleId', 'updatedAt'
             ])
           )
           || (
             isAdmin()
             && incoming().email == existing().email
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'role', 'modules', 'updatedAt'
+              'role', 'modules', 'coupleId', 'updatedAt'
             ])
           )
         );
@@ -1608,11 +1621,6 @@ service cloud.firestore {
         allow delete: if isVerifiedOwner(userId) && isValidId(txId) && parentUserOwned(userId);
       }
 
-      // General wildcard for financeiro subcollections (categories, rules, etc.)
-      match /financeiro/{document=**} {
-        allow read, write: if isOwner(userId);
-      }
-
       // Financeiro Module: Settings Configs
       match /financeiro/settings/configs/{configKey} {
         allow get: if isOwner(userId) && isValidId(configKey);
@@ -1723,7 +1731,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'sortOrder', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+            'name', 'sortOrder', 'order', 'createdBy', 'isDefault', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(categoryId) && parentUserOwned(userId);
@@ -1752,8 +1760,8 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'normalizedName', 'categoryId', 'categoryName',
-            'checked', 'checkedByUid', 'checkedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+            'listId', 'name', 'normalizedName', 'categoryId', 'categoryName',
+            'checked', 'checkedByUid', 'checkedAt', 'order', 'createdBy', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ])
           && parentUserOwned(userId);
         allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && parentUserOwned(userId);
@@ -1850,7 +1858,7 @@ service cloud.firestore {
 
     // Shared Couple Finances (authorized members only)
     match /shared_finances/{coupleId} {
-      allow get: if isSignedIn() && isValidId(coupleId) && (resource == null || request.auth.uid in existing().members);
+      allow get: if isSignedIn() && isValidId(coupleId) && (resource == null || request.auth.uid in existing().members || isCoupleMember(coupleId));
       allow list: if isSignedIn() && request.auth.uid in resource.data.members;
       allow create: if isVerified()
         && isValidId(coupleId)
@@ -1920,14 +1928,12 @@ service cloud.firestore {
           && isCoupleMember(coupleId)
           && isValidShoppingCategory(incoming(), coupleId, categoryId, true)
           && incoming().id == existing().id
-          && incoming().ownerUid == existing().ownerUid
           && incoming().coupleId == existing().coupleId
           && incoming().isShared == existing().isShared
-          && incoming().isDefault == existing().isDefault
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'sortOrder', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+            'name', 'sortOrder', 'order', 'createdBy', 'isDefault', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(categoryId) && isCoupleMember(coupleId);
       }
@@ -1951,15 +1957,13 @@ service cloud.firestore {
           && isCoupleMember(coupleId)
           && isValidShoppingItem(incoming(), coupleId, itemId, true)
           && incoming().id == existing().id
-          && incoming().ownerUid == existing().ownerUid
           && incoming().coupleId == existing().coupleId
           && incoming().isShared == existing().isShared
-          && incoming().addedByUid == existing().addedByUid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'normalizedName', 'categoryId', 'categoryName',
-            'checked', 'checkedByUid', 'checkedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+            'listId', 'name', 'normalizedName', 'categoryId', 'categoryName',
+            'checked', 'checkedByUid', 'checkedAt', 'order', 'createdBy', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(itemId) && isCoupleMember(coupleId);
       }

@@ -2,7 +2,9 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -86,6 +88,7 @@ function mapCategoryDoc(
 ): ShoppingCategory | null {
   const name = cleanDisplayShoppingName(String(data.name || '')).slice(0, 80);
   if (!name) return null;
+  const sortOrder = typeof data.sortOrder === 'number' ? data.sortOrder : 100;
   return {
     id: sanitizeFirestoreId(String(data.id || docId), 'cat'),
     ownerUid: String(data.ownerUid || ''),
@@ -93,7 +96,9 @@ function mapCategoryDoc(
     name,
     isShared: expectShared,
     isDefault: Boolean(data.isDefault),
-    sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 100,
+    sortOrder,
+    order: typeof data.order === 'number' ? data.order : sortOrder,
+    createdBy: String(data.createdBy || data.ownerUid || ''),
     clientCreatedAt: String(data.clientCreatedAt || new Date().toISOString()),
     clientUpdatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
     deletedAt: parseDeletedAt(data.deletedAt),
@@ -130,6 +135,8 @@ function mapItemDoc(
     checkedAt: String(data.checkedAt || ''),
     addedByUid: String(data.addedByUid || data.ownerUid || ''),
     addedByName: cleanDisplayShoppingName(String(data.addedByName || 'Usuário')).slice(0, 120),
+    createdBy: String(data.createdBy || data.addedByUid || data.ownerUid || ''),
+    order: typeof data.order === 'number' ? data.order : undefined,
     clientCreatedAt: String(data.clientCreatedAt || new Date().toISOString()),
     clientUpdatedAt: String(data.clientUpdatedAt || new Date().toISOString()),
     deletedAt: parseDeletedAt(data.deletedAt),
@@ -216,6 +223,63 @@ function catalogDocPath(uid: string, id: string, isShared: boolean, coupleId: st
     : `users/${uid}/shopping_catalog/${id}`;
 }
 
+export async function resolveUserDocCoupleId(
+  uid: string,
+  isTestMode = false,
+  preferServer = false
+): Promise<string> {
+  if (isTestMode) return 'couple_sandbox_casal';
+  if (!canUseShoppingFirestore(uid, isTestMode, false)) return '';
+  try {
+    const userRef = doc(db, 'users', uid);
+    const snap = preferServer
+      ? await getDocFromServer(userRef).catch(() => getDoc(userRef))
+      : await getDoc(userRef);
+    if (!snap.exists()) return '';
+    const raw = snap.data()?.coupleId;
+    if (typeof raw === 'string' && VALID_ID_RX.test(raw.trim())) {
+      return raw.trim();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export async function persistUserDocCoupleId(
+  uid: string,
+  coupleId: string,
+  isTestMode = false
+): Promise<void> {
+  if (!canUseShoppingFirestore(uid, isTestMode, true)) return;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      coupleId: coupleId ? sanitizeFirestoreId(coupleId, 'couple') : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking: coupleId persistence on users/{uid} may wait for profile creation or online recovery
+  }
+}
+
+export async function persistPartnerUserDocCoupleIdIfAdmin(
+  partnerUid: string,
+  coupleId: string,
+  isTestMode = false
+): Promise<void> {
+  if (isTestMode || !FIREBASE_CONFIGURED || !auth.currentUser?.emailVerified) return;
+  if (!partnerUid || !VALID_ID_RX.test(partnerUid)) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  try {
+    await updateDoc(doc(db, 'users', partnerUid), {
+      coupleId: coupleId ? sanitizeFirestoreId(coupleId, 'couple') : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking: succeeds when caller is admin; silently skipped otherwise
+  }
+}
+
 /**
  * Resolves (and provisions if partnerLink is set) the couple's shared_finances/{coupleId} document.
  * Both `admin` and `finance_only` members share the exact same coupleId when either links the other.
@@ -223,12 +287,18 @@ function catalogDocPath(uid: string, id: string, isShared: boolean, coupleId: st
 export async function resolveCoupleSpaceForShopping(
   uid: string,
   partnerLink: PartnerLink | null,
-  isTestMode: boolean
+  isTestMode: boolean,
+  userDocCoupleId?: string
 ): Promise<string | null> {
   if (isTestMode) return 'couple_sandbox_casal';
   if (!canUseShoppingFirestore(uid, isTestMode, false)) return null;
 
   try {
+    const docCoupleId =
+      typeof userDocCoupleId === 'string'
+        ? userDocCoupleId.trim()
+        : await resolveUserDocCoupleId(uid, false, false);
+
     const spacesQuery = query(
       collection(db, 'shared_finances'),
       where('members', 'array-contains', uid),
@@ -241,10 +311,37 @@ export async function resolveCoupleSpaceForShopping(
       ownerUid: String(d.data()?.ownerUid || ''),
     }));
 
+    const syncUserDocIfNeeded = (resolvedId: string | null) => {
+      if (resolvedId && resolvedId !== docCoupleId) {
+        void persistUserDocCoupleId(uid, resolvedId, false);
+      }
+    };
+
     if (partnerLink?.partnerUid) {
       const partnerUid = sanitizeFirestoreId(partnerLink.partnerUid, 'partner');
       const matched = existingSpaces.find((s) => s.members.includes(partnerUid));
-      if (matched) return matched.id;
+      if (matched) {
+        syncUserDocIfNeeded(matched.id);
+        return matched.id;
+      }
+
+      if (docCoupleId && VALID_ID_RX.test(docCoupleId)) {
+        const fromUserDoc = existingSpaces.find((s) => s.id === docCoupleId);
+        if (fromUserDoc) {
+          if (
+            !fromUserDoc.members.includes(partnerUid) &&
+            fromUserDoc.ownerUid === uid &&
+            auth.currentUser?.emailVerified
+          ) {
+            await updateDoc(doc(db, 'shared_finances', docCoupleId), {
+              members: Array.from(new Set([...fromUserDoc.members, partnerUid])).slice(0, 10),
+              clientUpdatedAt: new Date().toISOString(),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+          return docCoupleId;
+        }
+      }
 
       const detId = buildDeterministicCoupleId(uid, partnerUid);
       const detRef = doc(db, 'shared_finances', detId);
@@ -263,6 +360,7 @@ export async function resolveCoupleSpaceForShopping(
             updatedAt: serverTimestamp(),
           });
         }
+        syncUserDocIfNeeded(detId);
         return detId;
       }
 
@@ -278,13 +376,25 @@ export async function resolveCoupleSpaceForShopping(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        syncUserDocIfNeeded(detId);
         return detId;
       }
       return null;
     }
 
+    if (docCoupleId && VALID_ID_RX.test(docCoupleId)) {
+      const matchedDocSpace = existingSpaces.find((s) => s.id === docCoupleId);
+      if (matchedDocSpace) return matchedDocSpace.id;
+      const directSnap = await getDoc(doc(db, 'shared_finances', docCoupleId)).catch(() => null);
+      if (directSnap && directSnap.exists()) {
+        return docCoupleId;
+      }
+    }
+
     const sharedWithPartner = existingSpaces.find((s) => s.members.length >= 2);
-    return sharedWithPartner ? sharedWithPartner.id : existingSpaces[0]?.id || null;
+    const resolved = sharedWithPartner ? sharedWithPartner.id : existingSpaces[0]?.id || null;
+    syncUserDocIfNeeded(resolved);
+    return resolved;
   } catch (err) {
     console.warn('Falha ao resolver espaço compartilhado do casal:', err);
     return null;
@@ -342,15 +452,23 @@ export function subscribeCoupleSpaceForShopping(
   );
 }
 
+export interface ShoppingSyncCallbacks {
+  onLists: (lists: ShoppingList[]) => void;
+  onCategories: (categories: ShoppingCategory[]) => void;
+  onItems: (items: ShoppingItem[]) => void;
+  onCatalog: (entries: ShoppingCatalogEntry[]) => void;
+  onSyncEvent?: (info: {
+    source: 'categories' | 'items' | 'catalog';
+    ok: boolean;
+    count?: number;
+    error?: string;
+  }) => void;
+}
+
 export function subscribePersonalShopping(
   uid: string,
   isTestMode: boolean,
-  callbacks: {
-    onLists: (lists: ShoppingList[]) => void;
-    onCategories: (categories: ShoppingCategory[]) => void;
-    onItems: (items: ShoppingItem[]) => void;
-    onCatalog: (entries: ShoppingCatalogEntry[]) => void;
-  }
+  callbacks: ShoppingSyncCallbacks
 ): Unsubscribe {
   if (!canUseShoppingFirestore(uid, isTestMode, false)) return () => {};
 
@@ -372,7 +490,9 @@ export function subscribePersonalShopping(
     for (const item of flatItems) {
       byId.set(item.id, item);
     }
-    callbacks.onItems(Array.from(byId.values()));
+    const merged = Array.from(byId.values());
+    callbacks.onItems(merged);
+    callbacks.onSyncEvent?.({ source: 'items', ok: true, count: merged.length });
   };
 
   const syncListItemListeners = (activeListIds: string[]) => {
@@ -437,6 +557,11 @@ export function subscribePersonalShopping(
       },
       (err) => {
         console.warn(`Listener ${flatItemsPath} falhou:`, err);
+        callbacks.onSyncEvent?.({
+          source: 'items',
+          ok: false,
+          error: err instanceof Error ? err.message : 'Erro ao sincronizar itens pessoais',
+        });
       }
     )
   );
@@ -471,9 +596,15 @@ export function subscribePersonalShopping(
           if (parsed) list.push(parsed);
         });
         callbacks.onCategories(list);
+        callbacks.onSyncEvent?.({ source: 'categories', ok: true, count: list.length });
       },
       (err) => {
         console.warn(`Listener ${catPath} falhou:`, err);
+        callbacks.onSyncEvent?.({
+          source: 'categories',
+          ok: false,
+          error: err instanceof Error ? err.message : 'Erro ao sincronizar categorias pessoais',
+        });
       }
     )
   );
@@ -493,6 +624,7 @@ export function subscribePersonalShopping(
           if (parsed) list.push(parsed);
         });
         callbacks.onCatalog(list);
+        callbacks.onSyncEvent?.({ source: 'catalog', ok: true, count: list.length });
       },
       (err) => {
         console.warn(`Listener ${catalogPath} falhou:`, err);
@@ -512,12 +644,7 @@ export function subscribeSharedShopping(
   uid: string,
   coupleId: string,
   isTestMode: boolean,
-  callbacks: {
-    onLists: (lists: ShoppingList[]) => void;
-    onCategories: (categories: ShoppingCategory[]) => void;
-    onItems: (items: ShoppingItem[]) => void;
-    onCatalog: (entries: ShoppingCatalogEntry[]) => void;
-  }
+  callbacks: ShoppingSyncCallbacks
 ): Unsubscribe {
   if (!coupleId || !VALID_ID_RX.test(coupleId)) return () => {};
   if (!canUseShoppingFirestore(uid, isTestMode, false)) return () => {};
@@ -540,7 +667,9 @@ export function subscribeSharedShopping(
     for (const item of flatItems) {
       byId.set(item.id, item);
     }
-    callbacks.onItems(Array.from(byId.values()));
+    const merged = Array.from(byId.values());
+    callbacks.onItems(merged);
+    callbacks.onSyncEvent?.({ source: 'items', ok: true, count: merged.length });
   };
 
   const syncListItemListeners = (activeListIds: string[]) => {
@@ -579,7 +708,7 @@ export function subscribeSharedShopping(
 
   syncListItemListeners([]);
 
-  // Canonical shared items collection
+  // Canonical shared items collection: shared_finances/{coupleId}/shopping_items
   const flatItemsPath = `shared_finances/${coupleId}/shopping_items`;
   unsubs.push(
     onSnapshot(
@@ -603,6 +732,11 @@ export function subscribeSharedShopping(
       },
       (err) => {
         console.warn(`Listener ${flatItemsPath} falhou:`, err);
+        callbacks.onSyncEvent?.({
+          source: 'items',
+          ok: false,
+          error: err instanceof Error ? err.message : 'Sem permissão para ler itens compartilhados',
+        });
       }
     )
   );
@@ -637,9 +771,15 @@ export function subscribeSharedShopping(
           if (parsed) list.push(parsed);
         });
         callbacks.onCategories(list);
+        callbacks.onSyncEvent?.({ source: 'categories', ok: true, count: list.length });
       },
       (err) => {
         console.warn(`Listener ${catPath} falhou:`, err);
+        callbacks.onSyncEvent?.({
+          source: 'categories',
+          ok: false,
+          error: err instanceof Error ? err.message : 'Sem permissão para ler categorias compartilhadas',
+        });
       }
     )
   );
@@ -658,6 +798,7 @@ export function subscribeSharedShopping(
           if (parsed) list.push(parsed);
         });
         callbacks.onCatalog(list);
+        callbacks.onSyncEvent?.({ source: 'catalog', ok: true, count: list.length });
       },
       (err) => {
         console.warn(`Listener ${catalogPath} falhou:`, err);
@@ -670,6 +811,80 @@ export function subscribeSharedShopping(
     unsubs.forEach((u) => u());
     itemUnsubsByList.forEach((u) => u());
     itemUnsubsByList.clear();
+  };
+}
+
+export async function fetchShoppingServerSnapshot(params: {
+  uid: string;
+  coupleId: string;
+  isTestMode: boolean;
+}): Promise<{
+  personalCategories: ShoppingCategory[];
+  personalItems: ShoppingItem[];
+  personalCatalog: ShoppingCatalogEntry[];
+  sharedCategories: ShoppingCategory[];
+  sharedItems: ShoppingItem[];
+  sharedCatalog: ShoppingCatalogEntry[];
+} | null> {
+  const { uid, coupleId, isTestMode } = params;
+  if (!canUseShoppingFirestore(uid, isTestMode, false)) return null;
+
+  const readQuery = async <T>(
+    q: ReturnType<typeof query>,
+    mapper: (id: string, data: Record<string, unknown>) => T | null
+  ): Promise<T[]> => {
+    const snap = await getDocsFromServer(q).catch(() => getDocs(q));
+    const rows: T[] = [];
+    snap.forEach((d) => {
+      const mapped = mapper(d.id, d.data() as Record<string, unknown>);
+      if (mapped) rows.push(mapped);
+    });
+    return rows;
+  };
+
+  const [personalCategories, personalItems, personalCatalog] = await Promise.all([
+    readQuery(
+      query(collection(db, 'users', uid, 'shopping_categories'), where('ownerUid', '==', uid), limit(100)),
+      (id, d) => mapCategoryDoc(id, d, false)
+    ),
+    readQuery(
+      query(collection(db, 'users', uid, 'shopping_items'), where('ownerUid', '==', uid), limit(SHOPPING_QUERY_LIMIT)),
+      (id, d) => mapItemDoc(id, d, false, DEFAULT_PRIVATE_LIST_ID)
+    ),
+    readQuery(
+      query(collection(db, 'users', uid, 'shopping_catalog'), where('ownerUid', '==', uid), limit(SHOPPING_QUERY_LIMIT)),
+      (id, d) => mapCatalogDoc(id, d, false)
+    ),
+  ]);
+
+  let sharedCategories: ShoppingCategory[] = [];
+  let sharedItems: ShoppingItem[] = [];
+  let sharedCatalog: ShoppingCatalogEntry[] = [];
+
+  if (coupleId && VALID_ID_RX.test(coupleId)) {
+    [sharedCategories, sharedItems, sharedCatalog] = await Promise.all([
+      readQuery(
+        query(collection(db, 'shared_finances', coupleId, 'shopping_categories'), limit(100)),
+        (id, d) => mapCategoryDoc(id, d, true)
+      ),
+      readQuery(
+        query(collection(db, 'shared_finances', coupleId, 'shopping_items'), limit(SHOPPING_QUERY_LIMIT)),
+        (id, d) => mapItemDoc(id, d, true, DEFAULT_SHARED_LIST_ID)
+      ),
+      readQuery(
+        query(collection(db, 'shared_finances', coupleId, 'shopping_catalog'), limit(SHOPPING_QUERY_LIMIT)),
+        (id, d) => mapCatalogDoc(id, d, true)
+      ),
+    ]);
+  }
+
+  return {
+    personalCategories,
+    personalItems,
+    personalCatalog,
+    sharedCategories,
+    sharedItems,
+    sharedCatalog,
   };
 }
 
@@ -770,6 +985,12 @@ export async function upsertShoppingCategoryCloud(
   const ref = categoryRef(uid, category, coupleId);
   const path = categoryDocPath(uid, category.id, category.isShared, coupleId);
   const deletedAt = typeof category.deletedAt === 'number' ? category.deletedAt : null;
+  const safeSortOrder = Math.max(0, Math.min(1000, Math.round(category.sortOrder)));
+  const safeOrder =
+    typeof category.order === 'number' && Number.isFinite(category.order)
+      ? Math.max(0, Math.min(1000000, category.order))
+      : safeSortOrder;
+  const safeCreatedBy = String(category.createdBy || category.ownerUid || uid).slice(0, 128);
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -780,7 +1001,9 @@ export async function upsertShoppingCategoryCloud(
         name: cleanDisplayShoppingName(category.name).slice(0, 80),
         isShared: category.isShared,
         isDefault: Boolean(category.isDefault),
-        sortOrder: Math.max(0, Math.min(1000, Math.round(category.sortOrder))),
+        sortOrder: safeSortOrder,
+        order: safeOrder,
+        createdBy: safeCreatedBy,
         deletedAt,
         clientCreatedAt: category.clientCreatedAt.slice(0, 40),
         clientUpdatedAt: category.clientUpdatedAt.slice(0, 40),
@@ -790,7 +1013,8 @@ export async function upsertShoppingCategoryCloud(
     } else {
       await updateDoc(ref, {
         name: cleanDisplayShoppingName(category.name).slice(0, 80),
-        sortOrder: Math.max(0, Math.min(1000, Math.round(category.sortOrder))),
+        sortOrder: safeSortOrder,
+        order: safeOrder,
         deletedAt,
         clientUpdatedAt: category.clientUpdatedAt.slice(0, 40),
         updatedAt: serverTimestamp(),
@@ -848,8 +1072,9 @@ function buildShoppingItemCreatePayload(
   coupleId: string,
   item: ShoppingItem
 ): Record<string, unknown> {
-  return {
+  const payload: Record<string, unknown> = {
     id: item.id,
+    listId: resolveItemListId(item),
     ownerUid: uid,
     coupleId: item.isShared ? coupleId : '',
     name: cleanDisplayShoppingName(item.name).slice(0, 160),
@@ -862,12 +1087,17 @@ function buildShoppingItemCreatePayload(
     checkedAt: item.checked ? String(item.checkedAt || new Date().toISOString()).slice(0, 40) : '',
     addedByUid: uid,
     addedByName: cleanDisplayShoppingName(item.addedByName || 'Usuário').slice(0, 120),
+    createdBy: String(item.createdBy || item.addedByUid || uid).slice(0, 128),
     deletedAt: typeof item.deletedAt === 'number' ? item.deletedAt : null,
     clientCreatedAt: item.clientCreatedAt.slice(0, 40),
     clientUpdatedAt: item.clientUpdatedAt.slice(0, 40),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (typeof item.order === 'number' && Number.isFinite(item.order)) {
+    payload.order = Math.max(0, Math.min(1000000, item.order));
+  }
+  return payload;
 }
 
 export async function upsertShoppingItemCloud(
@@ -887,7 +1117,8 @@ export async function upsertShoppingItemCloud(
     if (!snap.exists()) {
       await setDoc(ref, buildShoppingItemCreatePayload(uid, coupleId, item));
     } else {
-      await updateDoc(ref, {
+      const patch: Record<string, unknown> = {
+        listId,
         name: cleanDisplayShoppingName(item.name).slice(0, 160),
         normalizedName: normalizeShoppingName(item.name).slice(0, 160),
         categoryId: item.categoryId,
@@ -898,7 +1129,11 @@ export async function upsertShoppingItemCloud(
         deletedAt,
         clientUpdatedAt: item.clientUpdatedAt.slice(0, 40),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (typeof item.order === 'number' && Number.isFinite(item.order)) {
+        patch.order = Math.max(0, Math.min(1000000, item.order));
+      }
+      await updateDoc(ref, patch);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);

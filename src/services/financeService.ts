@@ -509,6 +509,7 @@ function deserializeUserProfile(id: string, data: DocumentData): UserProfileDoc 
     displayName: String(data.displayName ?? 'Conta pessoal'),
     role,
     modules,
+    coupleId: typeof data.coupleId === 'string' ? data.coupleId : '',
     lastDeviceId: String(data.lastDeviceId ?? ''),
     lastDeviceLabel: String(data.lastDeviceLabel ?? ''),
     schemaVersion: typeof data.schemaVersion === 'number' ? data.schemaVersion : 7,

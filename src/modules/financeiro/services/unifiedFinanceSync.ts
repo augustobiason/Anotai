@@ -14,7 +14,11 @@ import {
   resolvePartnerByEmailOrUid,
   testFinanceFirestoreConnection,
 } from './firestoreSync';
-import { resolveCoupleSpaceForShopping } from './shoppingSync';
+import {
+  persistPartnerUserDocCoupleIdIfAdmin,
+  persistUserDocCoupleId,
+  resolveCoupleSpaceForShopping,
+} from './shoppingSync';
 
 export const PARTNER_LINK_CHANGED_EVENT = 'anotai:partner-link-changed';
 
@@ -110,8 +114,17 @@ export async function linkPartnerAccountStandalone(
         await pushIndividualConfigToFirestore(uid, 'partner', { partnerLink: resolved }, false);
         meta.dirtyConfigs = meta.dirtyConfigs.filter((k) => k !== 'partner');
         await store.saveSyncMeta(meta);
+        const resolvedCoupleId = await resolveCoupleSpaceForShopping(uid, resolved, false).catch(
+          () => null
+        );
+        if (resolvedCoupleId) {
+          await persistPartnerUserDocCoupleIdIfAdmin(
+            resolved.partnerUid,
+            resolvedCoupleId,
+            false
+          );
+        }
       }
-      void resolveCoupleSpaceForShopping(uid, resolved, false).catch(() => {});
     }
     dispatchPartnerLinkChanged();
     return resolved;
@@ -139,6 +152,7 @@ export async function unlinkPartnerAccountStandalone(
         await pushIndividualConfigToFirestore(uid, 'partner', { partnerLink: null }, false);
         meta.dirtyConfigs = meta.dirtyConfigs.filter((k) => k !== 'partner');
         await store.saveSyncMeta(meta);
+        await persistUserDocCoupleId(uid, '', false);
       }
     }
     dispatchPartnerLinkChanged();

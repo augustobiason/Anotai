@@ -79,6 +79,7 @@ function readCachedProfile(uid: string): UserProfileDoc | null {
         displayName: typeof parsed.displayName === 'string' ? parsed.displayName : 'Conta pessoal',
         role: parsed.role,
         modules: sanitizeModulesForRole(parsed.role, parsed.modules),
+        coupleId: typeof parsed.coupleId === 'string' ? parsed.coupleId : '',
         lastDeviceId: typeof parsed.lastDeviceId === 'string' ? parsed.lastDeviceId : '',
         lastDeviceLabel:
           typeof parsed.lastDeviceLabel === 'string' ? parsed.lastDeviceLabel : 'Este dispositivo',
@@ -215,6 +216,7 @@ function buildFallbackProfile(user: AuthUserSummary): UserProfileDoc {
     displayName: user.displayName.slice(0, 120),
     role,
     modules,
+    coupleId: '',
     lastDeviceId: '',
     lastDeviceLabel: 'Este dispositivo',
     schemaVersion: 7,
@@ -317,6 +319,7 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
           : safeDisplayName,
       role: resolvedRole,
       modules: resolvedModules,
+      coupleId: typeof data.coupleId === 'string' ? data.coupleId : '',
       lastDeviceId: typeof data.lastDeviceId === 'string' ? data.lastDeviceId : '',
       lastDeviceLabel:
         typeof data.lastDeviceLabel === 'string' && data.lastDeviceLabel
