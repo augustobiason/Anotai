@@ -68,6 +68,7 @@ export interface Transaction {
   orig: string;
   shareRefId?: string;
   sharedWith?: TransactionShareInfo | null;
+  coupleId?: string | null;
 }
 
 export interface CategoryMetaItem {

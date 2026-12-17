@@ -112,6 +112,7 @@ function toFirestoreTxCreate(tx: Transaction, uid: string) {
     orig: String(tx.orig || '').slice(0, 300),
     shareRefId: tx.shareRefId ? cleanId(tx.shareRefId) : '',
     sharedWith: tx.sharedWith ? sanitizeFirestoreValue(tx.sharedWith) : null,
+    coupleId: tx.coupleId ? cleanId(tx.coupleId) : '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -132,6 +133,7 @@ function toFirestoreTxUpdate(tx: Transaction) {
     orig: String(tx.orig || '').slice(0, 300),
     shareRefId: tx.shareRefId ? cleanId(tx.shareRefId) : '',
     sharedWith: tx.sharedWith ? sanitizeFirestoreValue(tx.sharedWith) : null,
+    coupleId: tx.coupleId ? cleanId(tx.coupleId) : '',
     updatedAt: serverTimestamp(),
   };
 }
@@ -146,6 +148,7 @@ function mapSnapshotTx(docId: string, data: Record<string, unknown>): Transactio
     id: numericId,
     docId,
     ownerId: String(data.ownerId || ''),
+    coupleId: typeof data.coupleId === 'string' && data.coupleId ? data.coupleId : null,
     date,
     bank: String(data.bank || ''),
     desc: String(data.desc || ''),

@@ -11,6 +11,7 @@ import {
   EyeOff,
   Filter,
   ListChecks,
+  Lock,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -28,6 +29,7 @@ import { computeIrrData, isExcludedRow } from '../../utils/analytics';
 import { copyTsv, exportCsv, exportXlsx } from '../../utils/exporters';
 import { MES, brl, keyNorm, norm, sum, tagsOf } from '../../utils/format';
 import { allCatsOf, bankTheme, catMetaOf, MODS } from '../../utils/financeRules';
+import { resolveCoupleSpaceForShopping } from '../../services/shoppingSync';
 
 type SortCol = 'date' | 'bank' | 'desc' | 'cat' | 'val' | 'mod' | 'kind';
 
@@ -43,6 +45,10 @@ export const TransactionsView: React.FC = () => {
   const {
     allTransactions,
     configs,
+    user,
+    partnerLink,
+    coupleId,
+    isTestMode,
     updateTransaction,
     deleteTransaction,
     replaceTransactions,
@@ -330,6 +336,73 @@ export const TransactionsView: React.FC = () => {
     const merged = [...new Set([...configs.assinaturas.marked, ...keys])];
     updateConfig('assinaturas', { ...configs.assinaturas, marked: merged });
     showToast(`${keys.length} item(ns) marcado(s) no Radar de Assinaturas.`);
+    setSelectedIds(new Set());
+    setMobileBulkDrawerOpen(false);
+  };
+
+  const selectedTransactions = useMemo(
+    () => allTransactions.filter((tx) => selectedIds.has(tx.id)),
+    [allTransactions, selectedIds]
+  );
+
+  const allSelectedShared = useMemo(
+    () =>
+      selectedTransactions.length > 0 &&
+      selectedTransactions.every((tx) => Boolean(tx.coupleId || tx.sharedWith)),
+    [selectedTransactions]
+  );
+
+  const handleBulkToggleCoupleShare = async () => {
+    if (!selectedIds.size) return;
+    const count = selectedIds.size;
+
+    if (allSelectedShared) {
+      bulkUpdateTransactions(selectedIds, (tx) => ({
+        ...tx,
+        coupleId: null,
+        sharedWith: null,
+      }));
+      showToast(`${count} lançamento(s) marcado(s) como privado(s).`);
+      setSelectedIds(new Set());
+      setMobileBulkDrawerOpen(false);
+      return;
+    }
+
+    let resolvedCid = coupleId || (isTestMode ? 'couple_sandbox_casal' : null);
+    if (!resolvedCid && user?.uid && !isTestMode) {
+      try {
+        resolvedCid = await resolveCoupleSpaceForShopping(user.uid, partnerLink, false);
+      } catch {
+        resolvedCid = null;
+      }
+    }
+
+    if (!resolvedCid && !partnerLink && !isTestMode) {
+      showToast('Vincule primeiro o Casal em Configurações para compartilhar com o casal.');
+      return;
+    }
+
+    const cidToApply =
+      resolvedCid ||
+      (partnerLink ? `couple_${user.uid}_${partnerLink.partnerUid}` : 'couple_sandbox_casal');
+
+    bulkUpdateTransactions(selectedIds, (tx) => ({
+      ...tx,
+      coupleId: cidToApply,
+    }));
+    showToast(`${count} lançamento(s) compartilhado(s) com o casal.`);
+    setSelectedIds(new Set());
+    setMobileBulkDrawerOpen(false);
+  };
+
+  const handleBulkInvertSign = () => {
+    if (!selectedIds.size) return;
+    const count = selectedIds.size;
+    bulkUpdateTransactions(selectedIds, (tx) => ({
+      ...tx,
+      val: Math.round(-tx.val * 100) / 100,
+    }));
+    showToast(`Sinal invertido em ${count} lançamento(s).`);
     setSelectedIds(new Set());
     setMobileBulkDrawerOpen(false);
   };
@@ -788,6 +861,28 @@ export const TransactionsView: React.FC = () => {
           <button type="button" onClick={handleBulkApply} className="btn btn-primary btn--sm">
             Aplicar
           </button>
+          <button
+            type="button"
+            onClick={handleBulkToggleCoupleShare}
+            className="btn btn-secondary btn--sm"
+            title={
+              allSelectedShared
+                ? 'Tornar os lançamentos selecionados privados'
+                : 'Compartilhar lançamentos selecionados com o casal'
+            }
+          >
+            {allSelectedShared ? <Lock size={13} /> : <Users size={13} />}
+            <span>{allSelectedShared ? 'Tornar privado' : 'Compartilhar com casal'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleBulkInvertSign}
+            className="btn btn-secondary btn--sm"
+            title="Inverter sinal (+/-) dos lançamentos selecionados"
+          >
+            <ArrowUpDown size={13} />
+            <span>Inverter sinal (+/-)</span>
+          </button>
           <button type="button" onClick={handleBulkMarkRadar} className="btn btn-secondary btn--sm">
             <BookmarkCheck size={13} />
             <span>Radar</span>
@@ -893,7 +988,29 @@ export const TransactionsView: React.FC = () => {
                 className="pf-input !py-1"
               />
               <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleBulkToggleCoupleShare}
+                    className="btn btn-secondary btn--sm"
+                    title={
+                      allSelectedShared
+                        ? 'Tornar os lançamentos selecionados privados'
+                        : 'Compartilhar lançamentos selecionados com o casal'
+                    }
+                  >
+                    {allSelectedShared ? <Lock size={13} /> : <Users size={13} />}
+                    <span>{allSelectedShared ? 'Tornar privado' : 'Compartilhar com casal'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkInvertSign}
+                    className="btn btn-secondary btn--sm"
+                    title="Inverter sinal (+/-) dos lançamentos selecionados"
+                  >
+                    <ArrowUpDown size={13} />
+                    <span>Inverter sinal (+/-)</span>
+                  </button>
                   <button type="button" onClick={handleBulkMarkRadar} className="btn btn-secondary btn--sm">
                     <BookmarkCheck size={13} />
                     <span>Radar</span>
@@ -1042,11 +1159,13 @@ export const TransactionsView: React.FC = () => {
                             title="Duplo clique para editar descrição"
                           >
                             <span className="truncate font-medium">{r.desc}</span>
-                            {(r.sharedWith || r.shareRefId) && (
+                            {(r.sharedWith || r.shareRefId || Boolean(r.coupleId)) && (
                               <span
                                 className="bdg info shrink-0 !text-[10px]"
                                 title={
-                                  r.sharedWith
+                                  r.coupleId
+                                    ? 'Compartilhado com o Casal'
+                                    : r.sharedWith
                                     ? `Compartilhado pontualmente como Casal com ${r.sharedWith.partnerName} (${r.sharedWith.status})`
                                     : 'Recebido por compartilhamento pontual (Casal)'
                                 }
@@ -1226,8 +1345,11 @@ export const TransactionsView: React.FC = () => {
                             <CategoryIcon name={cm.icon} size={11} className="shrink-0" style={{ color: cm.color }} />
                             <span className="truncate">{r.cat || 'Sem categoria'}</span>
                           </span>
-                          {(r.sharedWith || r.shareRefId) && (
-                            <span className="bdg info shrink-0 !px-1 !py-0 !text-[10px]">
+                          {(r.sharedWith || r.shareRefId || Boolean(r.coupleId)) && (
+                            <span
+                              className="bdg info shrink-0 !px-1 !py-0 !text-[10px]"
+                              title={r.coupleId ? 'Compartilhado com o Casal' : undefined}
+                            >
                               <Users size={10} />
                               <span>Casal</span>
                             </span>

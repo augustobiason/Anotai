@@ -195,9 +195,8 @@ export class FinanceIdbStore {
 
     const transactions = (rawTxs || [])
       .map((r) => {
-        const { scope: _s, coupleId: _c, quem: _q, ...clean } = r as Transaction & {
+        const { scope: _s, quem: _q, ...clean } = r as Transaction & {
           scope?: string;
-          coupleId?: string;
           quem?: string;
         };
         return clean;

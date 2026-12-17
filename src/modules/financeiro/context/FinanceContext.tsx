@@ -52,7 +52,10 @@ import {
 } from '../services/firestoreSync';
 import { dupId, nowHM } from '../utils/format';
 import { migrateRow } from '../utils/financeRules';
-import { resolveCoupleSpaceForShopping } from '../services/shoppingSync';
+import {
+  resolveCoupleSpaceForShopping,
+  subscribeCoupleSpaceForShopping,
+} from '../services/shoppingSync';
 import { reconcileTransactionsByClientId } from '../utils/txSyncMerge';
 
 export interface BatchImportProgress {
@@ -71,6 +74,7 @@ interface FinanceContextValue {
   isTestMode: boolean;
   ready: boolean;
   dbName: string;
+  coupleId: string | null;
 
   // Theme & Tips Mode (unified with host Anotaí)
   theme: ThemePreference;
@@ -254,6 +258,24 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const inboxStorageUid = isTestMode ? SANDBOX_TEST_UID : effectiveUser.uid;
 
   const partnerLink: PartnerLink | null = configs.partner?.partnerLink ?? null;
+  const [coupleId, setCoupleId] = useState<string | null>(isTestMode ? 'couple_sandbox_casal' : null);
+
+  useEffect(() => {
+    if (isTestMode) {
+      setCoupleId('couple_sandbox_casal');
+      return;
+    }
+    if (!effectiveUser?.uid) return;
+    const unsub = subscribeCoupleSpaceForShopping(
+      effectiveUser.uid,
+      partnerLink,
+      isTestMode,
+      (cid) => {
+        setCoupleId(cid);
+      }
+    );
+    return unsub;
+  }, [effectiveUser?.uid, partnerLink, isTestMode]);
 
   const theme: ThemePreference = hostTheme === 'system' ? 'auto' : hostTheme;
   const isDark = resolvedTheme === 'dark';
@@ -1417,6 +1439,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isTestMode,
         ready,
         dbName,
+        coupleId,
         theme,
         isDark,
         setTheme,

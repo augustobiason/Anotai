@@ -283,17 +283,44 @@ export function ProjectsView() {
       return true;
     };
 
-    const pendingProjectTasks = sortWithFavoritesAndOrder(
-      projectRecordsActive.filter(
-        (r) => isTaskRecordType(r.recordType) && r.status !== 'concluido' && matchesProjectFilters(r)
-      ),
-      (a, b) => {
-        const da = resolveTaskProximityYmd(a, todayYmd) ?? '9999-12-31';
-        const db = resolveTaskProximityYmd(b, todayYmd) ?? '9999-12-31';
-        if (da !== db) return da.localeCompare(db);
-        return a.createdAt.localeCompare(b.createdAt);
+    const pendingProjectTasks = [...projectRecordsActive.filter(
+      (r) => isTaskRecordType(r.recordType) && r.status !== 'concluido' && matchesProjectFilters(r)
+    )].sort((a, b) => {
+      const dateA = a.dueDate?.slice(0, 10) || resolveTaskProximityYmd(a, todayYmd);
+      const dateB = b.dueDate?.slice(0, 10) || resolveTaskProximityYmd(b, todayYmd);
+      const hasDateA = Boolean(dateA);
+      const hasDateB = Boolean(dateB);
+
+      // 1. Tarefas com data definida (dueDate / agendadas) em primeiro lugar
+      if (hasDateA && !hasDateB) return -1;
+      if (!hasDateA && hasDateB) return 1;
+
+      // 2. Ambas com data: da mais próxima/atrasada para a mais distante
+      if (dateA && dateB && dateA !== dateB) {
+        return dateA.localeCompare(dateB);
       }
-    );
+
+      // Se mesma data, horário agendado desempata
+      const timeA = a.scheduledTime || '';
+      const timeB = b.scheduledTime || '';
+      if (timeA && timeB && timeA !== timeB) {
+        return timeA.localeCompare(timeB);
+      }
+      if (timeA && !timeB) return -1;
+      if (!timeA && timeB) return 1;
+
+      // 3. Favoritos no topo dentro do mesmo patamar (mesma data ou ambas sem data)
+      const favA = Boolean(a.isFavorite) ? 1 : 0;
+      const favB = Boolean(b.isFavorite) ? 1 : 0;
+      if (favA !== favB) return favB - favA;
+
+      // 4. Ordem manual ou data de criação para itens no mesmo patamar
+      const oa = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+      const ob = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+
+      return a.createdAt.localeCompare(b.createdAt);
+    });
 
     const activeNotesAndRefs = sortWithFavoritesAndOrder(
       projectRecordsActive.filter(
