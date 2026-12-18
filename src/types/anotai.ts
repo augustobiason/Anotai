@@ -444,6 +444,7 @@ export type DashboardBlockId =
   | 'resumo'
   | 'alertas'
   | 'financas'
+  | 'lembrar'
   | 'entrada'
   | 'projetos_destaque'
   | 'objetivos'
@@ -893,6 +894,10 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     title: 'Resumo financeiro',
     description: 'Indicador consolidado do mês vindo do Painel Financeiro.',
   },
+  lembrar: {
+    title: 'Lembrar disso',
+    description: 'Resgate diário de uma nota ou ideia antiga para manter ativa, virar tarefa ou arquivar.',
+  },
   entrada: {
     title: 'Entrada recente',
     description: 'Últimas capturas aguardando triagem ou leitura.',
@@ -921,6 +926,7 @@ export const DEFAULT_DASHBOARD_CONFIG: DashboardBlockConfig[] = [
   { id: 'hoje', visible: true, colSpan: 2 },
   { id: 'financas', visible: true, colSpan: 1 },
   { id: 'alertas', visible: true, colSpan: 1 },
+  { id: 'lembrar', visible: true, colSpan: 1 },
   { id: 'entrada', visible: true, colSpan: 1 },
   { id: 'projetos_destaque', visible: true, colSpan: 1, maxItems: 4 },
   { id: 'objetivos', visible: true, colSpan: 1 },

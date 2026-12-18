@@ -482,7 +482,7 @@ export const InsightsView: React.FC = () => {
                               Pago {dmy(s.paidDay)}
                             </span>
                           ) : (
-                            <TemporalProximityBadge targetYmd={dueYmd} />
+                            <TemporalProximityBadge targetYmd={dueYmd} billMode />
                           )}
                         </td>
                         <td className="tabular-nums">
@@ -529,7 +529,7 @@ export const InsightsView: React.FC = () => {
                             <span className="bdg on">Pago {dmy(s.paidDay)}</span>
                           </>
                         ) : (
-                          <TemporalProximityBadge targetYmd={dueYmd} />
+                          <TemporalProximityBadge targetYmd={dueYmd} billMode />
                         )}
                       </div>
                     </div>

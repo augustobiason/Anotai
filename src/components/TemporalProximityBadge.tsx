@@ -4,9 +4,9 @@ import { getTemporalProximity, type TemporalProximityTone } from '../utils/tempo
 const BADGE_TONE_CLASSES: Record<TemporalProximityTone, string> = {
   overdue:
     'border-[var(--status-alert)]/30 bg-[var(--status-alert-soft)] text-[var(--status-alert)]',
-  today: 'border-[var(--accent)]/30 bg-[var(--accent-soft)] text-[var(--accent)]',
+  today: 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]',
   tomorrow:
-    'border-[var(--status-warn)]/30 bg-[var(--status-warn-soft)] text-[var(--status-warn)]',
+    'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--foreground)]',
   soon: 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--foreground)]',
   upcoming: '',
 };
@@ -17,6 +17,8 @@ export interface TemporalProximityBadgeProps {
   time?: string | null;
   /** When true (e.g., completed task or paid bill), renders only the discrete dd/mmm date without alert badges. */
   mutedOnly?: boolean;
+  /** When true (e.g., bills/radar), displays "Vence hoje" instead of "Hoje" on the due date. */
+  billMode?: boolean;
   /** Optional fallback text when targetYmd is null/empty (e.g., "Sem data"). */
   emptyLabel?: string;
   className?: string;
@@ -27,10 +29,13 @@ export const TemporalProximityBadge: React.FC<TemporalProximityBadgeProps> = ({
   todayYmd,
   time,
   mutedOnly = false,
+  billMode = false,
   emptyLabel,
   className = '',
 }) => {
-  const info = getTemporalProximity(targetYmd, todayYmd);
+  const info = getTemporalProximity(targetYmd, todayYmd, undefined, 3, {
+    todayLabel: billMode ? 'Vence hoje' : 'Hoje',
+  });
 
   if (!info) {
     if (!emptyLabel) return null;
@@ -50,15 +55,10 @@ export const TemporalProximityBadge: React.FC<TemporalProximityBadgeProps> = ({
     );
   }
 
-  const soonUrgentClass =
-    info.tone === 'soon' && info.diffDays <= 2
-      ? 'border-[var(--status-warn)]/30 bg-[var(--status-warn-soft)] text-[var(--status-warn)]'
-      : BADGE_TONE_CLASSES[info.tone];
-
   return (
     <span className={`inline-flex flex-wrap items-center gap-1.5 tabular-nums ${className}`}>
       <span
-        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-tight ${soonUrgentClass}`}
+        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-tight ${BADGE_TONE_CLASSES[info.tone]}`}
       >
         {info.label}
       </span>

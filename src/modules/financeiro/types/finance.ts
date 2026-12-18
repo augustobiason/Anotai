@@ -228,6 +228,37 @@ export interface SyncStatus {
 export type { FinanceInboxItem } from '../../../types/anotai';
 export type FinanceInboxConfirmScope = 'individual' | 'compartilhado';
 
+export type BillStatus = 'pendente' | 'pago';
+
+export interface FinanceBill {
+  id: string;
+  ownerUid: string;
+  coupleId: string;
+  isShared: boolean;
+  description: string;
+  amount: number;
+  dueDate: string; // YYYY-MM-DD
+  cat: string;
+  bank: string;
+  mod: Modality;
+  status: BillStatus;
+  paidAt: string;
+  paidByUid: string;
+  deletedAt?: number | null;
+  clientCreatedAt: string;
+  clientUpdatedAt: string;
+}
+
+export interface FinanceBillInput {
+  description: string;
+  amount: number;
+  dueDate: string; // YYYY-MM-DD
+  isShared?: boolean;
+  cat?: string;
+  bank?: string;
+  mod?: Modality;
+}
+
 export interface ToastState {
   id: number;
   message: string;

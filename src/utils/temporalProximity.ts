@@ -29,7 +29,8 @@ export function getTemporalProximity(
   targetYmd: string | null | undefined,
   todayYmd?: string,
   now: Date = new Date(),
-  maxUpcomingBadgeDays = 7
+  maxUpcomingBadgeDays = 3,
+  options?: { todayLabel?: 'Hoje' | 'Vence hoje' }
 ): TemporalProximityInfo | null {
   if (!targetYmd) return null;
   const cleanTarget = targetYmd.trim().slice(0, 10);
@@ -59,7 +60,7 @@ export function getTemporalProximity(
     return {
       targetYmd: cleanTarget,
       diffDays: 0,
-      label: 'Hoje',
+      label: options?.todayLabel ?? 'Hoje',
       shortDate,
       tone: 'today',
       isUrgentOrOverdue: true,

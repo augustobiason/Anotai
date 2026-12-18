@@ -37,7 +37,9 @@ import {
   validateCaptureInput,
 } from '../utils/domain';
 import { createId, formatBytes, shiftYmd, toYmd } from '../utils/format';
+import { extractMentionedRecordIds } from '../utils/mentions';
 import { SANDBOX_TEST_UID } from '../utils/rbac';
+import { MentionAutocompleteField } from './MentionAutocompleteField';
 import { TagInputWithSuggestions } from './TagInputWithSuggestions';
 
 const MAX_ATTACHMENT_BYTES = 4_000_000;
@@ -434,6 +436,7 @@ export function QuickCaptureModal() {
       scheduledTime: finalTime,
       startDate: finalStartDate,
       endDate: finalEndDate,
+      linkedRecordIds: extractMentionedRecordIds(`${title}\n${content}`, records),
       tags,
     });
 
@@ -783,15 +786,18 @@ export function QuickCaptureModal() {
               <label htmlFor="qc-content" className="sr-only">
                 {mode === 'tarefa' ? 'Observações da tarefa (opcional)' : 'Anotação ou ideia'}
               </label>
-              <textarea
+              <MentionAutocompleteField
                 id="qc-content"
-                ref={contentRef}
+                inputRef={contentRef}
+                multiline
                 rows={mode === 'tarefa' ? 2 : 4}
                 value={content}
-                onChange={(e) => {
-                  setContent(e.target.value);
+                onChangeValue={(nextVal) => {
+                  setContent(nextVal);
                   if (errors.title) setErrors((prev) => ({ ...prev, title: undefined }));
                 }}
+                records={records}
+                projects={projects}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault();
@@ -800,8 +806,8 @@ export function QuickCaptureModal() {
                 }}
                 placeholder={
                   mode === 'tarefa'
-                    ? 'Detalhes adicionais, contexto ou observações (opcional)...'
-                    : 'Escreva uma anotação, tarefa, referência ou link...'
+                    ? 'Detalhes adicionais, contexto ou observações (use @ ou [[ para vincular)...'
+                    : 'Escreva uma anotação, tarefa ou use @ / [[ para vincular ideias...'
                 }
                 className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-3 text-base leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none sm:text-[15px]"
               />

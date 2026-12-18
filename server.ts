@@ -1375,6 +1375,106 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.post('/api/ai/distill', aiRateLimit, async (req, res) => {
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || !body.record || typeof body.record !== 'object') {
+      res.status(400).json({ error: 'Registro inválido para destilação.' });
+      return;
+    }
+    if (containsBlockedRecord([body.record])) {
+      res.status(403).json({
+        error: 'Bloqueio de privacidade: registros marcados como Sensível ou trancados não podem ser enviados à IA.',
+      });
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'A chave GEMINI_API_KEY não está configurada no servidor.',
+      });
+      return;
+    }
+
+    const rawRec = body.record as Record<string, unknown>;
+    const rawTitle = cleanStr(rawRec.title, 220);
+    const rawContent = cleanStr(rawRec.content, 6000);
+    const sourceLabel = cleanStr(rawRec.sourceLabel, 120);
+    const projectName = cleanStr(body.projectName, 120);
+
+    if (!rawTitle && !rawContent) {
+      res.status(400).json({ error: 'Adicione título ou conteúdo na nota antes de destilar.' });
+      return;
+    }
+
+    try {
+      const response = await withTransientRetry(() =>
+        ai.models.generateContent({
+          model: TEXT_MODEL,
+          contents: JSON.stringify({
+            titulo: rawTitle,
+            conteudo: rawContent,
+            fonte: sourceLabel,
+            projeto: projectName,
+          }),
+          config: {
+            systemInstruction:
+              'Você é um assistente de síntese do Anotaí (em português do Brasil, tom objetivo, claro e ZERO emojis). ' +
+              'Destile a nota/registro em até 3 tópicos-chave curtos e diretos que capturem a essência do texto, sem inventar informações. ' +
+              'Além disso, identifique eventuais próximas ações concretas presentes no conteúdo e sugira até 4 tarefas acionáveis (com título curto começando por verbo no infinitivo e motivo breve). ' +
+              'Se o texto for apenas conceitual ou de referência sem ações claras, retorne suggestedTasks como lista vazia [].',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                keyPoints: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                suggestedTasks: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      title: { type: Type.STRING },
+                      reason: { type: Type.STRING },
+                    },
+                    required: ['title', 'reason'],
+                  },
+                },
+              },
+              required: ['keyPoints', 'suggestedTasks'],
+            },
+          },
+        })
+      );
+
+      const parsed = JSON.parse(response.text || '{}') as {
+        keyPoints?: unknown[];
+        suggestedTasks?: unknown[];
+      };
+      const keyPoints = (Array.isArray(parsed.keyPoints) ? parsed.keyPoints : [])
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => cleanStr(x, 240))
+        .filter(Boolean)
+        .slice(0, 3);
+      const suggestedTasks = (Array.isArray(parsed.suggestedTasks) ? parsed.suggestedTasks : [])
+        .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+        .map((x) => ({
+          title: cleanStr(x.title, 160),
+          reason: cleanStr(x.reason, 220),
+        }))
+        .filter((x) => x.title.length > 0)
+        .slice(0, 4);
+
+      res.json({ keyPoints, suggestedTasks });
+    } catch (err) {
+      const mapped = formatGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
   // Return JSON 404 for unknown /api/* paths
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Rota de API não encontrada.' });

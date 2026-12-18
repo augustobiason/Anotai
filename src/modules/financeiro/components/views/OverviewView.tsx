@@ -21,12 +21,14 @@ import {
 } from 'lucide-react';
 import { useFinance } from '../../context/FinanceContext';
 import type {
+  FinanceBill,
   FinanceInboxConfirmScope,
   FinanceInboxItem,
   Modality,
   PartnerLink,
 } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
+import { PayableBillsSection } from '../PayableBillsSection';
 import { OutrasModal } from '../modals/OutrasModal';
 import {
   apMatch,
@@ -54,8 +56,10 @@ interface UpcomingBill {
   day: number;
   dueYmd: string;
   amount: number | null;
-  kind: 'sub' | 'card';
+  kind: 'sub' | 'card' | 'bill';
   sortOrder: number;
+  billObj?: FinanceBill;
+  isShared?: boolean;
 }
 
 const SvgPieCard: React.FC<{
@@ -449,10 +453,18 @@ export const OverviewView: React.FC = () => {
   const {
     allTransactions,
     configs,
+    coupleId,
     isTestMode,
     incomingShares,
     partnerLink,
     pendingFinanceInbox,
+    bills: financeBills,
+    pendingBills,
+    addBill,
+    markBillAsPaid,
+    reopenBill,
+    deleteBill,
+    showToast,
     confirmFinanceInboxItem,
     discardFinanceInboxItem,
     validateIncomingShare,
@@ -465,6 +477,7 @@ export const OverviewView: React.FC = () => {
   } | null>(null);
   const [editingShareId, setEditingShareId] = useState<string | null>(null);
   const [customPartnerValStr, setCustomPartnerValStr] = useState('');
+  const [busyUpcomingBillId, setBusyUpcomingBillId] = useState<string | null>(null);
 
   const userToggledChartsRef = useRef(false);
   const [chartsExpanded, setChartsExpanded] = useState<boolean>(() =>
@@ -643,6 +656,22 @@ export const OverviewView: React.FC = () => {
       });
     });
 
+    pendingBills.forEach((b) => {
+      const prox = getTemporalProximity(b.dueDate);
+      const dayNum = Number(b.dueDate.slice(8, 10)) || 1;
+      bills.push({
+        id: `bill-${b.id}`,
+        label: b.description,
+        day: dayNum,
+        dueYmd: b.dueDate,
+        amount: b.amount,
+        kind: 'bill',
+        sortOrder: prox ? prox.diffDays : 999,
+        billObj: b,
+        isShared: b.isShared,
+      });
+    });
+
     bills.sort(
       (a, b) => a.sortOrder - b.sortOrder || a.day - b.day || a.label.localeCompare(b.label, 'pt-BR')
     );
@@ -676,7 +705,7 @@ export const OverviewView: React.FC = () => {
       priorityTips: tips,
       upcomingBills: bills,
     };
-  }, [allTransactions, ap, configs, ignoreNeutral]);
+  }, [allTransactions, ap, configs, ignoreNeutral, pendingBills]);
 
   if (allTransactions.length === 0) {
     return (
@@ -734,6 +763,19 @@ export const OverviewView: React.FC = () => {
             ))}
           </div>
         )}
+
+        <PayableBillsSection
+          bills={financeBills}
+          bankOptions={inboxBankOptions}
+          categoryOptions={inboxCategoryOptions}
+          coupleId={coupleId}
+          partnerLink={partnerLink}
+          onAddBill={addBill}
+          onMarkPaid={markBillAsPaid}
+          onReopen={reopenBill}
+          onDelete={deleteBill}
+          onNotify={(msg) => showToast(msg)}
+        />
 
         <div className="card flex flex-col items-center justify-center gap-3 py-12 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -974,6 +1016,19 @@ export const OverviewView: React.FC = () => {
         </div>
       </section>
 
+      <PayableBillsSection
+        bills={financeBills}
+        bankOptions={inboxBankOptions}
+        categoryOptions={inboxCategoryOptions}
+        coupleId={coupleId}
+        partnerLink={partnerLink}
+        onAddBill={addBill}
+        onMarkPaid={markBillAsPaid}
+        onReopen={reopenBill}
+        onDelete={deleteBill}
+        onNotify={(msg) => showToast(msg)}
+      />
+
       {/* Prioritized Insights Financeiros & Contas a Vencer */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <section
@@ -1069,30 +1124,66 @@ export const OverviewView: React.FC = () => {
                 {upcomingBills.slice(0, 5).map((bill) => (
                   <li
                     key={bill.id}
-                    className="flex items-center justify-between gap-3 py-2.5 first:pt-2.5 last:pb-0"
+                    className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 first:pt-2.5 last:pb-0"
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-subtle)] text-[var(--muted)]">
                         {bill.kind === 'card' ? (
                           <CreditCard size={14} aria-hidden="true" />
+                        ) : bill.kind === 'bill' ? (
+                          <CalendarClock size={14} aria-hidden="true" />
                         ) : (
                           <Repeat size={14} aria-hidden="true" />
                         )}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-[var(--foreground)]">
-                          {bill.label}
-                        </p>
-                        <TemporalProximityBadge targetYmd={bill.dueYmd} className="mt-0.5" />
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-xs font-semibold text-[var(--foreground)]">
+                            {bill.label}
+                          </p>
+                          {bill.isShared && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                              <Users size={10} aria-hidden="true" />
+                              Casal
+                            </span>
+                          )}
+                        </div>
+                        <TemporalProximityBadge
+                          targetYmd={bill.dueYmd}
+                          billMode
+                          className="mt-0.5"
+                        />
                       </div>
                     </div>
-                    <div className="shrink-0 text-right tabular-nums">
+                    <div className="flex shrink-0 items-center gap-2 tabular-nums">
                       {bill.amount !== null ? (
                         <span className="font-mono-tabular text-xs font-semibold text-[var(--foreground)]">
                           {brl(bill.amount)}
                         </span>
                       ) : (
                         <span className="text-[11px] text-[var(--muted)]">Cartão</span>
+                      )}
+                      {bill.billObj && (
+                        <button
+                          type="button"
+                          disabled={busyUpcomingBillId === bill.billObj.id}
+                          onClick={() => {
+                            const target = bill.billObj!;
+                            setBusyUpcomingBillId(target.id);
+                            void markBillAsPaid(target)
+                              .then(() => showToast('Conta marcada como paga.'))
+                              .catch((err) =>
+                                showToast(
+                                  err instanceof Error ? err.message : 'Erro ao pagar conta.'
+                                )
+                              )
+                              .finally(() => setBusyUpcomingBillId(null));
+                          }}
+                          className="btn btn-secondary min-h-[36px] px-2.5 text-[11px]"
+                        >
+                          <Check size={12} aria-hidden="true" />
+                          <span>Marcar como Pago</span>
+                        </button>
                       )}
                     </div>
                   </li>

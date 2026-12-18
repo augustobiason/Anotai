@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Archive,
   ArchiveRestore,
+  Check,
+  CheckSquare,
   Compass,
   ExternalLink,
   GitCompareArrows,
@@ -10,7 +12,9 @@ import {
   Link2,
   Loader2,
   Lock,
+  Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   Unlink,
   Unlock,
@@ -19,7 +23,12 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useAnotai } from '../context/AnotaiContext';
 import { useGeminiKeyStatus } from '../hooks/useGeminiKeyStatus';
-import { isGeminiKeyConfigError, requestAiTriage } from '../services/aiClient';
+import {
+  isGeminiKeyConfigError,
+  requestAiDistillNote,
+  requestAiTriage,
+  type AiDistillationResult,
+} from '../services/aiClient';
 import type {
   AiTriageSuggestion,
   EpistemicType,
@@ -45,7 +54,13 @@ import {
 } from '../utils/domain';
 import { sanitizeExternalUrl } from '../utils/googleWorkspace';
 import { formatBytes, formatDateTime, formatShortDate } from '../utils/format';
+import {
+  computeBacklinksForRecord,
+  extractMentionedRecordIds,
+} from '../utils/mentions';
+import { CitedInSection } from './CitedInSection';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MentionAutocompleteField } from './MentionAutocompleteField';
 import { MissingGeminiKeyNotice } from './MissingGeminiKeyNotice';
 import { TagInputWithSuggestions } from './TagInputWithSuggestions';
 
@@ -69,6 +84,8 @@ export function RecordDetailDrawer() {
     vaultConfigured,
     isVaultUnlocked,
     openVaultModal,
+    openProjectWorkspace,
+    createRecord,
     updateRecord,
     restoreRecordVersion,
     archiveRecord,
@@ -111,12 +128,19 @@ export function RecordDetailDrawer() {
   const [aiSuggestion, setAiSuggestion] = useState<AiTriageSuggestion | null>(null);
   const [aiError, setAiError] = useState('');
   const [aiMissingKey, setAiMissingKey] = useState(false);
-  const [confirmRestrictedAi, setConfirmRestrictedAi] = useState(false);
+  const [distillLoading, setDistillLoading] = useState(false);
+  const [distillResult, setDistillResult] = useState<AiDistillationResult | null>(null);
+  const [distillError, setDistillError] = useState('');
+  const [distillMissingKey, setDistillMissingKey] = useState(false);
+  const [createdTaskByIdx, setCreatedTaskByIdx] = useState<Record<number, string>>({});
+  const [confirmRestrictedAi, setConfirmRestrictedAi] = useState<'classify' | 'distill' | null>(null);
 
   useEffect(() => {
     if (geminiKey.configured) {
       setAiMissingKey(false);
       setAiError('');
+      setDistillMissingKey(false);
+      setDistillError('');
     }
   }, [geminiKey.configured]);
 
@@ -127,7 +151,11 @@ export function RecordDetailDrawer() {
     setAiSuggestion(null);
     setAiError('');
     setAiMissingKey(false);
-    setConfirmRestrictedAi(false);
+    setDistillResult(null);
+    setDistillError('');
+    setDistillMissingKey(false);
+    setCreatedTaskByIdx({});
+    setConfirmRestrictedAi(null);
   }, [record?.id]);
 
   useEffect(() => {
@@ -159,7 +187,7 @@ export function RecordDetailDrawer() {
         e.key === 'Escape' &&
         !confirmDeleteOpen &&
         !unlinkRefTarget &&
-        !confirmRestrictedAi
+        confirmRestrictedAi === null
       ) {
         setOpenRecordId(null);
       }
@@ -223,6 +251,15 @@ export function RecordDetailDrawer() {
       )
       .slice(0, 6);
   }, [record, records, linkQuery]);
+
+  const backlinks = useMemo(() => {
+    if (!record) return [];
+    return computeBacklinksForRecord(
+      { id: record.id, title: title.trim() || record.title },
+      records,
+      projects
+    );
+  }, [record, title, records, projects]);
 
   if (!record) return null;
 
@@ -292,6 +329,90 @@ export function RecordDetailDrawer() {
     }
   };
 
+  const executeAiDistill = async () => {
+    if (isAiBlockedDraft) return;
+    setDistillError('');
+    setDistillMissingKey(false);
+    if (!geminiKey.configured) {
+      setDistillMissingKey(true);
+      setDistillError(
+        'Nenhuma chave da API Gemini está configurada neste dispositivo. Cadastre sua chave em Configurações -> Inteligência Artificial para destilar notas.'
+      );
+      return;
+    }
+    if (!isOnline) {
+      setDistillError('Sem conexão. A edição e leitura da nota continuam disponíveis offline.');
+      return;
+    }
+    setDistillLoading(true);
+    try {
+      const draftRecord = {
+        ...record,
+        title,
+        content,
+        recordType,
+        areaIds,
+        projectId: projectId || null,
+        frontName: frontName || null,
+        epistemicType,
+        privacyLevel,
+        tags,
+        sourceUrl,
+        sourceLabel,
+      };
+      const result = await requestAiDistillNote({
+        record: sanitizeRecordForAiPayload(draftRecord, 4000),
+        projectName: selectedProject?.name ?? null,
+      });
+      setDistillResult(result);
+      setCreatedTaskByIdx({});
+    } catch (err) {
+      setDistillMissingKey(isGeminiKeyConfigError(err));
+      setDistillError(
+        err instanceof Error ? err.message : 'Não foi possível destilar esta nota agora.'
+      );
+    } finally {
+      setDistillLoading(false);
+    }
+  };
+
+  const handleCreateDistilledTask = async (idx: number, taskTitle: string, reason: string) => {
+    if (createdTaskByIdx[idx]) return;
+    const sourceTitle = title.trim() || record.title;
+    const created = await createRecord({
+      recordType: 'tarefa',
+      title: taskTitle,
+      content: reason
+        ? `Originada de [[${sourceTitle}]]: ${reason}`
+        : `Originada de [[${sourceTitle}]].`,
+      areaIds,
+      projectId: projectId || null,
+      frontName: frontName || null,
+      linkedRecordIds: [record.id],
+      isFlexible: true,
+    });
+    setCreatedTaskByIdx((prev) => ({ ...prev, [idx]: created.id }));
+    notify(`Tarefa "${created.title}" criada.`, 'ok');
+  };
+
+  const handleCreateAllDistilledTasks = async () => {
+    if (!distillResult) return;
+    const pending = distillResult.suggestedTasks
+      .map((t, idx) => ({ t, idx }))
+      .filter(({ idx }) => !createdTaskByIdx[idx]);
+    for (const { t, idx } of pending) {
+      await handleCreateDistilledTask(idx, t.title, t.reason);
+    }
+  };
+
+  const handleAppendDistillationSummary = () => {
+    if (!distillResult || distillResult.keyPoints.length === 0) return;
+    const bullets = distillResult.keyPoints.map((pt) => `- ${pt}`).join('\n');
+    const block = `Resumo (tópicos-chave):\n${bullets}`;
+    setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${block}` : block));
+    notify('Resumo adicionado ao conteúdo. Clique em Salvar para registrar.', 'ok');
+  };
+
   const applyAiDraftToFields = (sug: AiTriageSuggestion) => {
     setRecordType(normalizeRecordType(sug.recordType));
     if (sug.areaId && areas.some((a) => a.id === sug.areaId) && !areaIds.includes(sug.areaId)) {
@@ -346,6 +467,11 @@ export function RecordDetailDrawer() {
         ? `Triagem: promovido para ${RECORD_TYPE_LABELS[finalType]}`
         : 'Edição do registro');
 
+    const mentionedIds = extractMentionedRecordIds(`${title}\n${content}`, records, record.id);
+    const mergedLinkedRecordIds = Array.from(
+      new Set([...record.linkedRecordIds, ...mentionedIds])
+    );
+
     await updateRecord(
       record.id,
       {
@@ -361,6 +487,7 @@ export function RecordDetailDrawer() {
         tags,
         sourceUrl,
         sourceLabel,
+        linkedRecordIds: mergedLinkedRecordIds,
         isFlexible: isTask ? isFlexible : true,
         scheduledDate: scheduledDate || null,
         scheduledTime: isTask && scheduledTime ? scheduledTime : null,
@@ -599,44 +726,73 @@ export function RecordDetailDrawer() {
                   </div>
                 )}
 
-                {/* AI classification suggestion trigger */}
+                {/* AI classification & distillation triggers */}
                 <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     {isAiBlockedDraft ? (
                       <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
                         <Lock className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
                         <span>
-                          Classificação com IA bloqueada: registros marcados como Sensível nunca são
+                          Ações de IA bloqueadas: registros marcados como Sensível nunca são
                           enviados à IA.
                         </span>
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={aiLoading || !isOnline}
-                        onClick={() => {
-                          if (isAiRestrictedDraft) {
-                            setConfirmRestrictedAi(true);
-                          } else {
-                            void executeAiSuggest();
-                          }
-                        }}
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45"
-                      >
-                        {aiLoading ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-                        ) : (
-                          <Compass
-                            className="h-3.5 w-3.5 text-[var(--accent)]"
-                            strokeWidth={1.75}
-                          />
+                      <>
+                        <button
+                          type="button"
+                          disabled={aiLoading || distillLoading || !isOnline}
+                          onClick={() => {
+                            if (isAiRestrictedDraft) {
+                              setConfirmRestrictedAi('classify');
+                            } else {
+                              void executeAiSuggest();
+                            }
+                          }}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45"
+                        >
+                          {aiLoading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                          ) : (
+                            <Compass
+                              className="h-3.5 w-3.5 text-[var(--accent)]"
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          <span>
+                            {aiLoading
+                              ? 'Consultando IA...'
+                              : 'Sugerir classificação com IA'}
+                          </span>
+                        </button>
+
+                        {!isTaskRecordType(recordType) && (
+                          <button
+                            type="button"
+                            disabled={distillLoading || aiLoading || !isOnline}
+                            onClick={() => {
+                              if (isAiRestrictedDraft) {
+                                setConfirmRestrictedAi('distill');
+                              } else {
+                                void executeAiDistill();
+                              }
+                            }}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-45"
+                          >
+                            {distillLoading ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                            ) : (
+                              <Sparkles
+                                className="h-3.5 w-3.5 text-[var(--accent)]"
+                                strokeWidth={1.75}
+                              />
+                            )}
+                            <span>
+                              {distillLoading ? 'Destilando...' : 'Destilar com IA'}
+                            </span>
+                          </button>
                         )}
-                        <span>
-                          {aiLoading
-                            ? 'Consultando IA...'
-                            : 'Sugerir classificação com IA'}
-                        </span>
-                      </button>
+                      </>
                     )}
                   </div>
 
@@ -659,6 +815,135 @@ export function RecordDetailDrawer() {
                         <span>{aiError}</span>
                       </div>
                     ))}
+
+                  {distillError &&
+                    (distillMissingKey ? (
+                      <MissingGeminiKeyNotice
+                        message={distillError}
+                        onConfigure={openAiSettings}
+                        compact
+                      />
+                    ) : (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--status-alert-soft)] px-3.5 py-2.5 text-xs text-[var(--foreground)]"
+                      >
+                        <AlertCircle
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-alert)]"
+                          strokeWidth={1.75}
+                        />
+                        <span>{distillError}</span>
+                      </div>
+                    ))}
+
+                  {distillResult && (
+                    <div className="space-y-3 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-4 py-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[var(--foreground)]">
+                          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+                          <span>Destilação da nota</span>
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {distillResult.keyPoints.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleAppendDistillationSummary}
+                              className="font-medium text-[var(--accent)] hover:underline"
+                            >
+                              Inserir resumo na nota
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDistillResult(null)}
+                            className="text-[var(--muted)] hover:text-[var(--foreground)]"
+                          >
+                            Fechar
+                          </button>
+                        </div>
+                      </div>
+
+                      {distillResult.keyPoints.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="font-medium text-[var(--muted)]">Tópicos-chave</p>
+                          <ul className="space-y-1.5 pl-4 text-[var(--foreground)] list-disc">
+                            {distillResult.keyPoints.map((pt, idx) => (
+                              <li key={idx} className="leading-relaxed">
+                                {pt}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {distillResult.suggestedTasks.length > 0 && (
+                        <div className="space-y-2 border-t border-[var(--border)] pt-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-medium text-[var(--muted)]">
+                              Tarefas sugeridas ({distillResult.suggestedTasks.length})
+                            </p>
+                            {distillResult.suggestedTasks.filter((_, i) => !createdTaskByIdx[i]).length >= 2 && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCreateAllDistilledTasks()}
+                                className="font-medium text-[var(--accent)] hover:underline"
+                              >
+                                Criar todas
+                              </button>
+                            )}
+                          </div>
+                          <ul className="divide-y divide-[var(--border)]">
+                            {distillResult.suggestedTasks.map((task, idx) => {
+                              const createdId = createdTaskByIdx[idx];
+                              return (
+                                <li
+                                  key={idx}
+                                  className="flex flex-col justify-between gap-2 py-2 sm:flex-row sm:items-center"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <p className="font-medium text-[var(--foreground)]">
+                                      {task.title}
+                                    </p>
+                                    {task.reason && (
+                                      <p className="mt-0.5 text-[var(--muted)]">{task.reason}</p>
+                                    )}
+                                  </div>
+                                  <div className="shrink-0">
+                                    {createdId ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setOpenRecordId(createdId)}
+                                        className="inline-flex min-h-[32px] items-center gap-1 font-medium text-[var(--status-ok)] hover:underline"
+                                      >
+                                        <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                                        <span>Criada · Abrir</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleCreateDistilledTask(
+                                            idx,
+                                            task.title,
+                                            task.reason
+                                          )
+                                        }
+                                        className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-medium text-[var(--foreground)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                                      >
+                                        <Plus className="h-3 w-3" strokeWidth={2} />
+                                        <CheckSquare className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
+                                        <span>Criar tarefa</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {aiSuggestion && (
                     <div className="space-y-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-4 py-3 text-xs">
@@ -727,15 +1012,30 @@ export function RecordDetailDrawer() {
                 </div>
 
                 <div>
-                  <label htmlFor="rec-content" className="mb-1.5 block text-xs text-[var(--muted)]">
-                    Conteúdo
-                  </label>
-                  <textarea
+                  <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                    <label htmlFor="rec-content" className="text-xs text-[var(--muted)]">
+                      Conteúdo
+                    </label>
+                    <span className="text-[11px] text-[var(--muted-soft)]">
+                      Digite @ ou [[ para vincular notas, tarefas ou projetos
+                    </span>
+                  </div>
+                  <MentionAutocompleteField
                     id="rec-content"
                     rows={6}
                     value={content}
-                    onChange={(e) => setContent(e.target.value)}
-                    placeholder="Detalhes, contexto, citações, argumentos ou próximos passos..."
+                    onChangeValue={setContent}
+                    records={records}
+                    projects={projects}
+                    excludeRecordId={record.id}
+                    onSelectMention={(item) => {
+                      if (item.kind !== 'project' && !record.linkedRecordIds.includes(item.id)) {
+                        void toggleRecordLink(record.id, item.id);
+                      } else if (item.kind === 'project' && !projectId) {
+                        setProjectId(item.id);
+                      }
+                    }}
+                    placeholder="Detalhes, contexto, citações, argumentos ou use @ / [[ para conectar ideias..."
                     className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-3 text-[15px] leading-relaxed text-[var(--foreground)]"
                   />
                 </div>
@@ -1058,6 +1358,15 @@ export function RecordDetailDrawer() {
                     {saveError}
                   </p>
                 )}
+
+                <CitedInSection
+                  citations={backlinks}
+                  onOpenRecord={(id) => setOpenRecordId(id)}
+                  onOpenProject={(id) => {
+                    setOpenRecordId(null);
+                    openProjectWorkspace(id);
+                  }}
+                />
               </div>
             )}
 
@@ -1375,14 +1684,27 @@ export function RecordDetailDrawer() {
         }}
       />
       <ConfirmDialog
-        open={confirmRestrictedAi}
-        title="Enviar registro Restrito para sugestão da IA?"
-        description={`"${title || record.title}" está marcado como Restrito. Confirma enviar título e conteúdo à API do Gemini apenas para sugerir classificação? Os campos só serão salvos quando você clicar em Salvar.`}
-        confirmLabel="Confirmar e sugerir"
-        onCancel={() => setConfirmRestrictedAi(false)}
+        open={confirmRestrictedAi !== null}
+        title={
+          confirmRestrictedAi === 'distill'
+            ? 'Enviar registro Restrito para destilação com IA?'
+            : 'Enviar registro Restrito para sugestão da IA?'
+        }
+        description={
+          confirmRestrictedAi === 'distill'
+            ? `"${title || record.title}" está marcado como Restrito. Confirma enviar título e conteúdo à API do Gemini para extrair os tópicos-chave e sugerir tarefas?`
+            : `"${title || record.title}" está marcado como Restrito. Confirma enviar título e conteúdo à API do Gemini apenas para sugerir classificação? Os campos só serão salvos quando você clicar em Salvar.`
+        }
+        confirmLabel={confirmRestrictedAi === 'distill' ? 'Confirmar e destilar' : 'Confirmar e sugerir'}
+        onCancel={() => setConfirmRestrictedAi(null)}
         onConfirm={() => {
-          setConfirmRestrictedAi(false);
-          void executeAiSuggest();
+          const action = confirmRestrictedAi;
+          setConfirmRestrictedAi(null);
+          if (action === 'distill') {
+            void executeAiDistill();
+          } else if (action === 'classify') {
+            void executeAiSuggest();
+          }
         }}
       />
     </>

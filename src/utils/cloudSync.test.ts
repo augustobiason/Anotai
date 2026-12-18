@@ -265,6 +265,7 @@ test('normalizeDashboardConfig resolves colSpan defaults, splits entrada_projeto
       { id: 'hoje', colSpan: 2, visible: true, maxItems: undefined },
       { id: 'financas', colSpan: 1, visible: true, maxItems: undefined },
       { id: 'alertas', colSpan: 1, visible: true, maxItems: undefined },
+      { id: 'lembrar', colSpan: 1, visible: true, maxItems: undefined },
       { id: 'entrada', colSpan: 1, visible: true, maxItems: undefined },
       { id: 'projetos_destaque', colSpan: 1, visible: true, maxItems: 4 },
       { id: 'objetivos', colSpan: 1, visible: true, maxItems: undefined },

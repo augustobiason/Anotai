@@ -107,6 +107,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     allTransactions,
     configs,
     partnerLink,
+    addBill,
     addTransactions,
     addTransactionsBatch,
     shareTransactionWithPartner,
@@ -145,6 +146,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   const [manualMod, setManualMod] = useState<Modality>('');
   const [manualKind, setManualKind] = useState<'' | 'fixa' | 'variavel'>('');
   const [manualSharePartner, setManualSharePartner] = useState(false);
+  const [manualAsBill, setManualAsBill] = useState(false);
   const [manualCatTouched, setManualCatTouched] = useState(false);
   const [manualCatSource, setManualCatSource] = useState<'' | 'rule' | 'ai'>('');
   const [manualAiLoading, setManualAiLoading] = useState(false);
@@ -236,6 +238,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
   const handleManualTypeChange = (nextType: 'despesa' | 'receita') => {
     setManualType(nextType);
+    if (nextType === 'receita') {
+      setManualAsBill(false);
+    }
     const list = nextType === 'despesa' ? configs.categorias.out : configs.categorias.inn;
     if (list.length > 0 && !list.includes(manualCat) && !configs.categorias.neu.includes(manualCat)) {
       setManualCat(list[0]);
@@ -372,6 +377,30 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
     setManualSaving(true);
     try {
+      if (manualType === 'despesa' && manualAsBill) {
+        const shareCouple = Boolean(manualSharePartner && (coupleId || partnerLink));
+        await addBill({
+          description: cleanDesc.slice(0, 140),
+          amount: Math.round(Math.abs(parsedAmount) * 100) / 100,
+          dueDate: cleanDate,
+          isShared: shareCouple,
+          cat: chosenCat,
+          bank: cleanBank === 'Outro' ? '' : cleanBank,
+          mod: manualMod,
+        });
+        showToast('Conta a pagar adicionada ao radar.');
+        if (keepOpen) {
+          setManualAmount('');
+          setManualDesc('');
+          setManualSharePartner(false);
+          setManualCatTouched(false);
+          setManualCatSource('');
+        } else {
+          onClose();
+        }
+        return;
+      }
+
       const row: Transaction = migrateRow(
         {
           id: 0,
@@ -1053,7 +1082,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 </label>
 
                 <label className="text-xs font-medium text-[var(--muted)]">
-                  Data
+                  {manualAsBill ? 'Vencimento' : 'Data'}
                   <input
                     type="date"
                     required
@@ -1192,8 +1221,22 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 </label>
               </div>
 
-              {partnerLink && (
-                <label className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2.5 text-xs font-medium text-[var(--foreground)]">
+              {manualType === 'despesa' && (
+                <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)]">
+                  <input
+                    type="checkbox"
+                    checked={manualAsBill}
+                    disabled={manualSaving}
+                    onChange={(e) => setManualAsBill(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--accent)]"
+                  />
+                  <Calendar size={14} className="shrink-0 text-[var(--accent)]" />
+                  <span>Salvar como Conta a Pagar (pendente — aparece no radar até ser paga)</span>
+                </label>
+              )}
+
+              {(partnerLink || (manualAsBill && coupleId)) && (
+                <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)]">
                   <input
                     type="checkbox"
                     checked={manualSharePartner}
@@ -1202,7 +1245,11 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     className="h-4 w-4 accent-[var(--accent)]"
                   />
                   <Users size={14} className="shrink-0 text-[var(--accent)]" />
-                  <span>Compartilhar 50/50 como Casal ({partnerLink.partnerName})</span>
+                  <span>
+                    {manualAsBill
+                      ? `Conta compartilhada com o casal${partnerLink ? ` (${partnerLink.partnerName})` : ''}`
+                      : `Compartilhar 50/50 como Casal (${partnerLink?.partnerName || 'Parceiro'})`}
+                  </span>
                 </label>
               )}
 
@@ -1227,7 +1274,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                   className="btn btn-primary min-h-[44px]"
                 >
                   {manualSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                  <span>Incluir lançamento</span>
+                  <span>{manualAsBill ? 'Adicionar conta a pagar' : 'Incluir lançamento'}</span>
                 </button>
               </div>
             </form>

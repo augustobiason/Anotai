@@ -20,12 +20,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { CitedInSection } from '../CitedInSection';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { MentionAutocompleteField } from '../MentionAutocompleteField';
 import { TemporalProximityBadge } from '../TemporalProximityBadge';
 import { scrollToTop } from '../../utils/scrollReset';
 import { useAnotai } from '../../context/AnotaiContext';
 import type {
   EpistemicType,
+  KnowledgeRecord,
   ObjectiveHorizon,
   Project,
   ProjectMode,
@@ -51,6 +54,7 @@ import {
 } from '../../utils/domain';
 import { formatShortDate, toYmd } from '../../utils/format';
 import { sanitizeExternalUrl } from '../../utils/googleWorkspace';
+import { computeBacklinksForProject, extractMentionedRecordIds } from '../../utils/mentions';
 import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 
 export function ProjectsView() {
@@ -156,6 +160,14 @@ export function ProjectsView() {
     [confirmDeleteId, projects]
   );
 
+  const selectedProjectBacklinks = useMemo(
+    () =>
+      selectedProject
+        ? computeBacklinksForProject(selectedProject, records, projects)
+        : [],
+    [selectedProject, records, projects]
+  );
+
   const openWorkspace = (id: string) => {
     setActiveFront('todas');
     setEpistemicFilter('todos');
@@ -256,6 +268,7 @@ export function ProjectsView() {
       areaIds: proj.areaIds.slice(0, 1),
       frontName: taskFront || null,
       scheduledDate: taskDate || null,
+      linkedRecordIds: extractMentionedRecordIds(clean, records),
       isFlexible: true,
     });
     setTaskTitle('');
@@ -389,10 +402,16 @@ export function ProjectsView() {
                 {areaNames ? ` · ${areaNames}` : ''}
                 {selectedProject.targetDate ? (
                   <>
-                    {' · Meta '}
-                    <span className="font-mono-tabular tabular-nums">
-                      {formatShortDate(selectedProject.targetDate)}
-                    </span>
+                    {' · Meta: '}
+                    <TemporalProximityBadge
+                      targetYmd={selectedProject.targetDate}
+                      todayYmd={todayYmd}
+                      mutedOnly={
+                        selectedProject.status === 'concluido' ||
+                        selectedProject.status === 'arquivado'
+                      }
+                      className="inline-flex align-middle"
+                    />
                   </>
                 ) : (
                   ''
@@ -743,14 +762,17 @@ export function ProjectsView() {
                 <label htmlFor="proj-task-title" className="mb-1 block text-[11px] text-[var(--muted)]">
                   Adicionar tarefa rápida
                 </label>
-                <input
+                <MentionAutocompleteField
                   id="proj-task-title"
-                  type="text"
+                  multiline={false}
                   value={taskTitle}
-                  onChange={(e) => {
-                    setTaskTitle(e.target.value);
+                  onChangeValue={(nextVal) => {
+                    setTaskTitle(nextVal);
                     if (taskError) setTaskError('');
                   }}
+                  records={records}
+                  projects={projects}
+                  excludeProjectId={selectedProject.id}
                   placeholder="Ex.: Publicar versão revisada"
                   className="min-h-[40px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-sm"
                 />
@@ -1207,9 +1229,23 @@ export function ProjectsView() {
           )}
         </section>
 
+        {selectedProjectBacklinks.length > 0 && (
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+            <CitedInSection
+              citations={selectedProjectBacklinks}
+              onOpenRecord={setOpenRecordId}
+              onOpenProject={openWorkspace}
+              className="border-t-0 pt-0"
+            />
+          </div>
+        )}
+
         {formOpen && (
           <ProjectFormModal
             editing={Boolean(editingProj)}
+            editingProjectId={editingProj?.id ?? null}
+            records={records}
+            projects={projects}
             activeAreas={activeAreas}
             name={name}
             purpose={purpose}
@@ -1412,19 +1448,23 @@ export function ProjectsView() {
                           onClick={() => openWorkspace(proj.id)}
                           className="group min-w-0 flex-1 text-left"
                         >
-                          <p className="text-xs text-[var(--muted)]">
-                            {OBJECTIVE_HORIZON_LABELS[projHorizon]} · {PROJECT_STATUS_LABELS[proj.status]}
-                            {proj.targetDate ? (
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[var(--muted)]">
+                            <span>
+                              {OBJECTIVE_HORIZON_LABELS[projHorizon]} ·{' '}
+                              {PROJECT_STATUS_LABELS[proj.status]}
+                            </span>
+                            {proj.targetDate && (
                               <>
-                                {' · Meta '}
-                                <span className="font-mono-tabular">
-                                  {formatShortDate(proj.targetDate)}
-                                </span>
+                                <span>· Meta:</span>
+                                <TemporalProximityBadge
+                                  targetYmd={proj.targetDate}
+                                  mutedOnly={
+                                    proj.status === 'concluido' || proj.status === 'arquivado'
+                                  }
+                                />
                               </>
-                            ) : (
-                              ''
                             )}
-                          </p>
+                          </div>
                           <h2 className="mt-1 font-display text-xl font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
                             {proj.name}
                           </h2>
@@ -1541,6 +1581,9 @@ export function ProjectsView() {
       {formOpen && (
         <ProjectFormModal
           editing={Boolean(editingProj)}
+          editingProjectId={editingProj?.id ?? null}
+          records={records}
+          projects={projects}
           activeAreas={activeAreas}
           name={name}
           purpose={purpose}
@@ -1603,6 +1646,9 @@ export function ProjectsView() {
 
 interface ProjectFormModalProps {
   editing: boolean;
+  editingProjectId: string | null;
+  records: KnowledgeRecord[];
+  projects: Project[];
   activeAreas: Array<{ id: string; name: string }>;
   name: string;
   purpose: string;
@@ -1637,6 +1683,9 @@ interface ProjectFormModalProps {
 
 function ProjectFormModal({
   editing,
+  editingProjectId,
+  records,
+  projects,
   activeAreas,
   name,
   purpose,
@@ -1719,12 +1768,16 @@ function ProjectFormModal({
             <label htmlFor="proj-purpose" className="mb-1 block text-xs text-[var(--muted)]">
               Finalidade / Propósito
             </label>
-            <textarea
+            <MentionAutocompleteField
               id="proj-purpose"
+              multiline
               rows={2}
               value={purpose}
-              onChange={(e) => onPurposeChange(e.target.value)}
-              placeholder="Por que este projeto existe e o que busca alcançar?"
+              onChangeValue={onPurposeChange}
+              records={records}
+              projects={projects}
+              excludeProjectId={editingProjectId}
+              placeholder="Por que este projeto existe e o que busca alcançar? (use @ ou [[ para vincular)"
               className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
             />
           </div>

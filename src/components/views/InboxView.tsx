@@ -11,6 +11,7 @@ import {
   FileAudio,
   ImagePlus,
   Inbox,
+  Layers,
   Link2,
   Loader2,
   Lock,
@@ -56,9 +57,13 @@ import {
   validateCaptureInput,
 } from '../../utils/domain';
 import { createId, formatBytes, formatDateTime, shiftYmd, toYmd } from '../../utils/format';
+import { getPendingInboxQueue } from '../../utils/focusTriage';
 import { SANDBOX_TEST_UID } from '../../utils/rbac';
+import { extractMentionedRecordIds } from '../../utils/mentions';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { MentionAutocompleteField } from '../MentionAutocompleteField';
 import { MissingGeminiKeyNotice } from '../MissingGeminiKeyNotice';
+import { RapidTriageModal } from '../RapidTriageModal';
 import { TagInputWithSuggestions } from '../TagInputWithSuggestions';
 
 const MAX_ATTACHMENT_BYTES = 4_000_000;
@@ -199,6 +204,7 @@ export function InboxView() {
   const [aiMissingKeyIds, setAiMissingKeyIds] = useState<Record<string, boolean>>({});
   const [restrictedConfirmItem, setRestrictedConfirmItem] = useState<KnowledgeRecord | null>(null);
   const [deleteConfirmItem, setDeleteConfirmItem] = useState<KnowledgeRecord | null>(null);
+  const [rapidTriageOpen, setRapidTriageOpen] = useState(false);
 
   useEffect(() => {
     if (geminiKey.configured) {
@@ -217,6 +223,11 @@ export function InboxView() {
   const liveSuggestion = useMemo(
     () => matchAutoRules(`${title} ${content} ${sourceLabel}`, rules)[0] ?? null,
     [title, content, sourceLabel, rules]
+  );
+
+  const pendingInboxCount = useMemo(
+    () => getPendingInboxQueue(records).length,
+    [records]
   );
 
   const inboxItems = useMemo(() => {
@@ -510,6 +521,7 @@ export function InboxView() {
       scheduledTime: finalTime,
       startDate: finalStartDate,
       endDate: finalEndDate,
+      linkedRecordIds: extractMentionedRecordIds(`${title}\n${content}`, records),
       tags: mergedTags,
     });
 
@@ -693,29 +705,41 @@ export function InboxView() {
             classificação obrigatória e faça a triagem quando tiver calma.
           </p>
         </div>
-        <div className="inline-flex self-start rounded-lg bg-[var(--surface-subtle)] p-1">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={() => setFilterMode('pendentes')}
-            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              filterMode === 'pendentes'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-            }`}
+            disabled={pendingInboxCount === 0}
+            onClick={() => setRapidTriageOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
           >
-            Pendentes
+            <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+            <span>Triagem rápida</span>
+            <span className="font-mono-tabular tabular-nums">({pendingInboxCount})</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('arquivadas')}
-            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              filterMode === 'arquivadas'
-                ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-            }`}
-          >
-            Arquivadas
-          </button>
+          <div className="inline-flex rounded-lg bg-[var(--surface-subtle)] p-1">
+            <button
+              type="button"
+              onClick={() => setFilterMode('pendentes')}
+              className={`min-h-[38px] whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                filterMode === 'pendentes'
+                  ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                  : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              Pendentes
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('arquivadas')}
+              className={`min-h-[38px] whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                filterMode === 'arquivadas'
+                  ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                  : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              Arquivadas
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1039,14 +1063,17 @@ export function InboxView() {
               <label htmlFor="inbox-content" className="sr-only">
                 Conteúdo da captura
               </label>
-              <textarea
+              <MentionAutocompleteField
                 id="inbox-content"
+                multiline
                 rows={mode === 'tarefa' ? 2 : 3}
                 value={content}
-                onChange={(e) => {
-                  setContent(e.target.value);
+                onChangeValue={(nextVal) => {
+                  setContent(nextVal);
                   if (errors.title) setErrors((p) => ({ ...p, title: undefined }));
                 }}
+                records={records}
+                projects={projects}
                 onPaste={handlePaste}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -1056,8 +1083,8 @@ export function InboxView() {
                 }}
                 placeholder={
                   mode === 'tarefa'
-                    ? 'Observações ou detalhes da tarefa (opcional — cole imagem ou áudio com Ctrl+V)...'
-                    : 'Escreva livremente, grave áudio ou cole um link, texto ou imagem...'
+                    ? 'Observações ou detalhes da tarefa (opcional — use @ ou [[ para vincular)...'
+                    : 'Escreva livremente, use @ ou [[ para vincular ideias, ou cole um link...'
                 }
                 className="w-full resize-y bg-transparent text-base leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none sm:text-[15px]"
               />
@@ -1787,6 +1814,11 @@ export function InboxView() {
           setDeleteConfirmItem(null);
           if (target) void deleteRecord(target.id);
         }}
+      />
+
+      <RapidTriageModal
+        open={rapidTriageOpen}
+        onClose={() => setRapidTriageOpen(false)}
       />
     </div>
   );

@@ -169,6 +169,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFinanceBill(data, scopeId, billId, expectShared) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'coupleId', 'isShared', 'description', 'amount', 'dueDate',
+          'cat', 'bank', 'mod', 'status', 'paidAt', 'paidByUid',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'coupleId', 'isShared', 'description', 'amount', 'dueDate',
+          'cat', 'bank', 'mod', 'status', 'paidAt', 'paidByUid',
+          'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == billId
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.coupleId is string && data.coupleId.size() <= 128
+        && (expectShared ? data.coupleId == scopeId : (data.coupleId == '' && data.ownerUid == scopeId))
+        && data.isShared is bool && data.isShared == expectShared
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000000
+        && data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.cat is string && data.cat.size() <= 80
+        && data.bank is string && data.bank.size() <= 80
+        && data.mod in ['', 'Crédito', 'Débito', 'Dinheiro', 'Pix', 'Benefício']
+        && data.status in ['pendente', 'pago']
+        && data.paidAt is string && data.paidAt.size() <= 40
+        && data.paidByUid is string && data.paidByUid.size() <= 128
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserPrivateInfo(data, userId) {
       return data.keys().hasAll(['ownerUid', 'email', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerUid', 'email', 'createdAt', 'updatedAt'])
@@ -1529,6 +1562,35 @@ service cloud.firestore {
         allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && parentUserOwned(userId);
       }
 
+      // Financeiro Module: Personal Payable Bills (strictly owner-only)
+      match /financeiro/payables/bills/{billId} {
+        allow get: if isOwner(userId) && isValidId(billId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(billId)
+          && isValidFinanceBill(incoming(), userId, billId, false)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserOwned(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(billId)
+          && isValidFinanceBill(incoming(), userId, billId, false)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().clientCreatedAt == existing().clientCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'description', 'amount', 'dueDate', 'cat', 'bank', 'mod',
+            'status', 'paidAt', 'paidByUid', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && parentUserOwned(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(billId) && parentUserOwned(userId);
+      }
+
       // External Google Workspace Metadata References
       match /externalRefs/{refId} {
         allow get: if isOwner(userId) && isValidId(refId);
@@ -2119,6 +2181,37 @@ service cloud.firestore {
             'days', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(weekKey) && isCoupleMember(coupleId);
+      }
+
+      // Couple-Shared Payable Bills (synchronized between space members)
+      match /bills/{billId} {
+        allow get: if isValidId(coupleId) && isValidId(billId) && isCoupleMember(coupleId);
+        allow list: if isValidId(coupleId) && isCoupleMember(coupleId);
+        allow create: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(billId)
+          && isCoupleMember(coupleId)
+          && isValidFinanceBill(incoming(), coupleId, billId, true)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(coupleId)
+          && isValidId(billId)
+          && isCoupleMember(coupleId)
+          && isValidFinanceBill(incoming(), coupleId, billId, true)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().coupleId == existing().coupleId
+          && incoming().isShared == existing().isShared
+          && incoming().clientCreatedAt == existing().clientCreatedAt
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'description', 'amount', 'dueDate', 'cat', 'bank', 'mod',
+            'status', 'paidAt', 'paidByUid', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(coupleId) && isValidId(billId) && isCoupleMember(coupleId);
       }
     }
   }

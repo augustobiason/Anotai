@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowDown,
   ArrowRight,
   ArrowUp,
   Bell,
   CalendarCheck2,
+  CalendarClock,
   Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -16,24 +19,32 @@ import {
   FolderKanban,
   ImagePlus,
   Inbox,
+  Lightbulb,
   Link2,
+  Loader2,
   Mic,
   Paperclip,
   Plus,
   RectangleHorizontal,
+  RefreshCw,
   RotateCcw,
   Send,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Star,
   Tag,
+  Target,
+  User,
+  Users,
   Wallet,
   X,
-  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
+import { useFinanceBills } from '../../hooks/useFinanceBills';
 import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
+import { SANDBOX_TEST_UID } from '../../utils/rbac';
 import type {
   DashboardBlockConfig,
   DashboardBlockMaxItems,
@@ -81,7 +92,16 @@ import {
   getWeekdayShort,
   toYmd,
 } from '../../utils/format';
+import { FocusNowOverlay } from '../FocusNowOverlay';
+import { MentionAutocompleteField } from '../MentionAutocompleteField';
+import { RapidTriageModal } from '../RapidTriageModal';
 import { TemporalProximityBadge } from '../TemporalProximityBadge';
+import { extractMentionedRecordIds } from '../../utils/mentions';
+import {
+  drawAnotherResurfaceRecord,
+  markResurfaceAction,
+  resolveDailyResurfaceState,
+} from '../../utils/resurfacing';
 import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 import {
   buildDaySummaryIndex,
@@ -148,6 +168,7 @@ export function HomeView() {
     setActiveConflictId,
     createRecord,
     updateRecord,
+    archiveRecord,
     toggleHabitLog,
     toggleDashboardBlock,
     toggleDashboardBlockColSpan,
@@ -166,7 +187,7 @@ export function HomeView() {
     notify,
     openAiSettings,
   } = useAnotai();
-  const { isAdmin, user } = useAuth();
+  const { isAdmin, isTestMode, user, userProfile } = useAuth();
   const geminiKey = useGeminiKeyStatus(user?.uid);
   const aiBannerDismissKey = user?.uid ? `anotai_dismiss_ai_banner_v1_${user.uid}` : 'anotai_dismiss_ai_banner_v1';
   const [aiBannerDismissed, setAiBannerDismissed] = useState<boolean>(() => {
@@ -190,6 +211,12 @@ export function HomeView() {
       maximumFractionDigits: 0,
     }).format(val);
 
+  const fmtBrlFull = (val: number) =>
+    new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+    }).format(val);
+
   const financeToneClass = (status: FinanceQualitativeStatus) => {
     if (status === 'folga') return 'text-[var(--status-ok)]';
     if (status === 'atencao') return 'text-[var(--status-alert)]';
@@ -197,6 +224,18 @@ export function HomeView() {
   };
 
   const todayYmd = useMemo(() => toYmd(), []);
+  const billsUid = user?.uid || (isTestMode ? SANDBOX_TEST_UID : '');
+  const { urgentBills, markBillAsPaid } = useFinanceBills({
+    uid: billsUid,
+    isTestMode,
+    knownCoupleId: userProfile?.coupleId || null,
+    todayYmd,
+  });
+  const urgentBillsTotal = useMemo(
+    () => urgentBills.reduce((acc, item) => acc + item.bill.amount, 0),
+    [urgentBills]
+  );
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [quickText, setQuickText] = useState('');
   const [quickUrl, setQuickUrl] = useState('');
   const [showQuickLink, setShowQuickLink] = useState(false);
@@ -210,6 +249,10 @@ export function HomeView() {
   const [editingProjectsCard, setEditingProjectsCard] = useState(false);
   const [weekAnchorYmd, setWeekAnchorYmd] = useState<string>(todayYmd);
   const [selectedCalendarYmd, setSelectedCalendarYmd] = useState<string>(todayYmd);
+  const [resurfaceTick, setResurfaceTick] = useState(0);
+  const [resurfaceBusy, setResurfaceBusy] = useState(false);
+  const [focusModeOpen, setFocusModeOpen] = useState(false);
+  const [rapidTriageOpen, setRapidTriageOpen] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -416,6 +459,15 @@ export function HomeView() {
   const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a])), [areas]);
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
+  const dailyResurface = useMemo(() => {
+    void resurfaceTick;
+    return resolveDailyResurfaceState({
+      records,
+      todayYmd,
+      uid: user?.uid,
+    });
+  }, [records, todayYmd, user?.uid, resurfaceTick]);
+
   const appendLocalFile = (file: File) => {
     setQuickError('');
     if (file.size > MAX_CAPTURE_ATTACHMENT_BYTES) {
@@ -575,6 +627,7 @@ export function HomeView() {
       frontName: applyRule && liveRule?.frontName ? liveRule.frontName : null,
       epistemicType:
         applyRule && liveRule?.epistemicType ? liveRule.epistemicType : 'nao_definido',
+      linkedRecordIds: extractMentionedRecordIds(quickText, records),
       tags:
         applyRule && liveRule
           ? liveRule.tags.map((label) => ({ label, dimension: 'assunto' }))
@@ -612,17 +665,20 @@ export function HomeView() {
             >
               Captura direta para a Entrada
             </label>
-            <textarea
+            <MentionAutocompleteField
               id="home-quick-capture"
+              multiline
               rows={2}
               value={quickText}
-              onChange={(e) => {
-                setQuickText(e.target.value);
+              onChangeValue={(nextVal) => {
+                setQuickText(nextVal);
                 if (quickError) setQuickError('');
-                if (ignoredDetectedUrl && !e.target.value.includes(ignoredDetectedUrl)) {
+                if (ignoredDetectedUrl && !nextVal.includes(ignoredDetectedUrl)) {
                   setIgnoredDetectedUrl('');
                 }
               }}
+              records={records}
+              projects={projects}
               onPaste={handleQuickPaste}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -630,7 +686,7 @@ export function HomeView() {
                   void handleQuickSubmit(undefined, false);
                 }
               }}
-              placeholder="Escreva uma pauta, ideia, lembrete, cole um link ou imagem..."
+              placeholder="Escreva uma pauta, ideia, lembrete, use @ ou [[ para vincular..."
               className="min-h-[68px] w-full resize-y bg-transparent text-[15px] leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none"
             />
 
@@ -1667,6 +1723,223 @@ export function HomeView() {
         );
       }
 
+      case 'lembrar': {
+        const { state: resurfaceState, record: resurfaceRec, eligibleCount } = dailyResurface;
+        const resurfaceProject = resurfaceRec?.projectId
+          ? projectById.get(resurfaceRec.projectId)
+          : null;
+        const resurfaceAction = resurfaceState.action;
+
+        const handleKeepActive = () => {
+          if (!resurfaceRec || resurfaceBusy) return;
+          markResurfaceAction({
+            uid: user?.uid,
+            todayYmd,
+            recordId: resurfaceRec.id,
+            action: 'kept',
+          });
+          setResurfaceTick((t) => t + 1);
+          notify('Nota mantida ativa. Próximo resgate em breve.', 'ok');
+        };
+
+        const handleConvertToTask = async () => {
+          if (!resurfaceRec || resurfaceBusy) return;
+          setResurfaceBusy(true);
+          try {
+            const created = await createRecord({
+              recordType: 'tarefa',
+              title: resurfaceRec.title,
+              content: resurfaceRec.content,
+              areaIds: resurfaceRec.areaIds,
+              projectId: resurfaceRec.projectId,
+              frontName: resurfaceRec.frontName,
+              scheduledDate: todayYmd,
+              isFlexible: true,
+              linkedRecordIds: [resurfaceRec.id],
+            });
+            markResurfaceAction({
+              uid: user?.uid,
+              todayYmd,
+              recordId: resurfaceRec.id,
+              action: 'task',
+            });
+            setResurfaceTick((t) => t + 1);
+            notify('Tarefa criada para hoje a partir da nota.', 'ok', {
+              actionLabel: 'Abrir tarefa',
+              onClick: () => setOpenRecordId(created.id),
+            });
+          } finally {
+            setResurfaceBusy(false);
+          }
+        };
+
+        const handleArchiveResurfaced = async () => {
+          if (!resurfaceRec || resurfaceBusy) return;
+          setResurfaceBusy(true);
+          try {
+            await archiveRecord(resurfaceRec.id, true);
+            markResurfaceAction({
+              uid: user?.uid,
+              todayYmd,
+              recordId: resurfaceRec.id,
+              action: 'archived',
+            });
+            setResurfaceTick((t) => t + 1);
+            notify('Nota arquivada.', 'ok');
+          } finally {
+            setResurfaceBusy(false);
+          }
+        };
+
+        const handleDrawAnother = () => {
+          if (resurfaceBusy || eligibleCount <= 1) return;
+          drawAnotherResurfaceRecord({
+            records,
+            todayYmd,
+            uid: user?.uid,
+            currentRecordId: resurfaceRec?.id ?? null,
+          });
+          setResurfaceTick((t) => t + 1);
+        };
+
+        return (
+          <section
+            key={id}
+            aria-label="Lembrar disso"
+            className={`${spanClass} flex h-full flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+                <div className="flex items-center gap-2">
+                  <Lightbulb
+                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <h2 className="font-display text-xl font-semibold">Lembrar disso</h2>
+                </div>
+                <div className="flex items-center gap-2">
+                  {eligibleCount > 1 && resurfaceAction === null && (
+                    <button
+                      type="button"
+                      onClick={handleDrawAnother}
+                      title="Sortear outra nota antiga"
+                      aria-label="Sortear outra nota antiga"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveModule('biblioteca')}
+                    className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
+                  >
+                    Biblioteca
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {resurfaceAction !== null ? (
+                <div className="py-6">
+                  <div className="flex items-start gap-2.5">
+                    <Check
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-ok)]"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-[var(--foreground)]">
+                        {resurfaceAction === 'kept'
+                          ? 'Nota mantida ativa.'
+                          : resurfaceAction === 'task'
+                            ? 'Transformada em tarefa para hoje.'
+                            : 'Nota arquivada.'}
+                      </p>
+                      {resurfaceRec && (
+                        <button
+                          type="button"
+                          onClick={() => setOpenRecordId(resurfaceRec.id)}
+                          className="mt-1 block truncate text-left text-xs text-[var(--muted)] hover:text-[var(--accent)] hover:underline"
+                        >
+                          {resurfaceRec.title}
+                        </button>
+                      )}
+                      <p className="mt-2 text-xs text-[var(--muted-soft)]">
+                        Próximo resgate diário disponível amanhã.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : !resurfaceRec ? (
+                <p className="py-6 text-sm leading-relaxed text-[var(--muted)]">
+                  Notas e ideias não arquivadas com mais de 15 dias aparecerão aqui diariamente para
+                  você revisar, transformar em tarefa ou arquivar.
+                </p>
+              ) : (
+                <div className="pt-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setOpenRecordId(resurfaceRec.id)}
+                    className="group block w-full text-left"
+                  >
+                    <h3 className="font-display text-lg font-semibold leading-snug text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                      {resurfaceRec.title}
+                    </h3>
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      {RECORD_TYPE_LABELS[resurfaceRec.recordType]}
+                      {' · salva em '}
+                      <span className="font-mono-tabular tabular-nums">
+                        {formatShortDate(resurfaceRec.createdAt)}
+                      </span>
+                      {resurfaceProject ? ` · ${resurfaceProject.name}` : ''}
+                    </p>
+                    {resurfaceRec.content && resurfaceRec.content !== resurfaceRec.title && (
+                      <p className="mt-2.5 line-clamp-3 text-sm leading-relaxed text-[var(--muted)]">
+                        {resurfaceRec.content}
+                      </p>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {resurfaceAction === null && resurfaceRec && (
+              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3">
+                <button
+                  type="button"
+                  disabled={resurfaceBusy}
+                  onClick={handleKeepActive}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" strokeWidth={1.75} />
+                  <span>Manter ativa</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={resurfaceBusy}
+                  onClick={() => void handleConvertToTask()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)] disabled:opacity-50"
+                >
+                  <CheckSquare className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>Transformar em tarefa</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={resurfaceBusy}
+                  onClick={() => void handleArchiveResurfaced()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-50"
+                >
+                  <Archive className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>Arquivar</span>
+                </button>
+              </div>
+            )}
+          </section>
+        );
+      }
+
       case 'entrada':
         return (
           <section
@@ -1938,11 +2211,14 @@ export function HomeView() {
                       onClick={() => openProjectWorkspace(proj.id)}
                       className="group rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)]"
                     >
-                      <div className="flex items-baseline justify-between gap-2 text-xs text-[var(--muted)]">
+                      <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
                         <span>{OBJECTIVE_HORIZON_LABELS[horizon]}</span>
-                        <span className="font-mono-tabular text-[var(--muted-soft)]">
-                          {proj.targetDate ? `Meta ${formatShortDate(proj.targetDate)}` : 'Contínuo'}
-                        </span>
+                        <TemporalProximityBadge
+                          targetYmd={proj.targetDate}
+                          todayYmd={todayYmd}
+                          emptyLabel="Contínuo"
+                          mutedOnly={proj.status === 'concluido' || proj.status === 'arquivado'}
+                        />
                       </div>
                       <p className="mt-1 flex items-center gap-1.5 font-display text-base font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
                         {proj.isFavorite && (
@@ -2110,77 +2386,221 @@ export function HomeView() {
 
   return (
     <div className="space-y-6">
-      {/* Compact Single-Line Editorial Greeting + Discreet Personalize button */}
-      <header className="flex items-baseline justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <h1 className="font-display text-xl font-semibold tracking-tight text-[var(--foreground)] sm:text-2xl">
-            Sua central pessoal
-          </h1>
-          <span aria-hidden="true" className="hidden text-xs text-[var(--border-strong)] sm:inline">
-            ·
-          </span>
-          <p className="text-xs text-[var(--muted)]">{formatTodayLong()}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setCustomizeOpen(true)}
-          aria-label="Personalizar painel Início"
-          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-xs text-[var(--muted-soft)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-          <span className="hidden sm:inline">Personalizar</span>
-        </button>
-      </header>
-
-      {showAiBanner && (
-        <div
-          role="region"
-          aria-label="Aviso de ativação da Inteligência Artificial"
-          onClick={() => openAiSettings()}
-          className="group relative flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface)] sm:p-4.5"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]">
-              <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+      {!focusModeOpen && (
+        <>
+          {/* Compact Single-Line Editorial Greeting + Quick Anti-Paralysis Actions */}
+          <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <h1 className="font-display text-xl font-semibold tracking-tight text-[var(--foreground)] sm:text-2xl">
+                Sua central pessoal
+              </h1>
+              <span aria-hidden="true" className="hidden text-xs text-[var(--border-strong)] sm:inline">
+                ·
+              </span>
+              <p className="text-xs text-[var(--muted)]">{formatTodayLong()}</p>
             </div>
-            <div className="min-w-0">
-              <p className="font-medium text-[var(--foreground)]">
-                Ative a IA gratuita para categorizar gastos, resumir ideias e organizar suas tarefas — Toque para configurar em 1 min
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {inboxItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setRapidTriageOpen(true)}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
+                >
+                  <Inbox
+                    className="h-3.5 w-3.5 text-[var(--accent)]"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span>Triagem rápida</span>
+                  <span className="font-mono-tabular text-[var(--muted)] tabular-nums">
+                    {inboxItems.length}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFocusModeOpen(true)}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                <Target className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
+                <span>Foco Agora</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomizeOpen(true)}
+                aria-label="Personalizar painel Início"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs text-[var(--muted-soft)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                <span className="hidden sm:inline">Personalizar</span>
+              </button>
             </div>
-          </div>
-          <button
-            type="button"
-            aria-label="Dispensar aviso"
-            onClick={(e) => {
-              e.stopPropagation();
-              setAiBannerDismissed(true);
-              try {
-                window.localStorage.setItem(aiBannerDismissKey, 'true');
-              } catch {}
-            }}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--foreground)] transition-colors"
-          >
-            <X className="h-4 w-4" strokeWidth={1.75} />
-          </button>
-        </div>
-      )}
+          </header>
 
-      {visibleBlocks.length === 0 ? (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center">
-          <p className="text-sm text-[var(--muted)]">Todos os blocos do painel estão ocultos.</p>
-          <button
-            type="button"
-            onClick={() => setCustomizeOpen(true)}
-            className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
-          >
-            Escolher blocos visíveis
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
-          {visibleBlocks.map((b) => renderBlock(b))}
-        </div>
+          {showAiBanner && (
+            <div
+              role="region"
+              aria-label="Aviso de ativação da Inteligência Artificial"
+              onClick={() => openAiSettings()}
+              className="group relative flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface)] sm:p-4.5"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]">
+                  <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-medium text-[var(--foreground)]">
+                    Ative a IA gratuita para categorizar gastos, resumir ideias e organizar suas tarefas — Toque para configurar em 1 min
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dispensar aviso"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAiBannerDismissed(true);
+                  try {
+                    window.localStorage.setItem(aiBannerDismissKey, 'true');
+                  } catch {}
+                }}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--foreground)] transition-colors"
+              >
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            </div>
+          )}
+
+          {isAdmin && urgentBills.length > 0 && (
+            <section
+              aria-label="Contas Próximas"
+              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <CalendarClock
+                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                    strokeWidth={1.85}
+                    aria-hidden="true"
+                  />
+                  <h2 className="font-display text-base font-semibold text-[var(--foreground)]">
+                    Contas Próximas
+                  </h2>
+                  <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
+                    · {urgentBills.length} {urgentBills.length === 1 ? 'pendente' : 'pendentes'} ·{' '}
+                    {fmtBrlFull(urgentBillsTotal)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('financeiro')}
+                  className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  <span>Abrir Financeiro</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <ul className="mt-1 divide-y divide-[var(--border)]">
+                {urgentBills.map(({ bill }) => {
+                  const busy = payingBillId === bill.id;
+                  return (
+                    <li
+                      key={bill.id}
+                      className="flex flex-col gap-2.5 py-3 first:pt-3 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-medium text-[var(--foreground)]">
+                            {bill.description}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                            {bill.isShared ? (
+                              <>
+                                <Users className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>Casal</span>
+                              </>
+                            ) : (
+                              <>
+                                <User className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>Pessoal</span>
+                              </>
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <TemporalProximityBadge
+                            targetYmd={bill.dueDate}
+                            todayYmd={todayYmd}
+                            billMode
+                          />
+                          {(bill.bank || bill.cat) && (
+                            <span className="truncate text-[11px] text-[var(--muted)]">
+                              {[bill.cat, bill.bank].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 sm:shrink-0 sm:justify-end">
+                        <span className="font-mono-tabular text-sm font-semibold text-[var(--foreground)] tabular-nums">
+                          {fmtBrlFull(bill.amount)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setPayingBillId(bill.id);
+                            void markBillAsPaid(bill)
+                              .then(() => {
+                                notify('Conta marcada como paga.', 'ok');
+                              })
+                              .catch((err) => {
+                                notify(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Não foi possível marcar a conta como paga.',
+                                  'alert'
+                                );
+                              })
+                              .finally(() => {
+                                setPayingBillId(null);
+                              });
+                          }}
+                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-50 [@media(hover:hover)]:hover:border-[var(--accent)] [@media(hover:hover)]:hover:text-[var(--accent)]"
+                        >
+                          {busy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                          )}
+                          <span>Marcar como Pago</span>
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {visibleBlocks.length === 0 ? (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center">
+              <p className="text-sm text-[var(--muted)]">Todos os blocos do painel estão ocultos.</p>
+              <button
+                type="button"
+                onClick={() => setCustomizeOpen(true)}
+                className="mt-3 text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                Escolher blocos visíveis
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
+              {visibleBlocks.map((b) => renderBlock(b))}
+            </div>
+          )}
+        </>
       )}
 
       {/* Dashboard customization dialog */}
@@ -2362,6 +2782,16 @@ export function HomeView() {
           </div>
         </div>
       )}
+
+      <RapidTriageModal
+        open={rapidTriageOpen}
+        onClose={() => setRapidTriageOpen(false)}
+      />
+
+      <FocusNowOverlay
+        open={focusModeOpen}
+        onExit={() => setFocusModeOpen(false)}
+      />
     </div>
   );
 }

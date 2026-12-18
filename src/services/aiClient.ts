@@ -1657,5 +1657,115 @@ export async function testGeminiApiKey(apiKeyRaw: string): Promise<{ valid: bool
   }
 }
 
+export interface AiDistilledTaskSuggestion {
+  title: string;
+  reason: string;
+}
+
+export interface AiDistillationResult {
+  keyPoints: string[];
+  suggestedTasks: AiDistilledTaskSuggestion[];
+}
+
+export async function requestAiDistillNote(payload: {
+  record: SanitizedAiRecord;
+  projectName?: string | null;
+}): Promise<AiDistillationResult> {
+  assertNoBlockedRecords([payload.record]);
+
+  const rawTitle = cleanStr(payload.record.title, 220);
+  const rawContent = cleanStr(payload.record.content, 6000);
+  const sourceLabel = cleanStr(payload.record.sourceLabel || '', 120);
+  const projectName = cleanStr(payload.projectName || '', 120);
+
+  if (!rawTitle && !rawContent) {
+    throw new Error('Adicione título ou conteúdo na nota antes de destilar com IA.');
+  }
+
+  if (await shouldUseServerProxy()) {
+    return postServerAi<AiDistillationResult>('/api/ai/distill', {
+      record: payload.record,
+      projectName: projectName || null,
+    });
+  }
+
+  const ai = getClientOrThrow();
+  ensureOnline();
+
+  try {
+    const response = await generateTextWithModelPriority(ai, {
+      contents: JSON.stringify({
+        titulo: rawTitle,
+        conteudo: rawContent,
+        fonte: sourceLabel,
+        projeto: projectName,
+      }),
+      config: {
+        systemInstruction:
+          'Você é um assistente de síntese do Anotaí (em português do Brasil, tom objetivo, claro e ZERO emojis). ' +
+          'Destile a nota/registro em até 3 tópicos-chave curtos e diretos que capturem a essência do texto, sem inventar informações. ' +
+          'Além disso, identifique eventuais próximas ações concretas presentes no conteúdo e sugira até 4 tarefas acionáveis (com título curto começando por verbo no infinitivo e motivo breve). ' +
+          'Se o texto for apenas conceitual ou de referência sem ações claras, retorne suggestedTasks como lista vazia [].',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            keyPoints: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'Até 3 tópicos-chave objetivos resumindo a nota, sem emojis',
+            },
+            suggestedTasks: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: {
+                    type: Type.STRING,
+                    description: 'Título curto e acionável da tarefa',
+                  },
+                  reason: {
+                    type: Type.STRING,
+                    description: 'Breve contexto ou por que surgiu dessa nota',
+                  },
+                },
+                required: ['title', 'reason'],
+              },
+              description: 'Lista opcional de até 4 tarefas acionáveis sugeridas a partir do texto',
+            },
+          },
+          required: ['keyPoints', 'suggestedTasks'],
+        },
+      },
+    });
+
+    const parsed = parseGeminiJson<{
+      keyPoints?: unknown[];
+      suggestedTasks?: unknown[];
+    }>(response.text);
+
+    const keyPoints = (Array.isArray(parsed.keyPoints) ? parsed.keyPoints : [])
+      .filter((x): x is string => typeof x === 'string')
+      .map((x) => cleanStr(x, 240))
+      .filter(Boolean)
+      .slice(0, 3);
+
+    const suggestedTasks = (Array.isArray(parsed.suggestedTasks) ? parsed.suggestedTasks : [])
+      .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+      .map((x) => ({
+        title: cleanStr(x.title, 160),
+        reason: cleanStr(x.reason, 220),
+      }))
+      .filter((x) => x.title.length > 0)
+      .slice(0, 4);
+
+    return { keyPoints, suggestedTasks };
+  } catch (err) {
+    throw mapGeminiClientError(err);
+  }
+}
+
+
 
 

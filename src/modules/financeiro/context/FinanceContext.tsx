@@ -13,9 +13,16 @@ import {
 } from '../../../utils/tips';
 import type { ParsedBackupPayload } from '../utils/exporters';
 import { localRepo } from '../../../db/indexedDb';
+import { useFinanceBills } from '../../../hooks/useFinanceBills';
+import {
+  resetSandboxBillsCache,
+  type UrgentBillItem,
+} from '../../../services/billsSync';
 import type {
   ConfigKey,
   ConfigStoreMap,
+  FinanceBill,
+  FinanceBillInput,
   FinanceInboxConfirmScope,
   FinanceInboxItem,
   FinanceUser,
@@ -107,8 +114,16 @@ interface FinanceContextValue {
     customPartnerVal?: number
   ) => Promise<void>;
 
-  // Data (Unified Single User Ledger & Private Financial Inbox)
+  // Data (Unified Single User Ledger, Private Financial Inbox & Payable Bills)
   allTransactions: Transaction[];
+  bills: FinanceBill[];
+  pendingBills: FinanceBill[];
+  paidBills: FinanceBill[];
+  urgentBills: UrgentBillItem[];
+  addBill: (input: FinanceBillInput) => Promise<FinanceBill>;
+  markBillAsPaid: (bill: FinanceBill) => Promise<FinanceBill>;
+  reopenBill: (bill: FinanceBill) => Promise<FinanceBill>;
+  deleteBill: (bill: FinanceBill) => Promise<void>;
   financeInboxItems: FinanceInboxItem[];
   pendingFinanceInbox: FinanceInboxItem[];
   confirmFinanceInboxItem: (
@@ -1282,6 +1297,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     inboxStateRef.current = localInbox;
     setFinanceInboxItems(localInbox);
     setIncomingShares(createSandboxDemoIncomingShares(effectiveUser.uid));
+    resetSandboxBillsCache(effectiveUser.uid);
     showToast('Dados de demonstração do Modo Sandbox restaurados.');
   }, [isTestMode, effectiveUser.uid, showToast]);
 
@@ -1427,6 +1443,22 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('Dicas do Painel Financeiro restauradas.');
   }, [restoreModuleTips, showToast]);
 
+  const {
+    bills,
+    pendingBills,
+    paidBills,
+    urgentBills,
+    addBill,
+    markBillAsPaid,
+    reopenBill,
+    deleteBill,
+  } = useFinanceBills({
+    uid: effectiveUser.uid,
+    isTestMode,
+    partnerLink,
+    knownCoupleId: coupleId,
+  });
+
   const dbName =
     storeRef.current?.name || (isTestMode ? 'anotai_sandbox_db' : `anotai_local_${effectiveUser.uid}`);
 
@@ -1459,6 +1491,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         shareTransactionWithPartner,
         validateIncomingShare,
         allTransactions,
+        bills,
+        pendingBills,
+        paidBills,
+        urgentBills,
+        addBill,
+        markBillAsPaid,
+        reopenBill,
+        deleteBill,
         financeInboxItems,
         pendingFinanceInbox,
         confirmFinanceInboxItem,

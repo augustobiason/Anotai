@@ -25,11 +25,18 @@ test('getTemporalProximity returns Hoje, Amanhã, Em X dias and Atrasado há X d
   assert.equal(twoDays.shortDate, '19/dez');
   assert.equal(twoDays.tone, 'soon');
 
-  const sevenDays = getTemporalProximity('2026-12-24', TODAY_YMD, REF_NOW);
-  assert.ok(sevenDays);
-  assert.equal(sevenDays.label, 'Em 7 dias');
-  assert.equal(sevenDays.shortDate, '24/dez');
-  assert.equal(sevenDays.tone, 'soon');
+  const threeDays = getTemporalProximity('2026-12-20', TODAY_YMD, REF_NOW);
+  assert.ok(threeDays);
+  assert.equal(threeDays.label, 'Em 3 dias');
+  assert.equal(threeDays.shortDate, '20/dez');
+  assert.equal(threeDays.tone, 'soon');
+
+  const billToday = getTemporalProximity('2026-12-17', TODAY_YMD, REF_NOW, 3, {
+    todayLabel: 'Vence hoje',
+  });
+  assert.ok(billToday);
+  assert.equal(billToday.label, 'Vence hoje');
+  assert.equal(billToday.tone, 'today');
 
   const overdue1 = getTemporalProximity('2026-12-16', TODAY_YMD, REF_NOW);
   assert.ok(overdue1);
@@ -44,13 +51,13 @@ test('getTemporalProximity returns Hoje, Amanhã, Em X dias and Atrasado há X d
   assert.equal(overdue3.tone, 'overdue');
 });
 
-test('getTemporalProximity returns null label for dates beyond 7 days and dd/mm/aa beyond 3 months', () => {
-  const tenDays = getTemporalProximity('2026-12-27', TODAY_YMD, REF_NOW);
-  assert.ok(tenDays);
-  assert.equal(tenDays.label, null);
-  assert.equal(tenDays.shortDate, '27/dez');
-  assert.equal(tenDays.tone, 'upcoming');
-  assert.equal(tenDays.isUrgentOrOverdue, false);
+test('getTemporalProximity returns null label for dates beyond 3 days and dd/mm/aa beyond 3 months', () => {
+  const fourDays = getTemporalProximity('2026-12-21', TODAY_YMD, REF_NOW);
+  assert.ok(fourDays);
+  assert.equal(fourDays.label, null);
+  assert.equal(fourDays.shortDate, '21/dez');
+  assert.equal(fourDays.tone, 'upcoming');
+  assert.equal(fourDays.isUrgentOrOverdue, false);
 
   const farFuture = getTemporalProximity('2027-06-30', TODAY_YMD, REF_NOW);
   assert.ok(farFuture);

@@ -714,6 +714,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "weekKey", "ownerUid", "coupleId", "days", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "FinanceBill": {
+      "title": "FinanceBill",
+      "description": "Personal or couple-shared payable bill with due date and real-time paid status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleId": { "type": "string", "maxLength": 128 },
+        "isShared": { "type": "boolean" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "amount": { "type": "number" },
+        "dueDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "cat": { "type": "string", "maxLength": 80 },
+        "bank": { "type": "string", "maxLength": 80 },
+        "mod": { "type": "string", "enum": ["", "Crédito", "Débito", "Dinheiro", "Pix", "Benefício"] },
+        "status": { "type": "string", "enum": ["pendente", "pago"] },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "paidByUid": { "type": "string", "maxLength": 128 },
+        "deletedAt": { "type": "number", "description": "Optional soft-delete epoch timestamp in ms or null." },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "coupleId", "isShared", "description", "amount", "dueDate", "cat", "bank", "mod", "status", "paidAt", "paidByUid", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -853,6 +879,10 @@
       "schema": { "$ref": "#/entities/ShoppingListItem" },
       "description": "Couple-shared shopping checklist items grouped inside a shared shopping list."
     },
+    "/users/{userId}/financeiro/payables/bills/{billId}": {
+      "schema": { "$ref": "#/entities/FinanceBill" },
+      "description": "Personal payable bills isolated per authenticated userId."
+    },
     "/shared_finances/{coupleId}/recipes/{recipeId}": {
       "schema": { "$ref": "#/entities/MealRecipe" },
       "description": "Couple-shared recipes synchronized between space members."
@@ -860,6 +890,10 @@
     "/shared_finances/{coupleId}/meal_plans/{weekKey}": {
       "schema": { "$ref": "#/entities/WeeklyMealPlan" },
       "description": "Couple-shared weekly meal plans (Sunday to Saturday) synchronized between space members."
+    },
+    "/shared_finances/{coupleId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/FinanceBill" },
+      "description": "Couple-shared payable bills synchronized in real time between space members."
     }
   }
 }
