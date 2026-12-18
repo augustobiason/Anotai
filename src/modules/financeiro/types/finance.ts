@@ -69,6 +69,48 @@ export interface Transaction {
   shareRefId?: string;
   sharedWith?: TransactionShareInfo | null;
   coupleId?: string | null;
+  totalVal?: number | null;
+  splitPercentage?: number | null;
+  sharedTxId?: string | null;
+  paidBy?: string | null;
+  paidByName?: string | null;
+  isRemoteCoupleShare?: boolean;
+}
+
+export interface SharedCoupleTransaction {
+  id: string;
+  coupleId: string;
+  createdByUid: string;
+  createdByName: string;
+  paidBy: string;
+  paidByName: string;
+  sourceTxId: number;
+  date: string;
+  bank: string;
+  desc: string;
+  cat: string;
+  mod: Modality;
+  type: 'receita' | 'despesa';
+  amount: number;
+  splitPercentage: number;
+  myShare: number;
+  partnerShare: number;
+  splitMode: '50_50' | 'proporcional' | 'individual';
+  note: string;
+  deletedAt?: number | null;
+  clientCreatedAt: string;
+  clientUpdatedAt: string;
+}
+
+export interface CoupleSettlementSummary {
+  activeCount: number;
+  totalSharedExpenses: number;
+  totalSharedIncomes: number;
+  myTotalPaid: number;
+  partnerTotalPaid: number;
+  myResponsibility: number;
+  partnerResponsibility: number;
+  netBalance: number;
 }
 
 export interface CategoryMetaItem {

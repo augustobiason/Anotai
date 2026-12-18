@@ -14,6 +14,7 @@ import type {
   TxKind,
 } from '../types/finance';
 import { az, hasTag, norm, safeHex } from './format';
+import { calculateSplitAmounts, restorePrivateAmount } from './coupleSplit';
 
 export const DEFAULT_OUT = [
   'Alimentação (Mercado)',
@@ -545,9 +546,27 @@ export function applyRule(row: Transaction, rules: CustomRule[], defaultCoupleId
       if (!row.coupleId) {
         row.coupleId = defaultCoupleId || 'couple_shared';
       }
+      if (typeof row.splitPercentage !== 'number') {
+        const baseTotal =
+          typeof row.totalVal === 'number' && Number.isFinite(row.totalVal)
+            ? row.totalVal
+            : row.val;
+        const split = calculateSplitAmounts(baseTotal, 50);
+        row.totalVal = split.totalVal;
+        row.splitPercentage = 50;
+        row.val = split.myVal;
+      }
     } else if (r.share === 'privado') {
+      if (row.coupleId || row.sharedWith || typeof row.splitPercentage === 'number' || typeof row.totalVal === 'number') {
+        row.val = restorePrivateAmount(row);
+      }
       row.coupleId = null;
       row.sharedWith = null;
+      row.totalVal = null;
+      row.splitPercentage = null;
+      row.sharedTxId = null;
+      row.paidBy = null;
+      row.paidByName = null;
     }
   });
   return true;

@@ -31,8 +31,10 @@ import { useFinance } from '../../context/FinanceContext';
 import type { Modality, Transaction, TxKind } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
 import { CategoryIcon } from '../CategoryIcon';
+import { CoupleSplitModal } from '../modals/CoupleSplitModal';
 import { TxEditModal } from '../modals/TxEditModal';
 import { computeIrrData, isExcludedRow } from '../../utils/analytics';
+import { restorePrivateAmount } from '../../utils/coupleSplit';
 import { copyTsv, exportCsv, exportXlsx } from '../../utils/exporters';
 import { MES, brl, keyNorm, norm, sum, tagsOf } from '../../utils/format';
 import { allCatsOf, bankTheme, catMetaOf, MODS, normRule } from '../../utils/financeRules';
@@ -61,11 +63,15 @@ export const TransactionsView: React.FC = () => {
     user,
     partnerLink,
     coupleId,
+    coupleResolved,
+    coupleSettlement,
     isTestMode,
     updateTransaction,
     deleteTransaction,
     replaceTransactions,
     bulkUpdateTransactions,
+    shareTransactionsWithCouple,
+    makeTransactionsPrivate,
     updateConfig,
     showToast,
   } = useFinance();
@@ -86,8 +92,11 @@ export const TransactionsView: React.FC = () => {
   const [ignFilter, setIgnFilter] = useState<'all' | 'active' | 'ignored'>('all');
   const [tagFilter, setTagFilter] = useState('');
   const [valOp, setValOp] = useState<'all' | 'in' | 'out'>('all');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'casal'>('all');
   const [advOpen, setAdvOpen] = useState(false);
   const [reviewIrr, setReviewIrr] = useState(false);
+  const [bulkSplitModalOpen, setBulkSplitModalOpen] = useState(false);
+  const [bulkSharingBusy, setBulkSharingBusy] = useState(false);
 
   // Sorting & Selection & Editing
   const [sortCol, setSortCol] = useState<SortCol>('date');
@@ -135,13 +144,17 @@ export const TransactionsView: React.FC = () => {
   useEffect(() => {
     const qParam = searchParams.get('q');
     const focusParam = searchParams.get('focus');
+    const scopeParam = searchParams.get('scope');
     if (qParam !== null) {
       setSearchText(qParam);
+    }
+    if (scopeParam === 'casal') {
+      setScopeFilter('casal');
     }
     if (focusParam === 'search') {
       searchInputRef.current?.focus();
     }
-    if (qParam !== null || focusParam !== null) {
+    if (qParam !== null || focusParam !== null || scopeParam !== null) {
       setSearchParams({}, { replace: true });
     }
   }, [searchParams, setSearchParams]);
@@ -184,9 +197,15 @@ export const TransactionsView: React.FC = () => {
       if (tagFilter && !tagsOf(r.desc).includes(tagFilter)) return false;
       if (valOp === 'in' && r.val <= 0) return false;
       if (valOp === 'out' && r.val >= 0) return false;
+      if (
+        scopeFilter === 'casal' &&
+        !(r.coupleId || r.sharedTxId || r.sharedWith || r.shareRefId)
+      ) {
+        return false;
+      }
       if (searchText.trim()) {
         const q = norm(searchText);
-        const hay = norm(`${r.desc} ${r.bank} ${r.cat} ${r.orig}`);
+        const hay = norm(`${r.desc} ${r.bank} ${r.cat} ${r.orig} ${r.paidByName || ''}`);
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -201,6 +220,7 @@ export const TransactionsView: React.FC = () => {
     ignFilter,
     tagFilter,
     valOp,
+    scopeFilter,
     searchText,
   ]);
 
@@ -286,13 +306,15 @@ export const TransactionsView: React.FC = () => {
     setIgnFilter('all');
     setTagFilter('');
     setValOp('all');
+    setScopeFilter('all');
     setReviewIrr(false);
   };
 
   const hasCustomFilters =
     Boolean(searchText || selectedBanks.length || catFilter || d0 || d1 || modFilter || kindFilter || tagFilter || reviewIrr) ||
     ignFilter !== 'all' ||
-    valOp !== 'all';
+    valOp !== 'all' ||
+    scopeFilter !== 'all';
 
   const commitInlineEdit = (r: Transaction) => {
     const trimmed = inlineDesc.trim();
@@ -573,23 +595,29 @@ export const TransactionsView: React.FC = () => {
   const allSelectedShared = useMemo(
     () =>
       selectedTransactions.length > 0 &&
-      selectedTransactions.every((tx) => Boolean(tx.coupleId || tx.sharedWith)),
+      selectedTransactions.every((tx) => Boolean(tx.coupleId || tx.sharedTxId || tx.sharedWith)),
+    [selectedTransactions]
+  );
+
+  const selectedFullSignedTotal = useMemo(
+    () => selectedTransactions.reduce((acc, tx) => acc + restorePrivateAmount(tx), 0),
     [selectedTransactions]
   );
 
   const handleBulkToggleCoupleShare = async () => {
-    if (!selectedIds.size) return;
-    const count = selectedIds.size;
+    if (!selectedIds.size || bulkSharingBusy) return;
 
     if (allSelectedShared) {
-      bulkUpdateTransactions(selectedIds, (tx) => ({
-        ...tx,
-        coupleId: null,
-        sharedWith: null,
-      }));
-      showToast(`${count} lançamento(s) marcado(s) como privado(s).`);
-      setSelectedIds(new Set());
-      setMobileBulkDrawerOpen(false);
+      setBulkSharingBusy(true);
+      try {
+        await makeTransactionsPrivate(Array.from(selectedIds));
+        setSelectedIds(new Set());
+        setMobileBulkDrawerOpen(false);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Erro ao tornar lançamentos privados.');
+      } finally {
+        setBulkSharingBusy(false);
+      }
       return;
     }
 
@@ -607,17 +635,22 @@ export const TransactionsView: React.FC = () => {
       return;
     }
 
-    const cidToApply =
-      resolvedCid ||
-      (partnerLink ? `couple_${user.uid}_${partnerLink.partnerUid}` : 'couple_sandbox_casal');
+    setBulkSplitModalOpen(true);
+  };
 
-    bulkUpdateTransactions(selectedIds, (tx) => ({
-      ...tx,
-      coupleId: cidToApply,
-    }));
-    showToast(`${count} lançamento(s) compartilhado(s) com o casal.`);
-    setSelectedIds(new Set());
-    setMobileBulkDrawerOpen(false);
+  const handleConfirmBulkSplit = async (splitPercentage: number) => {
+    if (!selectedIds.size || bulkSharingBusy) return;
+    setBulkSharingBusy(true);
+    try {
+      await shareTransactionsWithCouple(Array.from(selectedIds), splitPercentage);
+      setBulkSplitModalOpen(false);
+      setSelectedIds(new Set());
+      setMobileBulkDrawerOpen(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao compartilhar com o casal.');
+    } finally {
+      setBulkSharingBusy(false);
+    }
   };
 
   const handleBulkInvertSign = () => {
@@ -993,6 +1026,25 @@ export const TransactionsView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            {(Boolean(coupleId || partnerLink || isTestMode) || coupleSettlement.activeCount > 0) && (
+              <button
+                type="button"
+                onClick={() => setScopeFilter((prev) => (prev === 'casal' ? 'all' : 'casal'))}
+                aria-pressed={scopeFilter === 'casal'}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+                  scopeFilter === 'casal'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                }`}
+              >
+                <Users size={12} />
+                <span>
+                  {coupleResolved
+                    ? `Casal (${coupleSettlement.activeCount})`
+                    : 'Casal (...)'}
+                </span>
+              </button>
+            )}
             <label className="flex cursor-pointer items-center gap-1.5">
               <input
                 type="checkbox"
@@ -1275,7 +1327,8 @@ export const TransactionsView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={handleBulkToggleCoupleShare}
+            disabled={bulkSharingBusy}
+            onClick={() => void handleBulkToggleCoupleShare()}
             className="btn btn-secondary btn--sm"
             title={
               allSelectedShared
@@ -1403,7 +1456,8 @@ export const TransactionsView: React.FC = () => {
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={handleBulkToggleCoupleShare}
+                    disabled={bulkSharingBusy}
+                    onClick={() => void handleBulkToggleCoupleShare()}
                     className="btn btn-secondary btn--sm"
                     title={
                       allSelectedShared
@@ -1571,19 +1625,28 @@ export const TransactionsView: React.FC = () => {
                             title="Duplo clique para editar descrição"
                           >
                             <span className="truncate font-medium">{r.desc}</span>
-                            {(r.sharedWith || r.shareRefId || Boolean(r.coupleId)) && (
+                            {(r.sharedWith || r.shareRefId || Boolean(r.coupleId) || Boolean(r.sharedTxId)) && (
                               <span
-                                className="bdg info shrink-0 !text-[10px]"
+                                className="bdg info shrink-0 !text-[10px] tabular-nums"
                                 title={
-                                  r.coupleId
-                                    ? 'Compartilhado com o Casal'
-                                    : r.sharedWith
-                                    ? `Compartilhado pontualmente como Casal com ${r.sharedWith.partnerName} (${r.sharedWith.status})`
-                                    : 'Recebido por compartilhamento pontual (Casal)'
+                                  r.isRemoteCoupleShare
+                                    ? `Pago por ${r.paidByName || partnerLink?.partnerName || 'Parceiro'} · Sua parte (${Math.round(r.splitPercentage ?? 50)}%) de ${brl(Math.abs(r.totalVal ?? r.val))}`
+                                    : r.coupleId || r.sharedTxId
+                                      ? `Compartilhado com o Casal (${Math.round(r.splitPercentage ?? 50)}/${Math.round(100 - (r.splitPercentage ?? 50))})`
+                                      : r.sharedWith
+                                        ? `Compartilhado pontualmente como Casal com ${r.sharedWith.partnerName} (${r.sharedWith.status})`
+                                        : 'Recebido por compartilhamento pontual (Casal)'
                                 }
                               >
                                 <Users size={10} />
-                                <span>Casal</span>
+                                <span>
+                                  {typeof r.splitPercentage === 'number'
+                                    ? `Casal · ${Math.round(r.splitPercentage)}/${Math.round(100 - r.splitPercentage)}`
+                                    : 'Casal'}
+                                  {r.isRemoteCoupleShare && r.paidByName
+                                    ? ` · ${r.paidByName.split(' ')[0]}`
+                                    : ''}
+                                </span>
                               </span>
                             )}
                             {flags.map((fl) => (
@@ -1757,13 +1820,19 @@ export const TransactionsView: React.FC = () => {
                             <CategoryIcon name={cm.icon} size={11} className="shrink-0" style={{ color: cm.color }} />
                             <span className="truncate">{r.cat || 'Sem categoria'}</span>
                           </span>
-                          {(r.sharedWith || r.shareRefId || Boolean(r.coupleId)) && (
+                          {(r.sharedWith || r.shareRefId || Boolean(r.coupleId) || Boolean(r.sharedTxId)) && (
                             <span
-                              className="bdg info shrink-0 !px-1 !py-0 !text-[10px]"
-                              title={r.coupleId ? 'Compartilhado com o Casal' : undefined}
+                              className="bdg info shrink-0 !px-1 !py-0 !text-[10px] tabular-nums"
+                              title={
+                                r.coupleId || r.sharedTxId ? 'Compartilhado com o Casal' : undefined
+                              }
                             >
                               <Users size={10} />
-                              <span>Casal</span>
+                              <span>
+                                {typeof r.splitPercentage === 'number'
+                                  ? `Casal ${Math.round(r.splitPercentage)}/${Math.round(100 - r.splitPercentage)}`
+                                  : 'Casal'}
+                              </span>
                             </span>
                           )}
                         </div>
@@ -1822,6 +1891,20 @@ export const TransactionsView: React.FC = () => {
             handleCategoryChanged(updatedTx, nextCat, true)
           }
           onClose={() => setEditingTx(null)}
+        />
+      )}
+
+      {bulkSplitModalOpen && (
+        <CoupleSplitModal
+          partnerName={partnerLink?.partnerName || 'Parceiro'}
+          initialPercentage={50}
+          itemCount={selectedIds.size}
+          totalSignedAmount={selectedFullSignedTotal}
+          busy={bulkSharingBusy}
+          onConfirm={(pct) => void handleConfirmBulkSplit(pct)}
+          onCancel={() => {
+            if (!bulkSharingBusy) setBulkSplitModalOpen(false);
+          }}
         />
       )}
     </div>

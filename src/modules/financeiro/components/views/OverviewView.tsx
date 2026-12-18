@@ -28,6 +28,7 @@ import type {
   PartnerLink,
 } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
+import { CoupleSettlementCard } from '../CoupleSettlementCard';
 import { PayableBillsSection } from '../PayableBillsSection';
 import { OutrasModal } from '../modals/OutrasModal';
 import {
@@ -764,6 +765,8 @@ export const OverviewView: React.FC = () => {
           </div>
         )}
 
+        <CoupleSettlementCard />
+
         <PayableBillsSection
           bills={financeBills}
           bankOptions={inboxBankOptions}
@@ -1015,6 +1018,8 @@ export const OverviewView: React.FC = () => {
           </span>
         </div>
       </section>
+
+      <CoupleSettlementCard />
 
       <PayableBillsSection
         bills={financeBills}

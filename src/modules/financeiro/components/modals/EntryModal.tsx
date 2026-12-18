@@ -45,6 +45,7 @@ import {
   parseDriveFinanceBuffer,
 } from '../../services/googleFinanceWorkspace';
 import { DriveBackupPreviewModal } from './DriveBackupPreviewModal';
+import { CoupleSplitModal } from './CoupleSplitModal';
 import { TabularImportPanel } from './TabularImportPanel';
 import {
   allCatsOf,
@@ -110,7 +111,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     addBill,
     addTransactions,
     addTransactionsBatch,
-    shareTransactionWithPartner,
+    shareTransactionsWithCouple,
     applyBackupPayload,
     isGoogleConnected,
     googleAuthLoading,
@@ -118,6 +119,8 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     handleGoogleAuthExpired,
     showToast,
   } = useFinance();
+  const hasCoupleSpace = Boolean(partnerLink || coupleId || isTestMode);
+  const partnerLabel = partnerLink?.partnerName || 'Parceiro';
   const defaultCoupleId = coupleId || (isTestMode ? 'couple_sandbox_casal' : undefined);
 
   const {
@@ -131,6 +134,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
 
   const [tab, setTab] = useState<'manual' | 'ai' | 'file' | 'paste'>(initialTab);
   const [aiSharePartner, setAiSharePartner] = useState(false);
+  const [aiSplitPct, setAiSplitPct] = useState(50);
+  const [manualSplitPct, setManualSplitPct] = useState(50);
+  const [splitModalContext, setSplitModalContext] = useState<'manual' | 'ai' | null>(null);
 
   // Tab 0: Manual Entry Form
   const [manualType, setManualType] = useState<'despesa' | 'receita'>('despesa');
@@ -265,7 +271,10 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     if (!applyRule(probe, configs.regras.rules, defaultCoupleId)) return false;
     if (probe.mod && !manualMod) setManualMod(probe.mod);
     if (probe.kind && !manualKind) setManualKind(probe.kind);
-    if (probe.coupleId && partnerLink) setManualSharePartner(true);
+    if (probe.coupleId && hasCoupleSpace) {
+      setManualSharePartner(true);
+      setManualSplitPct(typeof probe.splitPercentage === 'number' ? probe.splitPercentage : 50);
+    }
     if (!manualCatTouched && probe.cat) {
       setManualCat(probe.cat);
       setManualCatSource('rule');
@@ -425,25 +434,26 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         if (!row.kind && ruleProbe.kind) row.kind = ruleProbe.kind;
         if (ruleProbe.ign) row.ign = true;
         if (ruleProbe.desc && ruleProbe.desc !== cleanDesc.slice(0, 300)) row.desc = ruleProbe.desc;
-        if (ruleProbe.coupleId && !manualSharePartner) row.coupleId = ruleProbe.coupleId;
+        if (ruleProbe.coupleId && !manualSharePartner) {
+          row.coupleId = ruleProbe.coupleId;
+          row.totalVal = ruleProbe.totalVal ?? row.val;
+          row.splitPercentage = ruleProbe.splitPercentage ?? 50;
+          row.val = ruleProbe.val;
+        }
       }
 
       const { id: _id, ...rest } = row;
       const created = addTransactions([rest]);
-      if (manualSharePartner && partnerLink && created[0]) {
-        const half = Math.round((created[0].val / 2) * 100) / 100;
-        const other = Math.round((created[0].val - half) * 100) / 100;
-        await shareTransactionWithPartner(created[0].id, created[0].val, half, other);
+      if (manualSharePartner && hasCoupleSpace && created[0]) {
+        await shareTransactionsWithCouple([created[0].id], manualSplitPct);
+      } else {
+        showToast('Lançamento incluído no Painel Financeiro.');
       }
-      showToast(
-        manualSharePartner && partnerLink
-          ? 'Lançamento incluído e compartilhado (50/50) com o casal.'
-          : 'Lançamento incluído no Painel Financeiro.'
-      );
       if (keepOpen) {
         setManualAmount('');
         setManualDesc('');
         setManualSharePartner(false);
+        setManualSplitPct(50);
         setManualCatTouched(false);
         setManualCatSource('');
       } else {
@@ -527,8 +537,9 @@ export const EntryModal: React.FC<EntryModalProps> = ({
           splitAmbos: Boolean(it.splitAmbos),
         };
       });
-      if (partnerLink && mapped.some((m) => m.splitAmbos)) {
+      if (hasCoupleSpace && mapped.some((m) => m.splitAmbos)) {
         setAiSharePartner(true);
+        setAiSplitPct(50);
       }
       setAiPreview(mapped);
     } catch (err) {
@@ -559,19 +570,23 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         },
         configs.categorias.ren
       );
-      applyRule(row, configs.regras.rules, defaultCoupleId);
+      if (!aiSharePartner) {
+        applyRule(row, configs.regras.rules, defaultCoupleId);
+      } else {
+        applyRule(row, configs.regras.rules, undefined);
+      }
       const { id: _id, ...rest } = row;
       return rest;
     });
     const created = addTransactions(toAdd);
-    if (aiSharePartner && partnerLink) {
-      for (const tx of created) {
-        const half = Math.round((tx.val / 2) * 100) / 100;
-        const other = Math.round((tx.val - half) * 100) / 100;
-        await shareTransactionWithPartner(tx.id, tx.val, half, other);
-      }
+    if (aiSharePartner && hasCoupleSpace && created.length > 0) {
+      await shareTransactionsWithCouple(
+        created.map((tx) => tx.id),
+        aiSplitPct
+      );
+    } else {
+      showToast(`${created.length} lançamento(s) adicionado(s) com IA.`);
     }
-    showToast(`${created.length} lançamento(s) adicionado(s) com IA.`);
     onClose();
   };
 
@@ -1235,22 +1250,47 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 </label>
               )}
 
-              {(partnerLink || (manualAsBill && coupleId)) && (
-                <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)]">
-                  <input
-                    type="checkbox"
-                    checked={manualSharePartner}
-                    disabled={manualSaving}
-                    onChange={(e) => setManualSharePartner(e.target.checked)}
-                    className="h-4 w-4 accent-[var(--accent)]"
-                  />
-                  <Users size={14} className="shrink-0 text-[var(--accent)]" />
-                  <span>
-                    {manualAsBill
-                      ? `Conta compartilhada com o casal${partnerLink ? ` (${partnerLink.partnerName})` : ''}`
-                      : `Compartilhar 50/50 como Casal (${partnerLink?.partnerName || 'Parceiro'})`}
-                  </span>
-                </label>
+              {hasCoupleSpace && (
+                <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--foreground)]">
+                  <label className="flex min-h-[36px] flex-1 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={manualSharePartner}
+                      disabled={manualSaving}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        if (manualAsBill) {
+                          setManualSharePartner(checked);
+                        } else if (checked) {
+                          setManualSplitPct(50);
+                          setSplitModalContext('manual');
+                        } else {
+                          setManualSharePartner(false);
+                          setManualSplitPct(50);
+                        }
+                      }}
+                      className="h-4 w-4 accent-[var(--accent)]"
+                    />
+                    <Users size={14} className="shrink-0 text-[var(--accent)]" />
+                    <span className="tabular-nums">
+                      {manualAsBill
+                        ? `Conta compartilhada com o casal (${partnerLabel})`
+                        : manualSharePartner
+                          ? `Compartilhar com casal (${Math.round(manualSplitPct)}/${Math.round(100 - manualSplitPct)} · ${partnerLabel})`
+                          : `Compartilhar com o casal (${partnerLabel})`}
+                    </span>
+                  </label>
+                  {!manualAsBill && manualSharePartner && (
+                    <button
+                      type="button"
+                      disabled={manualSaving}
+                      onClick={() => setSplitModalContext('manual')}
+                      className="btn btn-secondary btn--xs min-h-[36px] shrink-0"
+                    >
+                      Ajustar divisão
+                    </button>
+                  )}
+                </div>
               )}
 
               {manualError && (
@@ -1293,18 +1333,41 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                 className="pf-textarea min-h-[88px] font-sans"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-[var(--muted)]">
-                  {partnerLink ? (
-                    <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--foreground)]">
-                      <input
-                        type="checkbox"
-                        checked={aiSharePartner}
-                        onChange={(e) => setAiSharePartner(e.target.checked)}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                      <Users size={13} className="text-[var(--accent)]" />
-                      <span>Compartilhar 50/50 como Casal ({partnerLink.partnerName})</span>
-                    </label>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                  {hasCoupleSpace ? (
+                    <>
+                      <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 font-medium text-[var(--foreground)]">
+                        <input
+                          type="checkbox"
+                          checked={aiSharePartner}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setAiSplitPct(50);
+                              setSplitModalContext('ai');
+                            } else {
+                              setAiSharePartner(false);
+                              setAiSplitPct(50);
+                            }
+                          }}
+                          className="h-4 w-4 accent-[var(--accent)]"
+                        />
+                        <Users size={13} className="text-[var(--accent)]" />
+                        <span className="tabular-nums">
+                          {aiSharePartner
+                            ? `Compartilhar (${Math.round(aiSplitPct)}/${Math.round(100 - aiSplitPct)} · ${partnerLabel})`
+                            : `Compartilhar com o casal (${partnerLabel})`}
+                        </span>
+                      </label>
+                      {aiSharePartner && (
+                        <button
+                          type="button"
+                          onClick={() => setSplitModalContext('ai')}
+                          className="btn btn-secondary btn--xs min-h-[36px]"
+                        >
+                          Ajustar
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span>Importação direta na sua base pessoal</span>
                   )}
@@ -1852,6 +1915,33 @@ export const EntryModal: React.FC<EntryModalProps> = ({
             onClose();
           }}
           onClose={() => setDriveBackupPreview(null)}
+        />
+      )}
+
+      {splitModalContext !== null && (
+        <CoupleSplitModal
+          partnerName={partnerLabel}
+          initialPercentage={splitModalContext === 'manual' ? manualSplitPct : aiSplitPct}
+          itemCount={splitModalContext === 'ai' ? Math.max(1, aiPreview.length) : 1}
+          totalSignedAmount={(() => {
+            if (splitModalContext === 'manual') {
+              const num = parseManualNumericAmount(manualAmount);
+              if (!Number.isFinite(num) || num <= 0) return 0;
+              return manualType === 'despesa' ? -Math.abs(num) : Math.abs(num);
+            }
+            return aiPreview.reduce((acc, item) => acc + Number(item.val || 0), 0);
+          })()}
+          onConfirm={(pct) => {
+            if (splitModalContext === 'manual') {
+              setManualSplitPct(pct);
+              setManualSharePartner(true);
+            } else {
+              setAiSplitPct(pct);
+              setAiSharePartner(true);
+            }
+            setSplitModalContext(null);
+          }}
+          onCancel={() => setSplitModalContext(null)}
         />
       )}
     </div>

@@ -21,6 +21,7 @@ import {
 import type {
   ConfigKey,
   ConfigStoreMap,
+  CoupleSettlementSummary,
   FinanceBill,
   FinanceBillInput,
   FinanceInboxConfirmScope,
@@ -28,6 +29,7 @@ import type {
   FinanceUser,
   Modality,
   PartnerLink,
+  SharedCoupleTransaction,
   SharedExpenseRef,
   SyncStatus,
   ThemePreference,
@@ -61,8 +63,25 @@ import { dupId, nowHM } from '../utils/format';
 import { migrateRow } from '../utils/financeRules';
 import {
   resolveCoupleSpaceForShopping,
+  resolveUserDocCoupleId,
   subscribeCoupleSpaceForShopping,
 } from '../services/shoppingSync';
+import {
+  clearSandboxSharedTxs,
+  softDeleteSharedCoupleTransactionsBatch,
+  subscribeSharedCoupleTransactions,
+  updateSharedCoupleTransactionFields,
+  upsertSharedCoupleTransactionsBatch,
+  type UpsertSharedTxEntry,
+} from '../services/sharedTransactionsSync';
+import {
+  calculateSplitAmounts,
+  computeCoupleSettlement,
+  hashSharedTxIdToNegativeId,
+  makeSharedTxId,
+  restorePrivateAmount,
+  round2,
+} from '../utils/coupleSplit';
 import { reconcileTransactionsByClientId } from '../utils/txSyncMerge';
 
 export interface BatchImportProgress {
@@ -82,6 +101,7 @@ interface FinanceContextValue {
   ready: boolean;
   dbName: string;
   coupleId: string | null;
+  coupleResolved: boolean;
 
   // Theme & Tips Mode (unified with host Anotaí)
   theme: ThemePreference;
@@ -97,24 +117,32 @@ interface FinanceContextValue {
   dismissTip: (tipId: string) => void;
   restoreFinanceTips: () => void;
 
-  // Partner & Punctual Sharing
+  // Partner & Couple Real-Time Sharing
   partnerLink: PartnerLink | null;
   incomingShares: SharedExpenseRef[];
+  sharedCoupleTransactions: SharedCoupleTransaction[];
+  coupleSettlement: CoupleSettlementSummary;
   savePartnerLink: (emailOrUid: string) => Promise<void>;
   clearPartnerLink: () => Promise<void>;
   shareTransactionWithPartner: (
     txId: number,
     totalVal: number,
     myVal: number,
-    partnerVal: number
+    partnerVal: number,
+    splitPercentage?: number
   ) => Promise<void>;
+  shareTransactionsWithCouple: (
+    txIds: number[],
+    splitPercentage?: number
+  ) => Promise<void>;
+  makeTransactionsPrivate: (txIds: number[]) => Promise<void>;
   validateIncomingShare: (
     shareId: string,
     decision: 'accept' | 'reject',
     customPartnerVal?: number
   ) => Promise<void>;
 
-  // Data (Unified Single User Ledger, Private Financial Inbox & Payable Bills)
+  // Data (Unified User Ledger + Real-Time Couple Shares, Financial Inbox & Payable Bills)
   allTransactions: Transaction[];
   bills: FinanceBill[];
   pendingBills: FinanceBill[];
@@ -190,6 +218,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const {
     user: authUser,
     userProfile,
+    authReady,
+    profileReady,
     isTestMode,
     enterTestMode,
     exitTestMode,
@@ -241,10 +271,11 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [realRole, previewRoleOverride]);
 
   const [incomingShares, setIncomingShares] = useState<SharedExpenseRef[]>([]);
+  const [sharedCoupleAllDocs, setSharedCoupleAllDocs] = useState<SharedCoupleTransaction[]>([]);
   const [financeInboxItems, setFinanceInboxItems] = useState<FinanceInboxItem[]>([]);
   const [ready, setReady] = useState<boolean>(false);
 
-  const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
+  const [personalTransactions, setPersonalTransactions] = useState<Transaction[]>([]);
   const [configs, setConfigs] = useState<ConfigStoreMap>(createDefaultConfigs);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
     state: isTestMode ? 'sandbox' : 'local',
@@ -266,31 +297,196 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const txStateRef = useRef<Transaction[]>([]);
   const cfgStateRef = useRef<ConfigStoreMap>(configs);
   const inboxStateRef = useRef<FinanceInboxItem[]>([]);
-  txStateRef.current = allTransactions;
+  const sharedCoupleAllDocsMapRef = useRef<Map<string, SharedCoupleTransaction>>(new Map());
+  txStateRef.current = personalTransactions;
   cfgStateRef.current = configs;
   inboxStateRef.current = financeInboxItems;
+  sharedCoupleAllDocsMapRef.current = useMemo(
+    () => new Map(sharedCoupleAllDocs.map((d) => [d.id, d])),
+    [sharedCoupleAllDocs]
+  );
 
   const inboxStorageUid = isTestMode ? SANDBOX_TEST_UID : effectiveUser.uid;
 
   const partnerLink: PartnerLink | null = configs.partner?.partnerLink ?? null;
+  const profileCoupleId = !isTestMode ? String(userProfile?.coupleId || '').trim() : '';
   const [coupleId, setCoupleId] = useState<string | null>(isTestMode ? 'couple_sandbox_casal' : null);
+  const [coupleResolved, setCoupleResolved] = useState<boolean>(isTestMode);
 
   useEffect(() => {
     if (isTestMode) {
       setCoupleId('couple_sandbox_casal');
+      setCoupleResolved(true);
       return;
     }
-    if (!effectiveUser?.uid) return;
-    const unsub = subscribeCoupleSpaceForShopping(
-      effectiveUser.uid,
-      partnerLink,
-      isTestMode,
-      (cid) => {
-        setCoupleId(cid);
+    if (!effectiveUser?.uid || !FIREBASE_CONFIGURED) {
+      setCoupleId(null);
+      setCoupleResolved(true);
+      return;
+    }
+    if (!authReady || !profileReady) {
+      setCoupleResolved(false);
+      return;
+    }
+
+    let active = true;
+    let unsubSpace: (() => void) | null = null;
+    setCoupleResolved(false);
+
+    (async () => {
+      let resolved: string | null = profileCoupleId || null;
+      if (!resolved && auth.currentUser?.uid === effectiveUser.uid) {
+        try {
+          const docCid = await resolveUserDocCoupleId(effectiveUser.uid, false, false);
+          if (docCid) resolved = docCid;
+        } catch {
+          // ignore
+        }
       }
-    );
+      if (!resolved && partnerLink?.partnerUid && auth.currentUser?.uid === effectiveUser.uid) {
+        try {
+          const spaceCid = await resolveCoupleSpaceForShopping(
+            effectiveUser.uid,
+            partnerLink,
+            false
+          );
+          if (spaceCid) resolved = spaceCid;
+        } catch {
+          // ignore
+        }
+      }
+      if (!active) return;
+      if (resolved) setCoupleId(resolved);
+      setCoupleResolved(true);
+
+      unsubSpace = subscribeCoupleSpaceForShopping(
+        effectiveUser.uid,
+        partnerLink,
+        false,
+        (cid) => {
+          if (!active) return;
+          setCoupleId(cid || resolved || null);
+          setCoupleResolved(true);
+        }
+      );
+    })();
+
+    return () => {
+      active = false;
+      if (unsubSpace) unsubSpace();
+    };
+  }, [effectiveUser?.uid, partnerLink, isTestMode, authReady, profileReady, profileCoupleId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (!isTestMode && !coupleResolved) return;
+    if (!isTestMode && !coupleId) {
+      setSharedCoupleAllDocs([]);
+      return;
+    }
+    const activeCoupleId = isTestMode ? 'couple_sandbox_casal' : coupleId;
+    if (!activeCoupleId) {
+      setSharedCoupleAllDocs([]);
+      return;
+    }
+
+    const unsub = subscribeSharedCoupleTransactions({
+      uid: effectiveUser.uid,
+      coupleId: activeCoupleId,
+      isTestMode,
+      onData: (docs) => {
+        setSharedCoupleAllDocs(docs);
+      },
+    });
     return unsub;
-  }, [effectiveUser?.uid, partnerLink, isTestMode]);
+  }, [ready, coupleResolved, coupleId, isTestMode, effectiveUser.uid]);
+
+  const sharedCoupleTransactions = useMemo(
+    () => sharedCoupleAllDocs.filter((d) => !d.deletedAt),
+    [sharedCoupleAllDocs]
+  );
+
+  const coupleSettlement = useMemo(
+    () => computeCoupleSettlement(sharedCoupleTransactions, effectiveUser.uid),
+    [sharedCoupleTransactions, effectiveUser.uid]
+  );
+
+  const allTransactions = useMemo(() => {
+    const sharedById = new Map(sharedCoupleAllDocs.map((d) => [d.id, d]));
+    const ownedSharedIds = new Set<string>();
+
+    const mergedPersonal = personalTransactions.map((tx) => {
+      if (tx.sharedTxId) {
+        ownedSharedIds.add(tx.sharedTxId);
+        const remote = sharedById.get(tx.sharedTxId);
+        if (remote) {
+          if (remote.deletedAt) {
+            return {
+              ...tx,
+              val: restorePrivateAmount(tx),
+              coupleId: null,
+              sharedWith: null,
+              totalVal: null,
+              splitPercentage: null,
+              sharedTxId: null,
+              paidBy: null,
+              paidByName: null,
+            };
+          }
+          const signedTotal = remote.type === 'despesa' ? -remote.amount : remote.amount;
+          const signedMy = remote.type === 'despesa' ? -remote.myShare : remote.myShare;
+          return {
+            ...tx,
+            date: remote.date,
+            desc: remote.desc,
+            cat: remote.cat,
+            bank: remote.bank || tx.bank,
+            mod: remote.mod,
+            val: round2(signedMy),
+            totalVal: round2(signedTotal),
+            splitPercentage: remote.splitPercentage,
+            coupleId: remote.coupleId,
+            paidBy: remote.paidBy,
+            paidByName: remote.paidByName,
+          };
+        }
+      }
+      return tx;
+    });
+
+    const remotePartnerRows: Transaction[] = [];
+    for (const stx of sharedCoupleTransactions) {
+      if (stx.createdByUid === effectiveUser.uid) continue;
+      if (ownedSharedIds.has(stx.id)) continue;
+      const signedTotal = stx.type === 'despesa' ? -stx.amount : stx.amount;
+      const signedPartnerShare = stx.type === 'despesa' ? -stx.partnerShare : stx.partnerShare;
+      remotePartnerRows.push({
+        id: hashSharedTxIdToNegativeId(stx.id),
+        docId: stx.id,
+        ownerId: stx.createdByUid,
+        date: stx.date,
+        bank: stx.bank || 'Casal',
+        desc: stx.desc,
+        cat: stx.cat,
+        val: round2(signedPartnerShare),
+        totalVal: round2(signedTotal),
+        splitPercentage: round2(100 - stx.splitPercentage),
+        mod: stx.mod,
+        kind: '',
+        ign: false,
+        orig: stx.note || stx.desc,
+        coupleId: stx.coupleId,
+        sharedTxId: stx.id,
+        paidBy: stx.paidBy,
+        paidByName: stx.paidByName,
+        isRemoteCoupleShare: true,
+      });
+    }
+
+    return [...mergedPersonal, ...remotePartnerRows].sort((a, b) =>
+      a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id
+    );
+  }, [personalTransactions, sharedCoupleAllDocs, sharedCoupleTransactions, effectiveUser.uid]);
 
   const theme: ThemePreference = hostTheme === 'system' ? 'auto' : hostTheme;
   const isDark = resolvedTheme === 'dark';
@@ -441,7 +637,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
 
         txStateRef.current = reconciliation.mergedTransactions;
-        setAllTransactions(reconciliation.mergedTransactions);
+        setPersonalTransactions(reconciliation.mergedTransactions);
         await storeRef.current?.replaceAllTransactions(reconciliation.mergedTransactions);
 
         let pushedTxCount = 0;
@@ -566,7 +762,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!active) return;
 
       syncMetaRef.current = loaded.meta;
-      setAllTransactions(loaded.transactions);
+      setPersonalTransactions(loaded.transactions);
       setConfigs(loaded.configs);
       inboxStateRef.current = localInbox;
       setFinanceInboxItems(localInbox);
@@ -693,21 +889,55 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [isTestMode, authUser, effectiveUser.uid, syncFromCloud]);
 
+  const ensureActiveCoupleId = useCallback(async (): Promise<string | null> => {
+    if (isTestMode) return 'couple_sandbox_casal';
+    if (coupleId && coupleId !== 'couple_shared') return coupleId;
+    if (profileCoupleId) {
+      setCoupleId(profileCoupleId);
+      return profileCoupleId;
+    }
+    if (!effectiveUser.uid || !FIREBASE_CONFIGURED) return null;
+    try {
+      const fromDoc = await resolveUserDocCoupleId(effectiveUser.uid, false, false);
+      if (fromDoc) {
+        setCoupleId(fromDoc);
+        return fromDoc;
+      }
+      if (partnerLink?.partnerUid) {
+        const fromSpace = await resolveCoupleSpaceForShopping(
+          effectiveUser.uid,
+          partnerLink,
+          false
+        );
+        if (fromSpace) {
+          setCoupleId(fromSpace);
+          return fromSpace;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }, [isTestMode, coupleId, profileCoupleId, effectiveUser.uid, partnerLink]);
+
   const persistTransactions = useCallback(
     (nextRows: Transaction[], dirtyIds: number[], deletedIds: number[] = []) => {
-      const sorted = [...nextRows].sort((a, b) =>
+      const onlyPersonal = nextRows.filter((r) => !r.isRemoteCoupleShare && r.id > 0);
+      const sorted = [...onlyPersonal].sort((a, b) =>
         a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id
       );
       txStateRef.current = sorted;
-      setAllTransactions(sorted);
+      setPersonalTransactions(sorted);
       void storeRef.current?.replaceAllTransactions(sorted);
 
       if (!isTestMode) {
         const meta = syncMetaRef.current;
         for (const id of dirtyIds) {
+          if (id <= 0) continue;
           if (!meta.dirtyTxIds.includes(id)) meta.dirtyTxIds.push(id);
         }
         for (const delId of deletedIds) {
+          if (delId <= 0) continue;
           meta.dirtyTxIds = meta.dirtyTxIds.filter((x) => x !== delId);
           if (!meta.deletedTxIds.includes(delId)) meta.deletedTxIds.push(delId);
         }
@@ -718,17 +948,133 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [isTestMode, schedulePush]
   );
 
+  const syncSharedDiffAfterReplace = useCallback(
+    async (prevPersonal: Transaction[], nextPersonal: Transaction[], removedRemoteSharedIds: string[]) => {
+      const prevById = new Map(prevPersonal.map((r) => [r.id, r]));
+      const nextById = new Map(nextPersonal.map((r) => [r.id, r]));
+      const toSoftDeleteIds = [...removedRemoteSharedIds];
+      const toUpsertRaw: Transaction[] = [];
+
+      for (const prev of prevPersonal) {
+        const next = nextById.get(prev.id);
+        if (prev.sharedTxId && (!next || !next.sharedTxId || !next.coupleId)) {
+          toSoftDeleteIds.push(prev.sharedTxId);
+        }
+      }
+
+      for (const next of nextPersonal) {
+        if (!next.coupleId) continue;
+        const prev = prevById.get(next.id);
+        const becameShared = !prev?.coupleId && Boolean(next.coupleId);
+        const changedWhileShared =
+          Boolean(next.sharedTxId) &&
+          prev &&
+          (prev.desc !== next.desc ||
+            prev.cat !== next.cat ||
+            prev.bank !== next.bank ||
+            prev.mod !== next.mod ||
+            prev.date !== next.date ||
+            prev.val !== next.val ||
+            prev.splitPercentage !== next.splitPercentage);
+        if (becameShared || changedWhileShared) {
+          toUpsertRaw.push(next);
+        }
+      }
+
+      if (!toSoftDeleteIds.length && !toUpsertRaw.length) return;
+      const activeCid = await ensureActiveCoupleId();
+      if (!activeCid) return;
+
+      if (toSoftDeleteIds.length) {
+        await softDeleteSharedCoupleTransactionsBatch({
+          uid: effectiveUser.uid,
+          coupleId: activeCid,
+          sharedTxIds: toSoftDeleteIds,
+          isTestMode,
+          existingById: sharedCoupleAllDocsMapRef.current,
+        });
+      }
+
+      if (toUpsertRaw.length) {
+        const entries: UpsertSharedTxEntry[] = toUpsertRaw.map((tx) => {
+          const pct = typeof tx.splitPercentage === 'number' ? tx.splitPercentage : 50;
+          const totalVal = restorePrivateAmount(tx);
+          const calc = calculateSplitAmounts(totalVal, pct);
+          return {
+            sharedTxId: tx.sharedTxId || makeSharedTxId(effectiveUser.uid, tx.id),
+            tx,
+            totalVal: calc.totalVal,
+            splitPercentage: calc.splitPercentage,
+            myShare: calc.myAbs,
+            partnerShare: calc.partnerAbs,
+            paidByUid: tx.paidBy || effectiveUser.uid,
+            paidByName: tx.paidByName || effectiveUser.displayName,
+          };
+        });
+        await upsertSharedCoupleTransactionsBatch({
+          uid: effectiveUser.uid,
+          userName: effectiveUser.displayName,
+          coupleId: activeCid,
+          entries,
+          isTestMode,
+          existingById: sharedCoupleAllDocsMapRef.current,
+        });
+      }
+    },
+    [ensureActiveCoupleId, effectiveUser.uid, effectiveUser.displayName, isTestMode]
+  );
+
   const replaceTransactions = useCallback(
     (nextRows: Transaction[], changedIds?: number[]) => {
-      const ids = changedIds || nextRows.map((r) => r.id);
-      const prevIds = new Set(allTransactions.map((r) => r.id));
-      const nextIdSet = new Set(nextRows.map((r) => r.id));
-      const deletedIds = allTransactions
+      const prevPersonal = txStateRef.current;
+      const nextPersonalRaw = nextRows.filter((r) => !r.isRemoteCoupleShare && r.id > 0);
+      const nextRemoteSharedIds = new Set(
+        nextRows
+          .filter((r) => r.isRemoteCoupleShare && r.sharedTxId)
+          .map((r) => String(r.sharedTxId))
+      );
+      const removedRemoteSharedIds = allTransactions
+        .filter((r) => r.isRemoteCoupleShare && r.sharedTxId && !nextRemoteSharedIds.has(r.sharedTxId))
+        .map((r) => String(r.sharedTxId));
+
+      const normalizedPersonal = nextPersonalRaw.map((r) => {
+        if (r.coupleId && !r.sharedTxId) {
+          const pct = typeof r.splitPercentage === 'number' ? r.splitPercentage : 50;
+          const full = restorePrivateAmount(r);
+          const calc = calculateSplitAmounts(full, pct);
+          return {
+            ...r,
+            coupleId: isTestMode ? 'couple_sandbox_casal' : coupleId || r.coupleId,
+            totalVal: calc.totalVal,
+            splitPercentage: calc.splitPercentage,
+            val: calc.myVal,
+            sharedTxId: makeSharedTxId(effectiveUser.uid, r.id),
+            paidBy: r.paidBy || effectiveUser.uid,
+            paidByName: r.paidByName || effectiveUser.displayName,
+          };
+        }
+        return r;
+      });
+
+      const ids = (changedIds || normalizedPersonal.map((r) => r.id)).filter((id) => id > 0);
+      const prevIds = new Set(prevPersonal.map((r) => r.id));
+      const nextIdSet = new Set(normalizedPersonal.map((r) => r.id));
+      const deletedIds = prevPersonal
         .filter((r) => prevIds.has(r.id) && !nextIdSet.has(r.id))
         .map((r) => r.id);
-      persistTransactions(nextRows, ids, deletedIds);
+
+      persistTransactions(normalizedPersonal, ids, deletedIds);
+      void syncSharedDiffAfterReplace(prevPersonal, normalizedPersonal, removedRemoteSharedIds);
     },
-    [allTransactions, persistTransactions]
+    [
+      allTransactions,
+      coupleId,
+      isTestMode,
+      effectiveUser.uid,
+      effectiveUser.displayName,
+      persistTransactions,
+      syncSharedDiffAfterReplace,
+    ]
   );
 
   const computeNextMaxTxId = useCallback((): number => {
@@ -743,12 +1089,48 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return maxId;
   }, []);
 
+  const syncNewlyCreatedSharedRows = useCallback(
+    async (created: Transaction[]) => {
+      const sharedRows = created.filter((r) => Boolean(r.coupleId));
+      if (!sharedRows.length) return;
+      const activeCid = await ensureActiveCoupleId();
+      if (!activeCid) return;
+
+      const entries: UpsertSharedTxEntry[] = sharedRows.map((tx) => {
+        const pct = typeof tx.splitPercentage === 'number' ? tx.splitPercentage : 50;
+        const full = restorePrivateAmount(tx);
+        const calc = calculateSplitAmounts(full, pct);
+        return {
+          sharedTxId: tx.sharedTxId || makeSharedTxId(effectiveUser.uid, tx.id),
+          tx,
+          totalVal: calc.totalVal,
+          splitPercentage: calc.splitPercentage,
+          myShare: calc.myAbs,
+          partnerShare: calc.partnerAbs,
+          paidByUid: tx.paidBy || effectiveUser.uid,
+          paidByName: tx.paidByName || effectiveUser.displayName,
+        };
+      });
+
+      await upsertSharedCoupleTransactionsBatch({
+        uid: effectiveUser.uid,
+        userName: effectiveUser.displayName,
+        coupleId: activeCid,
+        entries,
+        isTestMode,
+        existingById: sharedCoupleAllDocsMapRef.current,
+      });
+    },
+    [ensureActiveCoupleId, effectiveUser.uid, effectiveUser.displayName, isTestMode]
+  );
+
   const addTransactions = useCallback(
     (rowsToAdd: Omit<Transaction, 'id'>[]): Transaction[] => {
       let maxId = computeNextMaxTxId();
+      const activeCid = isTestMode ? 'couple_sandbox_casal' : coupleId;
       const created: Transaction[] = rowsToAdd.map((r) => {
         maxId += 1;
-        return migrateRow(
+        const migrated = migrateRow(
           {
             ...r,
             id: maxId,
@@ -756,15 +1138,38 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
           configs.categorias.ren
         );
+        if (migrated.coupleId) {
+          const pct = typeof migrated.splitPercentage === 'number' ? migrated.splitPercentage : 50;
+          const full = restorePrivateAmount(migrated);
+          const calc = calculateSplitAmounts(full, pct);
+          migrated.coupleId = activeCid || migrated.coupleId;
+          migrated.totalVal = calc.totalVal;
+          migrated.splitPercentage = calc.splitPercentage;
+          migrated.val = calc.myVal;
+          migrated.sharedTxId = migrated.sharedTxId || makeSharedTxId(effectiveUser.uid, migrated.id);
+          migrated.paidBy = migrated.paidBy || effectiveUser.uid;
+          migrated.paidByName = migrated.paidByName || effectiveUser.displayName;
+        }
+        return migrated;
       });
       const next = [...txStateRef.current, ...created];
       persistTransactions(
         next,
         created.map((c) => c.id)
       );
+      void syncNewlyCreatedSharedRows(created);
       return created;
     },
-    [computeNextMaxTxId, effectiveUser.uid, configs.categorias.ren, persistTransactions]
+    [
+      computeNextMaxTxId,
+      isTestMode,
+      coupleId,
+      effectiveUser.uid,
+      effectiveUser.displayName,
+      configs.categorias.ren,
+      persistTransactions,
+      syncNewlyCreatedSharedRows,
+    ]
   );
 
   const addTransactionsBatch = useCallback(
@@ -789,9 +1194,10 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       let maxId = computeNextMaxTxId();
+      const activeCid = isTestMode ? 'couple_sandbox_casal' : coupleId;
       const created: Transaction[] = rowsToAdd.map((r) => {
         maxId += 1;
-        return migrateRow(
+        const migrated = migrateRow(
           {
             ...r,
             id: maxId,
@@ -799,13 +1205,26 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
           configs.categorias.ren
         );
+        if (migrated.coupleId) {
+          const pct = typeof migrated.splitPercentage === 'number' ? migrated.splitPercentage : 50;
+          const full = restorePrivateAmount(migrated);
+          const calc = calculateSplitAmounts(full, pct);
+          migrated.coupleId = activeCid || migrated.coupleId;
+          migrated.totalVal = calc.totalVal;
+          migrated.splitPercentage = calc.splitPercentage;
+          migrated.val = calc.myVal;
+          migrated.sharedTxId = migrated.sharedTxId || makeSharedTxId(effectiveUser.uid, migrated.id);
+          migrated.paidBy = migrated.paidBy || effectiveUser.uid;
+          migrated.paidByName = migrated.paidByName || effectiveUser.displayName;
+        }
+        return migrated;
       });
 
       const sorted = [...txStateRef.current, ...created].sort((a, b) =>
         a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id
       );
       txStateRef.current = sorted;
-      setAllTransactions(sorted);
+      setPersonalTransactions(sorted);
 
       if (pushTimerRef.current) {
         window.clearTimeout(pushTimerRef.current);
@@ -831,6 +1250,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (storeRef.current) {
         await storeRef.current.upsertTransactionsBatch(created, !isTestMode ? meta : undefined);
       }
+
+      void syncNewlyCreatedSharedRows(created);
 
       const canCloudSync =
         !isTestMode &&
@@ -935,12 +1356,65 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         syncingRef.current = false;
       }
     },
-    [computeNextMaxTxId, effectiveUser.uid, configs.categorias.ren, isTestMode, schedulePush]
+    [
+      computeNextMaxTxId,
+      isTestMode,
+      coupleId,
+      effectiveUser.uid,
+      effectiveUser.displayName,
+      configs.categorias.ren,
+      schedulePush,
+      syncNewlyCreatedSharedRows,
+    ]
   );
 
   const updateTransaction = useCallback(
     (id: number, patch: Partial<Transaction>) => {
-      const existing = allTransactions.find((r) => r.id === id);
+      if (id < 0) {
+        const remoteView = allTransactions.find((r) => r.id === id);
+        if (!remoteView || !remoteView.sharedTxId || !remoteView.coupleId) return;
+        const stx = sharedCoupleAllDocsMapRef.current.get(remoteView.sharedTxId);
+        if (!stx) return;
+        const nextVal = typeof patch.val === 'number' ? patch.val : remoteView.val;
+        const totalSigned =
+          typeof patch.totalVal === 'number'
+            ? patch.totalVal
+            : typeof remoteView.totalVal === 'number'
+              ? remoteView.totalVal
+              : stx.type === 'despesa'
+                ? -stx.amount
+                : stx.amount;
+        const absAmount = round2(Math.abs(totalSigned));
+        const nextPartnerAbs = round2(Math.abs(nextVal));
+        const nextMyAbs = round2(Math.max(0, absAmount - nextPartnerAbs));
+        const nextOwnerPct =
+          typeof patch.splitPercentage === 'number'
+            ? round2(100 - patch.splitPercentage)
+            : absAmount > 0
+              ? round2((nextMyAbs / absAmount) * 100)
+              : stx.splitPercentage;
+        void updateSharedCoupleTransactionFields({
+          uid: effectiveUser.uid,
+          coupleId: remoteView.coupleId,
+          sharedTxId: remoteView.sharedTxId,
+          patch: {
+            desc: patch.desc ?? stx.desc,
+            cat: patch.cat ?? stx.cat,
+            bank: patch.bank ?? stx.bank,
+            mod: patch.mod ?? stx.mod,
+            date: patch.date ?? stx.date,
+            amount: absAmount,
+            myShare: nextMyAbs,
+            partnerShare: nextPartnerAbs,
+            splitPercentage: nextOwnerPct,
+            type: totalSigned >= 0 ? 'receita' : 'despesa',
+          },
+          isTestMode,
+        });
+        return;
+      }
+
+      const existing = txStateRef.current.find((r) => r.id === id);
       if (!existing) return;
       const updated = migrateRow(
         {
@@ -949,39 +1423,151 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
         configs.categorias.ren
       );
-      const next = allTransactions.map((r) => (r.id === id ? updated : r));
+      const next = txStateRef.current.map((r) => (r.id === id ? updated : r));
       persistTransactions(next, [id], []);
+
+      if (updated.sharedTxId && updated.coupleId) {
+        const totalSigned =
+          typeof updated.totalVal === 'number' && Number.isFinite(updated.totalVal)
+            ? updated.totalVal
+            : updated.val;
+        const pct =
+          typeof updated.splitPercentage === 'number' && Number.isFinite(updated.splitPercentage)
+            ? updated.splitPercentage
+            : 50;
+        const calc = calculateSplitAmounts(totalSigned, pct);
+        void updateSharedCoupleTransactionFields({
+          uid: effectiveUser.uid,
+          coupleId: updated.coupleId,
+          sharedTxId: updated.sharedTxId,
+          patch: {
+            desc: updated.desc,
+            cat: updated.cat,
+            bank: updated.bank,
+            mod: updated.mod,
+            date: updated.date,
+            amount: calc.absTotal,
+            splitPercentage: calc.splitPercentage,
+            myShare: calc.myAbs,
+            partnerShare: calc.partnerAbs,
+            type: totalSigned >= 0 ? 'receita' : 'despesa',
+          },
+          isTestMode,
+        });
+      }
     },
-    [allTransactions, configs.categorias.ren, persistTransactions]
+    [
+      allTransactions,
+      configs.categorias.ren,
+      persistTransactions,
+      effectiveUser.uid,
+      isTestMode,
+    ]
   );
 
   const deleteTransaction = useCallback(
     (id: number) => {
-      const target = allTransactions.find((r) => r.id === id);
+      if (id < 0) {
+        const remoteView = allTransactions.find((r) => r.id === id);
+        if (!remoteView || !remoteView.sharedTxId || !remoteView.coupleId) return;
+        const cid = remoteView.coupleId;
+        const stxId = remoteView.sharedTxId;
+        void softDeleteSharedCoupleTransactionsBatch({
+          uid: effectiveUser.uid,
+          coupleId: cid,
+          sharedTxIds: [stxId],
+          isTestMode,
+          existingById: sharedCoupleAllDocsMapRef.current,
+        });
+        showToast(`Excluído do casal: ${remoteView.desc}`, () => {
+          void updateSharedCoupleTransactionFields({
+            uid: effectiveUser.uid,
+            coupleId: cid,
+            sharedTxId: stxId,
+            patch: { deletedAt: null },
+            isTestMode,
+          });
+        });
+        return;
+      }
+
+      const target = txStateRef.current.find((r) => r.id === id);
       if (!target) return;
       const snapshot = { ...target };
-      const next = allTransactions.filter((r) => r.id !== id);
+      const next = txStateRef.current.filter((r) => r.id !== id);
       persistTransactions(next, [], [id]);
+
+      if (target.sharedTxId && target.coupleId) {
+        const cid = target.coupleId;
+        const stxId = target.sharedTxId;
+        void softDeleteSharedCoupleTransactionsBatch({
+          uid: effectiveUser.uid,
+          coupleId: cid,
+          sharedTxIds: [stxId],
+          isTestMode,
+          existingById: sharedCoupleAllDocsMapRef.current,
+        });
+        showToast(`Excluído: ${target.desc}`, () => {
+          const restored = [...txStateRef.current, snapshot];
+          persistTransactions(restored, [snapshot.id], []);
+          void updateSharedCoupleTransactionFields({
+            uid: effectiveUser.uid,
+            coupleId: cid,
+            sharedTxId: stxId,
+            patch: { deletedAt: null },
+            isTestMode,
+          });
+        });
+        return;
+      }
+
       showToast(`Excluído: ${target.desc}`, () => {
         const restored = [...txStateRef.current, snapshot];
         persistTransactions(restored, [snapshot.id], []);
       });
     },
-    [allTransactions, persistTransactions, showToast]
+    [allTransactions, persistTransactions, effectiveUser.uid, isTestMode, showToast]
   );
 
   const bulkUpdateTransactions = useCallback(
     (ids: Set<number>, updater: (tx: Transaction) => Transaction) => {
       const changed: number[] = [];
-      const next = allTransactions.map((r) => {
+      const next = txStateRef.current.map((r) => {
         if (!ids.has(r.id)) return r;
         const updated = migrateRow(updater({ ...r }), configs.categorias.ren);
         changed.push(r.id);
         return updated;
       });
       persistTransactions(next, changed, []);
+
+      for (const r of next) {
+        if (!ids.has(r.id)) continue;
+        if (r.sharedTxId && r.coupleId) {
+          const totalSigned = restorePrivateAmount(r);
+          const pct = typeof r.splitPercentage === 'number' ? r.splitPercentage : 50;
+          const calc = calculateSplitAmounts(totalSigned, pct);
+          void updateSharedCoupleTransactionFields({
+            uid: effectiveUser.uid,
+            coupleId: r.coupleId,
+            sharedTxId: r.sharedTxId,
+            patch: {
+              desc: r.desc,
+              cat: r.cat,
+              bank: r.bank,
+              mod: r.mod,
+              date: r.date,
+              amount: calc.absTotal,
+              splitPercentage: calc.splitPercentage,
+              myShare: calc.myAbs,
+              partnerShare: calc.partnerAbs,
+              type: totalSigned >= 0 ? 'receita' : 'despesa',
+            },
+            isTestMode,
+          });
+        }
+      }
     },
-    [allTransactions, configs.categorias.ren, persistTransactions]
+    [configs.categorias.ren, persistTransactions, effectiveUser.uid, isTestMode]
   );
 
   const updateConfig = useCallback(
@@ -1020,8 +1606,235 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showToast('Vínculo do Casal removido.');
   }, [updateConfig, showToast]);
 
+  const shareTransactionsWithCouple = useCallback(
+    async (txIds: number[], splitPercentage = 50) => {
+      const uniqueIds = Array.from(new Set(txIds));
+      if (!uniqueIds.length) return;
+
+      const activeCid = await ensureActiveCoupleId();
+      if (!activeCid) {
+        throw new Error(
+          'Vincule primeiro o e-mail/UID do Casal em Configurações → Acesso & Casal.'
+        );
+      }
+
+      const idSet = new Set(uniqueIds);
+      const dirtyPersonalIds: number[] = [];
+      const upsertEntries: UpsertSharedTxEntry[] = [];
+
+      const nextPersonal = txStateRef.current.map((tx) => {
+        if (!idSet.has(tx.id)) return tx;
+        const fullTotal = restorePrivateAmount(tx);
+        const calc = calculateSplitAmounts(fullTotal, splitPercentage);
+        const sharedTxId = tx.sharedTxId || makeSharedTxId(effectiveUser.uid, tx.id);
+        const paidBy = tx.paidBy || effectiveUser.uid;
+        const paidByName = tx.paidByName || effectiveUser.displayName;
+
+        const updated: Transaction = {
+          ...tx,
+          val: calc.myVal,
+          totalVal: calc.totalVal,
+          splitPercentage: calc.splitPercentage,
+          coupleId: activeCid,
+          sharedTxId,
+          paidBy,
+          paidByName,
+          sharedWith: null,
+        };
+        dirtyPersonalIds.push(tx.id);
+        upsertEntries.push({
+          sharedTxId,
+          tx: updated,
+          totalVal: calc.totalVal,
+          splitPercentage: calc.splitPercentage,
+          myShare: calc.myAbs,
+          partnerShare: calc.partnerAbs,
+          paidByUid: paidBy,
+          paidByName,
+        });
+        return updated;
+      });
+
+      if (dirtyPersonalIds.length > 0) {
+        persistTransactions(nextPersonal, dirtyPersonalIds, []);
+      }
+
+      if (upsertEntries.length > 0) {
+        await upsertSharedCoupleTransactionsBatch({
+          uid: effectiveUser.uid,
+          userName: effectiveUser.displayName,
+          coupleId: activeCid,
+          entries: upsertEntries,
+          isTestMode,
+          existingById: sharedCoupleAllDocsMapRef.current,
+        });
+      }
+
+      // Also handle remote partner-created transactions if selected
+      for (const remoteId of uniqueIds) {
+        if (remoteId >= 0) continue;
+        const remoteView = allTransactions.find((r) => r.id === remoteId);
+        if (!remoteView?.sharedTxId) continue;
+        const stx = sharedCoupleAllDocsMapRef.current.get(remoteView.sharedTxId);
+        if (!stx) continue;
+        const signedTotal = stx.type === 'despesa' ? -stx.amount : stx.amount;
+        // User selected splitPercentage for *their* share (partnerShare on remote owner doc)
+        const ownerPct = round2(100 - Math.max(0, Math.min(100, splitPercentage)));
+        const calc = calculateSplitAmounts(signedTotal, ownerPct);
+        await updateSharedCoupleTransactionFields({
+          uid: effectiveUser.uid,
+          coupleId: activeCid,
+          sharedTxId: stx.id,
+          patch: {
+            splitPercentage: calc.splitPercentage,
+            myShare: calc.myAbs,
+            partnerShare: calc.partnerAbs,
+          },
+          isTestMode,
+        });
+      }
+
+      const pctLabel = `${Math.round(splitPercentage)}/${Math.round(100 - splitPercentage)}`;
+      showToast(
+        uniqueIds.length === 1
+          ? `Lançamento compartilhado (${pctLabel}) em tempo real com o casal.`
+          : `${uniqueIds.length} lançamentos compartilhados (${pctLabel}) com o casal.`
+      );
+    },
+    [
+      ensureActiveCoupleId,
+      effectiveUser.uid,
+      effectiveUser.displayName,
+      persistTransactions,
+      isTestMode,
+      allTransactions,
+      showToast,
+    ]
+  );
+
+  const makeTransactionsPrivate = useCallback(
+    async (txIds: number[]) => {
+      const uniqueIds = Array.from(new Set(txIds));
+      if (!uniqueIds.length) return;
+      const idSet = new Set(uniqueIds);
+
+      const dirtyPersonalIds: number[] = [];
+      const softDeleteIds: string[] = [];
+
+      const nextPersonal = txStateRef.current.map((tx) => {
+        if (!idSet.has(tx.id)) return tx;
+        const restoredVal = restorePrivateAmount(tx);
+        if (tx.sharedTxId) {
+          softDeleteIds.push(tx.sharedTxId);
+        } else if (tx.coupleId) {
+          softDeleteIds.push(makeSharedTxId(effectiveUser.uid, tx.id));
+        }
+        dirtyPersonalIds.push(tx.id);
+        return {
+          ...tx,
+          val: restoredVal,
+          coupleId: null,
+          sharedWith: null,
+          totalVal: null,
+          splitPercentage: null,
+          sharedTxId: null,
+          paidBy: null,
+          paidByName: null,
+        };
+      });
+
+      for (const remoteId of uniqueIds) {
+        if (remoteId >= 0) continue;
+        const remoteView = allTransactions.find((r) => r.id === remoteId);
+        if (remoteView?.sharedTxId) {
+          softDeleteIds.push(remoteView.sharedTxId);
+        }
+      }
+
+      if (dirtyPersonalIds.length > 0) {
+        persistTransactions(nextPersonal, dirtyPersonalIds, []);
+      }
+
+      if (softDeleteIds.length > 0) {
+        const activeCid = await ensureActiveCoupleId();
+        if (activeCid) {
+          await softDeleteSharedCoupleTransactionsBatch({
+            uid: effectiveUser.uid,
+            coupleId: activeCid,
+            sharedTxIds: softDeleteIds,
+            isTestMode,
+            existingById: sharedCoupleAllDocsMapRef.current,
+          });
+        }
+      }
+
+      showToast(
+        uniqueIds.length === 1
+          ? 'Lançamento tornado privado e valor 100% restaurado.'
+          : `${uniqueIds.length} lançamentos tornados privados (100% restaurados).`
+      );
+    },
+    [allTransactions, effectiveUser.uid, ensureActiveCoupleId, isTestMode, persistTransactions, showToast]
+  );
+
   const shareTransactionWithPartner = useCallback(
-    async (txId: number, totalVal: number, myVal: number, partnerVal: number) => {
+    async (
+      txId: number,
+      totalVal: number,
+      myVal: number,
+      partnerVal: number,
+      splitPercentage?: number
+    ) => {
+      const activeCid = await ensureActiveCoupleId();
+      const absTotal = Math.abs(totalVal);
+      const inferredPct =
+        typeof splitPercentage === 'number' && Number.isFinite(splitPercentage)
+          ? splitPercentage
+          : absTotal > 0
+            ? round2((Math.abs(myVal) / absTotal) * 100)
+            : 50;
+
+      if (activeCid) {
+        const tx = txStateRef.current.find((r) => r.id === txId);
+        if (!tx) return;
+        const calc = calculateSplitAmounts(totalVal, inferredPct);
+        const sharedTxId = tx.sharedTxId || makeSharedTxId(effectiveUser.uid, tx.id);
+        const updatedTx: Transaction = {
+          ...tx,
+          val: round2(myVal),
+          totalVal: round2(totalVal),
+          splitPercentage: calc.splitPercentage,
+          coupleId: activeCid,
+          sharedTxId,
+          paidBy: tx.paidBy || effectiveUser.uid,
+          paidByName: tx.paidByName || effectiveUser.displayName,
+          sharedWith: null,
+        };
+        const next = txStateRef.current.map((r) => (r.id === txId ? updatedTx : r));
+        persistTransactions(next, [txId], []);
+
+        await upsertSharedCoupleTransactionsBatch({
+          uid: effectiveUser.uid,
+          userName: effectiveUser.displayName,
+          coupleId: activeCid,
+          entries: [
+            {
+              sharedTxId,
+              tx: updatedTx,
+              totalVal: round2(totalVal),
+              splitPercentage: calc.splitPercentage,
+              myShare: round2(Math.abs(myVal)),
+              partnerShare: round2(Math.abs(partnerVal)),
+              paidByUid: updatedTx.paidBy || effectiveUser.uid,
+              paidByName: updatedTx.paidByName || effectiveUser.displayName,
+            },
+          ],
+          isTestMode,
+          existingById: sharedCoupleAllDocsMapRef.current,
+        });
+        return;
+      }
+
       if (!partnerLink) {
         throw new Error('Vincule primeiro o e-mail/UID do Casal em Configurações → Acesso & Casal.');
       }
@@ -1040,6 +1853,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const updatedTx: Transaction = {
         ...tx,
         val: Math.round(myVal * 100) / 100,
+        totalVal: Math.round(totalVal * 100) / 100,
+        splitPercentage: inferredPct,
         sharedWith: {
           shareId: sharePayload.shareId,
           partnerUid: partnerLink.partnerUid,
@@ -1059,7 +1874,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       showToast(`Referência enviada para validação de ${partnerLink.partnerName}.`);
     },
-    [partnerLink, effectiveUser, isTestMode, persistTransactions, showToast]
+    [ensureActiveCoupleId, partnerLink, effectiveUser, isTestMode, persistTransactions, showToast]
   );
 
   const validateIncomingShare = useCallback(
@@ -1288,11 +2103,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!isTestMode || !storeRef.current) return;
     await storeRef.current.clearFinanceStores();
     await new ShoppingIdbStore(effectiveUser.uid, true).clearShoppingStores();
+    clearSandboxSharedTxs();
     storeRef.current.close();
     await storeRef.current.open();
     const reloaded = await storeRef.current.loadAll();
     const localInbox = await localRepo.loadFinanceInbox(SANDBOX_TEST_UID);
-    setAllTransactions(reloaded.transactions);
+    setPersonalTransactions(reloaded.transactions);
+    setSharedCoupleAllDocs([]);
     setConfigs(reloaded.configs);
     inboxStateRef.current = localInbox;
     setFinanceInboxItems(localInbox);
@@ -1306,12 +2123,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await storeRef.current.clearFinanceStores();
     }
     await new ShoppingIdbStore(effectiveUser.uid, isTestMode).clearShoppingStores();
+    if (isTestMode) clearSandboxSharedTxs();
     for (const item of inboxStateRef.current) {
       await localRepo.deleteFinanceInboxItem(inboxStorageUid, item.id);
     }
     inboxStateRef.current = [];
     setFinanceInboxItems([]);
-    setAllTransactions([]);
+    setPersonalTransactions([]);
+    setSharedCoupleAllDocs([]);
     const defaults = createDefaultConfigs();
     setConfigs(defaults);
     syncMetaRef.current = createDefaultSyncMeta();
@@ -1334,7 +2153,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unsubInboxRef.current = null;
     }
 
-    setAllTransactions([]);
+    setPersonalTransactions([]);
+    setSharedCoupleAllDocs([]);
     setConfigs(createDefaultConfigs());
     setIncomingShares([]);
     inboxStateRef.current = [];
@@ -1472,6 +2292,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ready,
         dbName,
         coupleId,
+        coupleResolved,
         theme,
         isDark,
         setTheme,
@@ -1486,9 +2307,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         restoreFinanceTips,
         partnerLink,
         incomingShares,
+        sharedCoupleTransactions,
+        coupleSettlement,
         savePartnerLink,
         clearPartnerLink,
         shareTransactionWithPartner,
+        shareTransactionsWithCouple,
+        makeTransactionsPrivate,
         validateIncomingShare,
         allTransactions,
         bills,

@@ -784,8 +784,9 @@ service cloud.firestore {
           'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'coupleId', 'createdByUid', 'createdByName', 'title',
-          'amount', 'type', 'category', 'date', 'splitMode', 'note',
+          'id', 'coupleId', 'createdByUid', 'createdByName', 'paidBy', 'paidByName',
+          'sourceTxId', 'title', 'amount', 'splitPercentage', 'myShare', 'partnerShare',
+          'type', 'category', 'bank', 'mod', 'date', 'splitMode', 'note', 'deletedAt',
           'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.id == transactionId
@@ -794,13 +795,22 @@ service cloud.firestore {
         && isValidId(data.coupleId)
         && isValidId(data.createdByUid)
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && (!('paidBy' in data) || isOptString(data.paidBy, 128))
+        && (!('paidByName' in data) || isOptString(data.paidByName, 120))
+        && (!('sourceTxId' in data) || isOptNumber(data.sourceTxId, 0, 9999999999999))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 1000000000
+        && (!('splitPercentage' in data) || isOptNumber(data.splitPercentage, 0, 100))
+        && (!('myShare' in data) || isOptNumber(data.myShare, 0, 1000000000))
+        && (!('partnerShare' in data) || isOptNumber(data.partnerShare, 0, 1000000000))
         && data.type in ['receita', 'despesa']
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && (!('bank' in data) || isOptString(data.bank, 80))
+        && (!('mod' in data) || data.mod in ['', 'Crédito', 'Débito', 'Dinheiro', 'Pix', 'Benefício'])
         && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.splitMode in ['50_50', 'proporcional', 'individual']
         && data.note is string && data.note.size() <= 500
+        && (!('deletedAt' in data) || isOptNumber(data.deletedAt, 0, 9999999999999))
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -825,7 +835,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'clientId', 'ownerId', 'date', 'bank', 'desc', 'cat',
           'val', 'mod', 'kind', 'ign', 'orig',
-          'shareRefId', 'sharedWith', 'coupleId', 'createdAt', 'updatedAt'
+          'shareRefId', 'sharedWith', 'coupleId',
+          'totalVal', 'splitPercentage', 'sharedTxId', 'paidBy', 'paidByName',
+          'createdAt', 'updatedAt'
         ])
         && (data.clientId is int || data.clientId is float)
         && data.ownerId == request.auth.uid
@@ -853,9 +865,13 @@ service cloud.firestore {
         )
         && (
           !('coupleId' in data)
-          || data.coupleId == null
-          || (data.coupleId is string && data.coupleId.size() <= 128)
+          || isOptString(data.coupleId, 128)
         )
+        && (!('totalVal' in data) || isOptNumber(data.totalVal, -1000000000, 1000000000))
+        && (!('splitPercentage' in data) || isOptNumber(data.splitPercentage, 0, 100))
+        && (!('sharedTxId' in data) || isOptString(data.sharedTxId, 128))
+        && (!('paidBy' in data) || isOptString(data.paidBy, 128))
+        && (!('paidByName' in data) || isOptString(data.paidByName, 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1966,7 +1982,9 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'amount', 'type', 'category', 'date', 'splitMode', 'note',
+            'title', 'amount', 'type', 'category', 'bank', 'mod', 'date',
+            'splitMode', 'splitPercentage', 'myShare', 'partnerShare',
+            'paidBy', 'paidByName', 'sourceTxId', 'note', 'deletedAt',
             'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(transactionId) && isCoupleMember(coupleId);

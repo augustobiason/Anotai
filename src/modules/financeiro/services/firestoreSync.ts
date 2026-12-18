@@ -113,6 +113,17 @@ function toFirestoreTxCreate(tx: Transaction, uid: string) {
     shareRefId: tx.shareRefId ? cleanId(tx.shareRefId) : '',
     sharedWith: tx.sharedWith ? sanitizeFirestoreValue(tx.sharedWith) : null,
     coupleId: tx.coupleId ? cleanId(tx.coupleId) : '',
+    totalVal:
+      typeof tx.totalVal === 'number' && Number.isFinite(tx.totalVal)
+        ? Math.round(tx.totalVal * 100) / 100
+        : null,
+    splitPercentage:
+      typeof tx.splitPercentage === 'number' && Number.isFinite(tx.splitPercentage)
+        ? Math.max(0, Math.min(100, Math.round(tx.splitPercentage * 100) / 100))
+        : null,
+    sharedTxId: tx.sharedTxId ? cleanId(tx.sharedTxId) : '',
+    paidBy: tx.paidBy ? cleanId(tx.paidBy) : '',
+    paidByName: tx.paidByName ? String(tx.paidByName).slice(0, 120) : '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -134,6 +145,17 @@ function toFirestoreTxUpdate(tx: Transaction) {
     shareRefId: tx.shareRefId ? cleanId(tx.shareRefId) : '',
     sharedWith: tx.sharedWith ? sanitizeFirestoreValue(tx.sharedWith) : null,
     coupleId: tx.coupleId ? cleanId(tx.coupleId) : '',
+    totalVal:
+      typeof tx.totalVal === 'number' && Number.isFinite(tx.totalVal)
+        ? Math.round(tx.totalVal * 100) / 100
+        : null,
+    splitPercentage:
+      typeof tx.splitPercentage === 'number' && Number.isFinite(tx.splitPercentage)
+        ? Math.max(0, Math.min(100, Math.round(tx.splitPercentage * 100) / 100))
+        : null,
+    sharedTxId: tx.sharedTxId ? cleanId(tx.sharedTxId) : '',
+    paidBy: tx.paidBy ? cleanId(tx.paidBy) : '',
+    paidByName: tx.paidByName ? String(tx.paidByName).slice(0, 120) : '',
     updatedAt: serverTimestamp(),
   };
 }
@@ -149,6 +171,17 @@ function mapSnapshotTx(docId: string, data: Record<string, unknown>): Transactio
     docId,
     ownerId: String(data.ownerId || ''),
     coupleId: typeof data.coupleId === 'string' && data.coupleId ? data.coupleId : null,
+    totalVal:
+      typeof data.totalVal === 'number' && Number.isFinite(data.totalVal)
+        ? Math.round(data.totalVal * 100) / 100
+        : null,
+    splitPercentage:
+      typeof data.splitPercentage === 'number' && Number.isFinite(data.splitPercentage)
+        ? Math.round(data.splitPercentage * 100) / 100
+        : null,
+    sharedTxId: typeof data.sharedTxId === 'string' && data.sharedTxId ? data.sharedTxId : null,
+    paidBy: typeof data.paidBy === 'string' && data.paidBy ? data.paidBy : null,
+    paidByName: typeof data.paidByName === 'string' && data.paidByName ? data.paidByName : null,
     date,
     bank: String(data.bank || ''),
     desc: String(data.desc || ''),
