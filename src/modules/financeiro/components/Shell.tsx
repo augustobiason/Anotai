@@ -22,11 +22,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useAnotai as useHostAnotai } from '../../../context/AnotaiContext';
+import { FirstUseTour } from '../../../components/FirstUseTour';
+import { SheetDragHandle } from '../../../components/SheetDragHandle';
 import { SidebarUserFooter } from '../../../components/shell/SidebarUserFooter';
 import { UnifiedHeader, type SyncChipInfo } from '../../../components/shell/UnifiedHeader';
 import { useSidebarCollapsed } from '../../../components/shell/useSidebarCollapsed';
+import { useSwipeToDismiss } from '../../../hooks/useSwipeToDismiss';
 import type { ModuleId } from '../../../types/anotai';
 import { getAllowedPartnerModules } from '../../../utils/rbac';
+import { isTourSeen, markTourSeen, type TourModuleId } from '../../../utils/tours';
 import { useFinance } from '../context/FinanceContext';
 import type { AnalysisPeriod } from '../types/finance';
 import { smartDefaultAP } from '../utils/analytics';
@@ -100,6 +104,23 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
   const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState('');
+  const [tourOpen, setTourOpen] = useState(false);
+
+  const mobileMenuSwipe = useSwipeToDismiss({
+    open: mobileMenuOpen,
+    onClose: () => setMobileMenuOpen(false),
+  });
+
+  useEffect(() => {
+    if (!isTourSeen('financeiro')) {
+      setTourOpen(true);
+    }
+  }, []);
+
+  const handleCloseTour = (id: TourModuleId) => {
+    markTourSeen(id);
+    setTourOpen(false);
+  };
 
   useEffect(() => {
     setAp((prev) => {
@@ -417,6 +438,8 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
           onOpenAi={() => openAiAssistant()}
           tipsEnabled={showTips}
           onToggleTips={toggleShowTips}
+          onOpenTour={() => setTourOpen(true)}
+          tourLabel="Ver guia rápido do Painel Financeiro"
           primaryAction={{
             label: 'Novo lançamento',
             onClick: () => onOpenEntryModal('manual'),
@@ -548,6 +571,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-[2px]"
+          style={mobileMenuSwipe.backdropStyle}
           onClick={() => setMobileMenuOpen(false)}
           role="dialog"
           aria-modal="true"
@@ -555,8 +579,11 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
         >
           <div
             className="w-full rounded-t-[var(--radius-sheet)] border-t border-[var(--border)] bg-[var(--surface)] p-4 pb-safe shadow-[var(--shadow-popover)]"
+            style={mobileMenuSwipe.sheetStyle}
+            {...mobileMenuSwipe.containerDragHandlers}
             onClick={(e) => e.stopPropagation()}
           >
+            <SheetDragHandle dragHandlers={mobileMenuSwipe.handleDragHandlers} hideClassName="lg:hidden" className="-mt-1 pb-2 pt-1" />
             <div className="mb-3 flex items-center justify-between">
               <span className="font-display text-base font-semibold">Menu Painel Financeiro</span>
               <button
@@ -695,11 +722,21 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
         </div>
       )}
 
-      <FinanceTipsPopup
-        currentPath={currentPath}
-        pageTitle={pageTitle}
+      <FirstUseTour
+        tourId="financeiro"
+        open={tourOpen}
         sidebarCollapsed={sidebarCollapsed}
+        onComplete={handleCloseTour}
+        onSkip={handleCloseTour}
       />
+
+      {!tourOpen && (
+        <FinanceTipsPopup
+          currentPath={currentPath}
+          pageTitle={pageTitle}
+          sidebarCollapsed={sidebarCollapsed}
+        />
+      )}
 
       {/* Global Toast */}
       {toast && (

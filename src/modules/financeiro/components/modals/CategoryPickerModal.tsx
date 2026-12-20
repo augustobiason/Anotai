@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
+import { SheetDragHandle } from '../../../../components/SheetDragHandle';
+import { useSwipeToDismiss } from '../../../../hooks/useSwipeToDismiss';
 import { CAT_ICONS, PAL } from '../../utils/financeRules';
 import { safeHex } from '../../utils/format';
 import { CategoryIcon } from '../CategoryIcon';
@@ -40,9 +42,12 @@ export const CategoryPickerModal: React.FC<CategoryPickerModalProps> = ({
     onClose();
   };
 
+  const swipe = useSwipeToDismiss({ onClose });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -50,8 +55,11 @@ export const CategoryPickerModal: React.FC<CategoryPickerModalProps> = ({
     >
       <div
         className="w-full max-w-md rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         onClick={(e) => e.stopPropagation()}
       >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
         <div className="mb-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <span

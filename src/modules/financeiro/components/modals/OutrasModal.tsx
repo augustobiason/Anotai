@@ -1,5 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { SheetDragHandle } from '../../../../components/SheetDragHandle';
+import { useSwipeToDismiss } from '../../../../hooks/useSwipeToDismiss';
 import { brl, pct } from '../../utils/format';
 
 interface OutrasItem {
@@ -16,9 +18,12 @@ interface OutrasModalProps {
 }
 
 export const OutrasModal: React.FC<OutrasModalProps> = ({ title, total, items, onClose }) => {
+  const swipe = useSwipeToDismiss({ onClose });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -26,8 +31,11 @@ export const OutrasModal: React.FC<OutrasModalProps> = ({ title, total, items, o
     >
       <div
         className="w-full max-w-md rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         onClick={(e) => e.stopPropagation()}
       >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
         <div className="mb-3 flex items-center justify-between">
           <h3 className="!m-0 !bg-none !p-0 text-base font-semibold">{title}</h3>
           <button type="button" onClick={onClose} className="icon-square-btn" aria-label="Fechar">

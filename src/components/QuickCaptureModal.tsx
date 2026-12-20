@@ -39,7 +39,9 @@ import {
 import { createId, formatBytes, shiftYmd, toYmd } from '../utils/format';
 import { extractMentionedRecordIds } from '../utils/mentions';
 import { SANDBOX_TEST_UID } from '../utils/rbac';
+import { useSwipeToDismiss } from '../hooks/useSwipeToDismiss';
 import { MentionAutocompleteField } from './MentionAutocompleteField';
+import { SheetDragHandle } from './SheetDragHandle';
 import { TagInputWithSuggestions } from './TagInputWithSuggestions';
 
 const MAX_ATTACHMENT_BYTES = 4_000_000;
@@ -234,6 +236,11 @@ export function QuickCaptureModal() {
     () => (sourceUrl.trim() ? '' : extractFirstSafeUrl(content)),
     [content, sourceUrl]
   );
+
+  const swipe = useSwipeToDismiss({
+    open: captureOpen,
+    onClose: closeQuickCapture,
+  });
 
   if (!captureOpen) return null;
 
@@ -454,6 +461,7 @@ export function QuickCaptureModal() {
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-capture-title"
@@ -462,9 +470,11 @@ export function QuickCaptureModal() {
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe text-[var(--foreground)] sm:rounded-xl sm:p-6"
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
 
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] pb-3">
           <div>

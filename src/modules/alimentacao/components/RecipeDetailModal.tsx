@@ -10,6 +10,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { SheetDragHandle } from '../../../components/SheetDragHandle';
+import { useSwipeToDismiss } from '../../../hooks/useSwipeToDismiss';
 import type { MealRecipe } from '../types/mealPlan';
 import { formatIngredientDisplay } from '../utils/mealHelpers';
 
@@ -44,6 +46,12 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
     setDeleting(false);
   }, [recipe?.id]);
 
+  const swipe = useSwipeToDismiss({
+    open: Boolean(recipe),
+    enabled: !deleting,
+    onClose,
+  });
+
   if (!recipe) return null;
 
   const toggleIngredient = (id: string) => {
@@ -69,11 +77,21 @@ export const RecipeDetailModal: React.FC<RecipeDetailModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
+      onClick={() => {
+        if (!deleting) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="recipe-detail-title"
     >
-      <div className="flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl sm:max-w-2xl sm:rounded-2xl">
+      <div
+        className="flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl sm:max-w-2xl sm:rounded-2xl"
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" className="pt-3 !mt-0" />
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">

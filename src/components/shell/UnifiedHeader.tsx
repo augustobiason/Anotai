@@ -3,6 +3,7 @@ import {
   Cloud,
   CloudOff,
   FlaskConical,
+  HelpCircle,
   Lightbulb,
   Lock,
   MessageSquareText,
@@ -83,6 +84,10 @@ export interface UnifiedHeaderProps {
   tipsEnabled: boolean;
   onToggleTips: () => void;
 
+  /** Optional quick tour trigger (?) to reopen the first-use walkthrough for the active module. */
+  onOpenTour?: () => void;
+  tourLabel?: string;
+
   /** Primary desktop CTA button (e.g., Capturar / Novo lançamento). */
   primaryAction?: {
     label: string;
@@ -119,6 +124,8 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
   onOpenAi,
   tipsEnabled,
   onToggleTips,
+  onOpenTour,
+  tourLabel = 'Ver guia rápido desta aba',
   primaryAction,
   onOpenSearch,
   searchLabel = 'Abrir busca',
@@ -205,6 +212,18 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
             <span>Dicas</span>
           </button>
 
+          {onOpenTour && (
+            <button
+              type="button"
+              onClick={onOpenTour}
+              title={tourLabel}
+              aria-label={tourLabel}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+            >
+              <HelpCircle className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+
           {primaryAction && (
             <button
               type="button"
@@ -288,6 +307,18 @@ export const UnifiedHeader: React.FC<UnifiedHeaderProps> = ({
           >
             <Lightbulb className="h-4 w-4" strokeWidth={1.75} />
           </button>
+
+          {onOpenTour && (
+            <button
+              type="button"
+              onClick={onOpenTour}
+              aria-label={tourLabel}
+              title={tourLabel}
+              className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
+            >
+              <HelpCircle className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          )}
 
           <button
             type="button"

@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
 import { AlertTriangle, Check, GitMerge, HardDrive, RefreshCw, X } from 'lucide-react';
+import { SheetDragHandle } from '../../../../components/SheetDragHandle';
+import { useSwipeToDismiss } from '../../../../hooks/useSwipeToDismiss';
 import type { Transaction } from '../../types/finance';
 import type { ParsedBackupPayload } from '../../utils/exporters';
 import { dmy, dupId } from '../../utils/format';
@@ -45,9 +47,12 @@ export const DriveBackupPreviewModal: React.FC<DriveBackupPreviewModalProps> = (
     return { newCount, dupCount, minDate, maxDate, configSections };
   }, [parsed, existingTransactions]);
 
+  const swipe = useSwipeToDismiss({ onClose });
+
   return (
     <div
       className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -55,8 +60,11 @@ export const DriveBackupPreviewModal: React.FC<DriveBackupPreviewModalProps> = (
     >
       <div
         className="w-full max-w-lg rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         onClick={(e) => e.stopPropagation()}
       >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <HardDrive size={18} className="shrink-0 text-[var(--accent)]" />

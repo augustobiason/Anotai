@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Lock, Trash2, Users, X } from 'lucide-react';
+import { SheetDragHandle } from '../../../../components/SheetDragHandle';
+import { useSwipeToDismiss } from '../../../../hooks/useSwipeToDismiss';
 import type { Modality, Transaction, TxKind } from '../../types/finance';
 import { useFinance } from '../../context/FinanceContext';
 import { allCatsOf, MODS } from '../../utils/financeRules';
@@ -221,9 +223,15 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onCategoryChanged,
     }
   };
 
+  const swipe = useSwipeToDismiss({
+    enabled: !saving,
+    onClose,
+  });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       onClick={() => {
         if (!saving) onClose();
       }}
@@ -234,8 +242,11 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onCategoryChanged,
       <form
         onSubmit={(e) => void handleSave(e)}
         onClick={(e) => e.stopPropagation()}
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
       >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
         <div className="mb-4 flex items-center justify-between">
           <div>
             <h3 className="!m-0 !bg-none !p-0 text-base font-semibold">Editar lançamento</h3>

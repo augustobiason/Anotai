@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, FileText, Search, X } from 'lucide-react';
+import { SheetDragHandle } from '../../../components/SheetDragHandle';
+import { useSwipeToDismiss } from '../../../hooks/useSwipeToDismiss';
 import type { MealRecipe, MealSlotEntry, MealType } from '../types/mealPlan';
 import { MEAL_TYPE_LABELS, MEAL_TYPE_ORDER } from '../types/mealPlan';
 import { getWeekDays, normalizeIngredientText } from '../utils/mealHelpers';
@@ -87,6 +89,12 @@ export const MealSlotModal: React.FC<MealSlotModalProps> = ({
     );
   }, [recipeQuery, recipes]);
 
+  const swipe = useSwipeToDismiss({
+    open,
+    enabled: !saving,
+    onClose,
+  });
+
   if (!open) return null;
 
   const selectedRecipe = recipes.find((r) => r.id === recipeId) || null;
@@ -145,11 +153,21 @@ export const MealSlotModal: React.FC<MealSlotModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
+      onClick={() => {
+        if (!saving) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="meal-slot-modal-title"
     >
-      <div className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl sm:max-w-lg sm:rounded-2xl">
+      <div
+        className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl sm:max-w-lg sm:rounded-2xl"
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" className="pt-3 !mt-0" />
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
           <h2 id="meal-slot-modal-title" className="text-base font-semibold text-[var(--foreground)]">
             {editingSlot ? 'Editar ou mover refeição' : 'Planejar refeição'}

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, CheckCircle2, Loader2, ShieldCheck, X } from 'lucide-react';
+import { SheetDragHandle } from '../../../../components/SheetDragHandle';
 import { useGoogleWorkspace } from '../../../../context/GoogleWorkspaceContext';
+import { useSwipeToDismiss } from '../../../../hooks/useSwipeToDismiss';
 import { getWorkspaceAccessToken } from '../../../../services/googleAuth';
 import {
   createGoogleCalendarEvent,
@@ -177,9 +179,15 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
     }
   };
 
+  const swipe = useSwipeToDismiss({
+    enabled: !submitting,
+    onClose,
+  });
+
   return (
     <div
       className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -187,8 +195,11 @@ export const CalendarBillingSyncModal: React.FC<CalendarBillingSyncModalProps> =
     >
       <div
         className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         onClick={(e) => e.stopPropagation()}
       >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
         <div className="mb-3 flex items-start justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calendar size={18} className="text-[var(--accent)]" />

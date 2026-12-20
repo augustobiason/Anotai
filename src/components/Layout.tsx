@@ -13,6 +13,7 @@ import {
   Flame,
   FlaskConical,
   FolderKanban,
+  HelpCircle,
   Home,
   Inbox,
   Lock,
@@ -50,11 +51,20 @@ import {
   type FeaturedEntryKind,
   type FeaturedEntryRef,
 } from '../utils/featured';
+import { useSwipeToDismiss } from '../hooks/useSwipeToDismiss';
 import { canAccessModule, getAllowedPartnerModules } from '../utils/rbac';
+import {
+  isTourSeen,
+  markTourSeen,
+  resolveTourIdForModule,
+  type TourModuleId,
+} from '../utils/tours';
 import { AreaIcon } from './AreaIcon';
 import { ContextualTipsPopup } from './ContextualTipsPopup';
 import { FeaturedEditorModal } from './FeaturedEditorModal';
+import { FirstUseTour } from './FirstUseTour';
 import { PWAInstallButton } from './PWAInstallButton';
+import { SheetDragHandle } from './SheetDragHandle';
 import { SidebarUserFooter } from './shell/SidebarUserFooter';
 import { UnifiedHeader, type SyncChipInfo } from './shell/UnifiedHeader';
 import { useSidebarCollapsed } from './shell/useSidebarCollapsed';
@@ -193,7 +203,38 @@ export function Layout({ children }: LayoutProps) {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [featuredEditorOpen, setFeaturedEditorOpen] = useState(false);
+  const [activeTourId, setActiveTourId] = useState<TourModuleId | null>(null);
   const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
+
+  const currentTourId = resolveTourIdForModule(activeModule);
+  const mobileMenuSwipe = useSwipeToDismiss({
+    open: moreOpen,
+    onClose: () => setMoreOpen(false),
+  });
+
+  useEffect(() => {
+    if (!currentTourId || activeModule === 'financeiro') {
+      setActiveTourId(null);
+      return;
+    }
+    if (!isTourSeen(currentTourId)) {
+      setActiveTourId(currentTourId);
+    } else {
+      setActiveTourId(null);
+    }
+  }, [currentTourId, activeModule]);
+
+  const handleCompleteOrSkipTour = (tourId: TourModuleId) => {
+    markTourSeen(tourId);
+    setActiveTourId(null);
+  };
+
+  const handleOpenCurrentTour = () => {
+    if (currentTourId) {
+      setActiveTourId(currentTourId);
+    }
+  };
+
   const [directionOpen, setDirectionOpen] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(SIDEBAR_DIRECTION_OPEN_KEY);
@@ -377,6 +418,17 @@ export function Layout({ children }: LayoutProps) {
                   </p>
                 </div>
               )}
+              {currentTourId && (
+                <button
+                  type="button"
+                  onClick={handleOpenCurrentTour}
+                  aria-label={`Ver guia rápido de ${MODULE_TITLES[activeModule]}`}
+                  title={`Ver guia rápido de ${MODULE_TITLES[activeModule]}`}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+                >
+                  <HelpCircle className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -445,6 +497,14 @@ export function Layout({ children }: LayoutProps) {
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-12 pb-safe pt-6 sm:px-6 lg:px-8 lg:pt-8">
           {children}
         </main>
+
+        <FirstUseTour
+          tourId={activeTourId}
+          open={Boolean(activeTourId)}
+          sidebarCollapsed={true}
+          onComplete={handleCompleteOrSkipTour}
+          onSkip={handleCompleteOrSkipTour}
+        />
 
         {toasts.length > 0 && (
           <div
@@ -1042,6 +1102,10 @@ export function Layout({ children }: LayoutProps) {
           onOpenAi={() => openAiAssistant()}
           tipsEnabled={tipsEnabled}
           onToggleTips={handleToggleTipsMode}
+          onOpenTour={currentTourId ? handleOpenCurrentTour : undefined}
+          tourLabel={
+            currentTourId ? `Ver guia rápido de ${MODULE_TITLES[activeModule]}` : undefined
+          }
           primaryAction={{ label: 'Capturar', onClick: () => openQuickCapture() }}
           onOpenSearch={() => setSearchOpen(true)}
           searchLabel="Abrir busca global"
@@ -1202,6 +1266,7 @@ export function Layout({ children }: LayoutProps) {
       {moreOpen && (
         <div
           className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-[2px] lg:hidden"
+          style={mobileMenuSwipe.backdropStyle}
           role="dialog"
           aria-modal="true"
           aria-label="Menu do Anotaí"
@@ -1209,9 +1274,11 @@ export function Layout({ children }: LayoutProps) {
         >
           <div
             className="pb-safe w-full rounded-t-2xl border-t border-[var(--border)] bg-[var(--surface)] px-5 pb-6 pt-3"
+            style={mobileMenuSwipe.sheetStyle}
+            {...mobileMenuSwipe.containerDragHandlers}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+            <SheetDragHandle dragHandlers={mobileMenuSwipe.handleDragHandlers} hideClassName="lg:hidden" />
             <div className="flex items-center justify-between pb-3">
               <h2 className="font-display text-base font-semibold">Menu do Anotaí</h2>
               <button
@@ -1482,9 +1549,18 @@ export function Layout({ children }: LayoutProps) {
         />
       )}
 
+      {/* First-Use Quick Tour */}
+      <FirstUseTour
+        tourId={activeTourId}
+        open={Boolean(activeTourId)}
+        sidebarCollapsed={sidebarCollapsed}
+        onComplete={handleCompleteOrSkipTour}
+        onSkip={handleCompleteOrSkipTour}
+      />
+
       {/* Contextual Guided Tips Mode Pop-up */}
       <ContextualTipsPopup
-        enabled={tipsEnabled}
+        enabled={tipsEnabled && !activeTourId}
         activeModule={activeModule}
         moduleTitle={MODULE_TITLES[activeModule]}
         dismissedIds={dismissedTipIds}

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { ClipboardPaste, Loader2, Sparkles, X } from 'lucide-react';
 import { MissingGeminiKeyNotice } from '../../../components/MissingGeminiKeyNotice';
+import { SheetDragHandle } from '../../../components/SheetDragHandle';
 import { useAuth } from '../../../context/AuthContext';
 import { useGeminiKeyStatus } from '../../../hooks/useGeminiKeyStatus';
+import { useSwipeToDismiss } from '../../../hooks/useSwipeToDismiss';
 import { isGeminiKeyConfigError, requestAiParseRecipe } from '../../../services/aiClient';
 import type { SaveRecipeInput } from '../hooks/useMealPlanner';
 import { RECIPE_CATEGORIES, type MealRecipe } from '../types/mealPlan';
@@ -78,6 +80,12 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
     setSaving(false);
   }, [editingRecipe, initialOpenAiPaste, open]);
 
+  const swipe = useSwipeToDismiss({
+    open,
+    enabled: !saving && !aiLoading,
+    onClose,
+  });
+
   if (!open) return null;
 
   const handleExtractAi = async () => {
@@ -144,11 +152,21 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
+      onClick={() => {
+        if (!saving && !aiLoading) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="recipe-editor-title"
     >
-      <div className="flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl sm:max-w-2xl sm:rounded-2xl">
+      <div
+        className="flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--border)] bg-[var(--surface)] shadow-xl sm:max-w-2xl sm:rounded-2xl"
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" className="pt-3 !mt-0" />
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
           <h2 id="recipe-editor-title" className="text-base font-semibold text-[var(--foreground)]">
             {editingRecipe ? 'Editar receita' : 'Nova receita'}

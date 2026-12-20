@@ -17,9 +17,11 @@ import {
 } from 'lucide-react';
 import { GoogleCalendarSelector } from '../../../../components/GoogleCalendarSelector';
 import { MissingGeminiKeyNotice } from '../../../../components/MissingGeminiKeyNotice';
+import { SheetDragHandle } from '../../../../components/SheetDragHandle';
 import { useAnotai } from '../../../../context/AnotaiContext';
 import { useGoogleWorkspace } from '../../../../context/GoogleWorkspaceContext';
 import { useGeminiKeyStatus } from '../../../../hooks/useGeminiKeyStatus';
+import { useSwipeToDismiss } from '../../../../hooks/useSwipeToDismiss';
 import {
   isGeminiKeyConfigError,
   requestFinanceCategorizeAi,
@@ -983,9 +985,15 @@ export const EntryModal: React.FC<EntryModalProps> = ({
         )
       : 15;
 
+  const swipe = useSwipeToDismiss({
+    enabled: !batchImporting && !manualSaving,
+    onClose,
+  });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       onClick={() => {
         if (!batchImporting) onClose();
       }}
@@ -994,11 +1002,14 @@ export const EntryModal: React.FC<EntryModalProps> = ({
       aria-label="Novo lançamento"
     >
       <div
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         className={`flex max-h-[92vh] w-full flex-col rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)] ${
           isTabularWide ? 'max-w-4xl' : 'max-w-2xl'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
         <div className="mb-3 flex items-center justify-between gap-2">
           <h3 className="!m-0 !bg-none !p-0 text-lg font-semibold">Novo lançamento</h3>
           <button

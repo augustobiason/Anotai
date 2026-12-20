@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Users, X } from 'lucide-react';
+import { SheetDragHandle } from '../../../../components/SheetDragHandle';
+import { useSwipeToDismiss } from '../../../../hooks/useSwipeToDismiss';
 import { calculateSplitAmounts, clampSplitPercentage } from '../../utils/coupleSplit';
 import { brl } from '../../utils/format';
 
@@ -56,9 +58,15 @@ export const CoupleSplitModal: React.FC<CoupleSplitModalProps> = ({
     await onConfirm(split.splitPercentage);
   };
 
+  const swipe = useSwipeToDismiss({
+    enabled: !busy,
+    onClose: onCancel,
+  });
+
   return (
     <div
       className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      style={swipe.backdropStyle}
       onClick={() => {
         if (!busy) onCancel();
       }}
@@ -69,8 +77,11 @@ export const CoupleSplitModal: React.FC<CoupleSplitModalProps> = ({
       <form
         onSubmit={(e) => void handleConfirm(e)}
         onClick={(e) => e.stopPropagation()}
+        style={swipe.sheetStyle}
+        {...swipe.containerDragHandlers}
         className="w-full max-w-md rounded-t-[var(--radius-sheet)] border border-[var(--border)] bg-[var(--surface)] p-5 pb-safe shadow-[var(--shadow-popover)] sm:rounded-[var(--radius-lg)]"
       >
+        <SheetDragHandle dragHandlers={swipe.handleDragHandlers} hideClassName="sm:hidden" />
         <div className="mb-3 flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent-soft)] text-[var(--accent)]">
