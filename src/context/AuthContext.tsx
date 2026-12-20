@@ -31,6 +31,7 @@ import {
   ALL_ANOTAI_MODULES,
   DEFAULT_STANDARD_PERMISSIONS,
   hasAnotaiCoreAccess,
+  isBetaTesterProfile,
   isBootstrapAdminEmail,
   isSandboxSessionActive,
   isValidPermissionsObject,
@@ -59,7 +60,7 @@ const SANDBOX_PROFILE: UserProfileDoc = {
   role: 'admin',
   modules: [...ALL_ANOTAI_MODULES],
   isAdmin: true,
-  permissions: { ...DEFAULT_STANDARD_PERMISSIONS },
+  permissions: { ...DEFAULT_STANDARD_PERMISSIONS, betaTester: true },
   lastDeviceId: '',
   lastDeviceLabel: 'Este dispositivo',
   schemaVersion: 7,
@@ -201,6 +202,7 @@ interface AuthContextValue {
   userProfile: UserProfileDoc | null;
   profileReady: boolean;
   isAdmin: boolean;
+  isBetaTester: boolean;
   hasAnotaiAccess: boolean;
   isFinanceOnly: boolean;
   authLoading: boolean;
@@ -227,7 +229,10 @@ function mapFirebaseUser(u: User): AuthUserSummary {
 
 function buildFallbackProfile(user: AuthUserSummary): UserProfileDoc {
   const bootstrapAdmin = isBootstrapAdminEmail(user.email, user.emailVerified);
-  const permissions: UserModulePermissions = { ...DEFAULT_STANDARD_PERMISSIONS };
+  const permissions: UserModulePermissions = {
+    ...DEFAULT_STANDARD_PERMISSIONS,
+    betaTester: bootstrapAdmin,
+  };
   const { role, modules } = permissionsToLegacyRoleAndModules(permissions);
   return {
     ownerUid: user.uid,
@@ -265,7 +270,10 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
     const safeEmail = (userSummary.email || '').trim().slice(0, 254);
 
     if (!snap.exists()) {
-      const permissions: UserModulePermissions = { ...DEFAULT_STANDARD_PERMISSIONS };
+      const permissions: UserModulePermissions = {
+        ...DEFAULT_STANDARD_PERMISSIONS,
+        betaTester: bootstrapAdmin,
+      };
       const { role: defaultRole, modules } = permissionsToLegacyRoleAndModules(permissions);
       const nowClientIso = new Date().toISOString();
       if (userSummary.emailVerified) {
@@ -324,7 +332,13 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
         : false;
 
     const resolvedPermissions: UserModulePermissions = bootstrapAdmin
-      ? { ...DEFAULT_STANDARD_PERMISSIONS }
+      ? {
+          ...DEFAULT_STANDARD_PERMISSIONS,
+          betaTester:
+            hasExplicitPermissions && typeof data.permissions.betaTester === 'boolean'
+              ? Boolean(data.permissions.betaTester)
+              : true,
+        }
       : resolvePermissionsForProfile({
           role: hasValidRole ? (rawRole as UserRole) : 'admin',
           modules: Array.isArray(data.modules) ? (data.modules as string[]) : undefined,
@@ -340,12 +354,15 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
         : sanitizeModulesForRole(resolvedRole, data.modules);
 
     // One-time legacy migration when existing root doc lacks role/modules/email/isAdmin/permissions (non-blocking)
+    const needsBootstrapBetaInit =
+      bootstrapAdmin && (!hasExplicitPermissions || typeof data.permissions?.betaTester !== 'boolean');
     if (
       (!hasValidRole ||
         !data.email ||
         !Array.isArray(data.modules) ||
         !hasExplicitIsAdmin ||
         !hasExplicitPermissions ||
+        needsBootstrapBetaInit ||
         (bootstrapAdmin && data.isAdmin !== true)) &&
       userSummary.emailVerified
     ) {
@@ -589,6 +606,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const clearAuthError = useCallback(() => setAuthError(''), []);
 
   const isAdmin = Boolean(userProfile?.isAdmin === true);
+  const isBetaTester = Boolean(userProfile && isBetaTesterProfile(userProfile));
   const hasAnotaiAccess = hasAnotaiCoreAccess(userProfile);
   const isFinanceOnly = Boolean(userProfile) && !hasAnotaiAccess;
 
@@ -602,6 +620,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         userProfile,
         profileReady,
         isAdmin,
+        isBetaTester,
         hasAnotaiAccess,
         isFinanceOnly,
         authLoading,

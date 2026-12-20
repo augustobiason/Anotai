@@ -17,7 +17,8 @@
             "anotai": { "type": "boolean" },
             "financeiro": { "type": "boolean" },
             "compras": { "type": "boolean" },
-            "alimentacao": { "type": "boolean" }
+            "alimentacao": { "type": "boolean" },
+            "betaTester": { "type": "boolean" }
           },
           "required": ["anotai", "financeiro", "compras", "alimentacao"]
         },
@@ -840,6 +841,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "coupleId", "isShared", "description", "amount", "dueDate", "cat", "bank", "mod", "status", "paidAt", "paidByUid", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "AppFeedback": {
+      "title": "AppFeedback",
+      "description": "Contextual beta tester suggestion or bug report triaged exclusively by Admin Master.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 30 },
+        "type": { "type": "string", "enum": ["improvement", "bug", "idea"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "route": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "contextLabel": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "deviceInfo": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "done", "dismissed"] },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "userName", "username", "type", "message", "route", "contextLabel", "deviceInfo", "status", "clientCreatedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1038,6 +1060,10 @@
     "/space_invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/SpaceInvite" },
       "description": "Exact-get invite code lookup index enabling friend discovery without list queries."
+    },
+    "/app_feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/AppFeedback" },
+      "description": "Beta tester contextual reports and suggestions created by authenticated users and triaged by Admin Master."
     }
   }
 }

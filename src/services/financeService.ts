@@ -617,6 +617,7 @@ export async function updateUserPermissionsAsAdmin(
     financeiro: Boolean(permissions.financeiro),
     compras: Boolean(permissions.compras),
     alimentacao: Boolean(permissions.alimentacao),
+    betaTester: Boolean(permissions.betaTester),
   };
   const { role, modules } = permissionsToLegacyRoleAndModules(normalized);
   const path = `users/${safeUid}`;

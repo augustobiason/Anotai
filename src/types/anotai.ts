@@ -24,6 +24,25 @@ export interface UserModulePermissions {
   financeiro: boolean;
   compras: boolean;
   alimentacao: boolean;
+  betaTester?: boolean;
+}
+
+export type AppFeedbackType = 'improvement' | 'bug' | 'idea';
+export type AppFeedbackStatus = 'pending' | 'accepted' | 'done' | 'dismissed';
+
+export interface AppFeedbackItem {
+  id: string;
+  uid: string;
+  userName: string;
+  username: string;
+  type: AppFeedbackType;
+  message: string;
+  route: string;
+  contextLabel: string;
+  deviceInfo: string;
+  status: AppFeedbackStatus;
+  clientCreatedAt: string;
+  createdAtIso: string;
 }
 
 export interface UserProfileDoc {

@@ -4,10 +4,13 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bell,
+  Bug,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cloud,
+  Compass,
   Copy,
   Cpu,
   Database,
@@ -19,10 +22,12 @@ import {
   GitCompareArrows,
   KeyRound,
   Keyboard,
+  Layers,
   Lightbulb,
   Loader2,
   Lock,
   LogOut,
+  MessageSquarePlus,
   MessageSquareText,
   Monitor,
   Moon,
@@ -33,12 +38,14 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   Unlink,
   Unlock,
   Upload,
   Wallet,
+  XCircle,
 } from 'lucide-react';
 import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
 import { testGeminiApiKey } from '../../services/aiClient';
@@ -60,6 +67,10 @@ import {
   lookupUserProfileByUid,
   updateUserPermissionsAsAdmin,
 } from '../../services/financeService';
+import {
+  subscribeAppFeedbackForAdmin,
+  updateAppFeedbackStatus,
+} from '../../services/feedbackService';
 import { lookupUserByUsername } from '../../services/usernameService';
 import {
   PARTNER_LINK_CHANGED_EVENT,
@@ -74,6 +85,9 @@ import { POSTGRES_SCHEMA_SQL } from '../../data/postgresSchemaSql';
 import type {
   AiAutonomyLevel,
   AnotaiBackupPayload,
+  AppFeedbackItem,
+  AppFeedbackStatus,
+  AppFeedbackType,
   RecordType,
   ThemePreference,
   UserModulePermissions,
@@ -188,7 +202,7 @@ function parseBackupFileText(raw: string): AnotaiBackupPayload | null {
 }
 
 export function SettingsView() {
-  const { user, isAdmin, isTestMode, enterTestMode, exitTestMode } = useAuth();
+  const { user, isAdmin, isTestMode, enterTestMode, exitTestMode, refreshUserProfile } = useAuth();
   const {
     syncing,
     lastSyncedAt,
@@ -2369,6 +2383,7 @@ export function SettingsView() {
               currentEmail={user.email}
               isTestMode={false}
               notify={notify}
+              onRefreshOwnProfile={() => void refreshUserProfile()}
             />
           ) : (
             <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
@@ -2388,6 +2403,8 @@ export function SettingsView() {
               </div>
             </section>
           )}
+
+          <AdminFeedbackTriageSection isTestMode={isTestMode} notify={notify} />
         </div>
       )}
 
@@ -2573,11 +2590,13 @@ function AdminPermissionsSection({
   currentUid,
   currentEmail,
   isTestMode,
+  onRefreshOwnProfile,
   notify,
 }: {
   currentUid: string;
   currentEmail: string;
   isTestMode: boolean;
+  onRefreshOwnProfile: () => void;
   notify: (text: string, tone?: 'neutral' | 'ok' | 'alert') => void;
 }) {
   const [profiles, setProfiles] = useState<UserProfileDoc[]>([]);
@@ -2710,11 +2729,71 @@ function AdminPermissionsSection({
         `${modMeta?.label || key} ${nextValue ? 'liberado' : 'bloqueado'} para ${profile.displayName}.`,
         'ok'
       );
+      if (profile.ownerUid === currentUid) {
+        onRefreshOwnProfile();
+      }
     } catch (err) {
       setProfiles((prev) =>
         prev.map((p) => (p.ownerUid === profile.ownerUid ? prevSnapshot : p))
       );
       setError(err instanceof Error ? err.message : 'Não foi possível salvar a permissão.');
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const handleToggleBetaTester = async (profile: UserProfileDoc) => {
+    if (updatingUid) return;
+    const currentPerms = resolvePermissionsForProfile(profile);
+    const nextValue = !Boolean(currentPerms.betaTester);
+    const nextPerms: UserModulePermissions = {
+      ...currentPerms,
+      betaTester: nextValue,
+    };
+    const nextIsAdmin = Boolean(profile.isAdmin);
+    const prevSnapshot = profile;
+
+    setUpdatingUid(profile.ownerUid);
+    setError('');
+    setProfiles((prev) =>
+      prev.map((p) =>
+        p.ownerUid === profile.ownerUid ? { ...p, permissions: nextPerms } : p
+      )
+    );
+
+    try {
+      const saved = await updateUserPermissionsAsAdmin(
+        profile.ownerUid,
+        nextIsAdmin,
+        nextPerms
+      );
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.ownerUid === profile.ownerUid
+            ? {
+                ...p,
+                isAdmin: saved.isAdmin,
+                permissions: saved.permissions,
+                role: saved.role,
+                modules: saved.modules,
+              }
+            : p
+        )
+      );
+      notify(
+        `Modo Teste (Sugestões) ${nextValue ? 'ativado' : 'desativado'} para ${profile.displayName}.`,
+        'ok'
+      );
+      if (profile.ownerUid === currentUid) {
+        onRefreshOwnProfile();
+      }
+    } catch (err) {
+      setProfiles((prev) =>
+        prev.map((p) => (p.ownerUid === profile.ownerUid ? prevSnapshot : p))
+      );
+      setError(
+        err instanceof Error ? err.message : 'Não foi possível alterar o Modo Teste do usuário.'
+      );
     } finally {
       setUpdatingUid(null);
     }
@@ -2903,10 +2982,10 @@ function AdminPermissionsSection({
                   </span>
                 </div>
 
-                {/* Switches independentes por módulo */}
+                {/* Switches independentes por módulo + Modo Teste (Sugestões) */}
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {PERMISSION_MODULE_ITEMS.map((item) => {
-                    const checked = perms[item.key];
+                    const checked = Boolean(perms[item.key]);
                     const disableLast = checked && enabledCount <= 1;
                     const disableSelfCore = isSelf && item.key === 'anotai' && checked;
                     const isDisabled = busy || disableLast || disableSelfCore;
@@ -2933,6 +3012,27 @@ function AdminPermissionsSection({
                       </div>
                     );
                   })}
+
+                  <div className="flex min-h-[56px] items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5 sm:col-span-2">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground)]">
+                        <MessageSquarePlus
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          strokeWidth={1.75}
+                        />
+                        <span>Modo Teste (Sugestões)</span>
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                        Exibe o botão discreto &ldquo;Sugerir melhoria&rdquo; com captura automática de contexto para envio de relatórios.
+                      </p>
+                    </div>
+                    <PermissionSwitch
+                      checked={Boolean(perms.betaTester)}
+                      disabled={busy}
+                      label={`Modo Teste (Sugestões) para ${p.displayName}`}
+                      onChange={() => void handleToggleBetaTester(p)}
+                    />
+                  </div>
                 </div>
 
                 {/* Switch de promoção / remoção de Admin Master */}
@@ -2958,6 +3058,331 @@ function AdminPermissionsSection({
                       onChange={() => void handleToggleAdminMaster(p)}
                     />
                   </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+type FeedbackFilterTab = 'pending' | 'accepted' | 'all';
+
+const FEEDBACK_TYPE_META: Record<
+  AppFeedbackType,
+  {
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }
+> = {
+  improvement: { label: 'Melhoria', icon: Sparkles },
+  bug: { label: 'Bug / Erro', icon: Bug },
+  idea: { label: 'Nova Ideia', icon: Lightbulb },
+};
+
+const FEEDBACK_STATUS_LABEL: Record<AppFeedbackStatus, string> = {
+  pending: 'Pendente',
+  accepted: 'Acatado',
+  done: 'Concluído',
+  dismissed: 'Descartado',
+};
+
+function formatFeedbackTimestamp(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(parsed);
+}
+
+function AdminFeedbackTriageSection({
+  isTestMode,
+  notify,
+}: {
+  isTestMode: boolean;
+  notify: (text: string, tone?: 'neutral' | 'ok' | 'alert') => void;
+}) {
+  const [items, setItems] = useState<AppFeedbackItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<FeedbackFilterTab>('pending');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setLoading(true);
+    setError('');
+    const unsub = subscribeAppFeedbackForAdmin(
+      isTestMode,
+      (nextItems) => {
+        setItems(nextItems);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || 'Não foi possível carregar os relatórios.');
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [isTestMode]);
+
+  const pendingCount = useMemo(
+    () => items.filter((item) => item.status === 'pending').length,
+    [items]
+  );
+  const acceptedCount = useMemo(
+    () => items.filter((item) => item.status === 'accepted').length,
+    [items]
+  );
+
+  const visibleItems = useMemo(() => {
+    if (filter === 'pending') return items.filter((item) => item.status === 'pending');
+    if (filter === 'accepted') return items.filter((item) => item.status === 'accepted');
+    return items;
+  }, [filter, items]);
+
+  const handleSetStatus = async (item: AppFeedbackItem, nextStatus: AppFeedbackStatus) => {
+    if (busyId || item.status === nextStatus) return;
+    setBusyId(item.id);
+    setError('');
+    try {
+      await updateAppFeedbackStatus(item.id, nextStatus, isTestMode);
+      const label = FEEDBACK_STATUS_LABEL[nextStatus];
+      notify(`Relatório marcado como ${label.toLowerCase()}.`, 'ok');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Não foi possível atualizar o status do relatório.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <section className="space-y-4 border-t border-[var(--border)] pt-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <MessageSquarePlus
+            className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent)]"
+            strokeWidth={1.75}
+          />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-semibold">
+                Relatórios &amp; Sugestões de Teste
+              </h2>
+              <span className="font-mono-tabular text-xs font-medium text-[var(--muted)] tabular-nums">
+                {pendingCount === 0
+                  ? 'Nenhum pendente'
+                  : pendingCount === 1
+                    ? '1 pendente'
+                    : `${pendingCount} pendentes`}
+              </span>
+            </div>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
+              Caixa de triagem em tempo real com sugestões, ideias e relatos enviados pelos
+              usuários com Modo Teste ativo.
+            </p>
+          </div>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Filtrar relatórios de teste"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === 'pending'}
+            onClick={() => setFilter('pending')}
+            className={`min-h-[34px] whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors tabular-nums ${
+              filter === 'pending'
+                ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            Pendentes ({pendingCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === 'accepted'}
+            onClick={() => setFilter('accepted')}
+            className={`min-h-[34px] whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors tabular-nums ${
+              filter === 'accepted'
+                ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            Acatados ({acceptedCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === 'all'}
+            onClick={() => setFilter('all')}
+            className={`min-h-[34px] whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors tabular-nums ${
+              filter === 'all'
+                ? 'bg-[var(--surface)] text-[var(--foreground)] shadow-sm'
+                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+            }`}
+          >
+            Todos ({items.length})
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <p role="alert" className="text-xs text-[var(--status-alert)]">
+          {error}
+        </p>
+      )}
+
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-10 text-xs text-[var(--muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Carregando relatórios de teste...</span>
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-xs text-[var(--muted)]">
+          {filter === 'pending'
+            ? 'Nenhum relatório pendente de triagem no momento.'
+            : filter === 'accepted'
+              ? 'Nenhum relatório marcado como acatado até agora.'
+              : 'Nenhum relatório de teste recebido ainda.'}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {visibleItems.map((item) => {
+            const typeMeta = FEEDBACK_TYPE_META[item.type];
+            const TypeIcon = typeMeta.icon;
+            const busy = busyId === item.id;
+
+            return (
+              <article
+                key={item.id}
+                className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                      <span className="font-semibold text-[var(--foreground)]">
+                        {item.userName}
+                      </span>
+                      {item.username && (
+                        <span className="font-mono-tabular text-[var(--muted)]">
+                          @{item.username}
+                        </span>
+                      )}
+                      <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
+                        <TypeIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                        <span>{typeMeta.label}</span>
+                      </span>
+                      <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
+                        {formatFeedbackTimestamp(item.createdAtIso)}
+                      </span>
+                    </div>
+
+                    {/* Context Origin Badge */}
+                    <div className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--foreground)]">
+                      <span className="inline-flex items-center gap-1 font-mono-tabular">
+                        <Compass className="h-3 w-3 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                        <span>{item.route}</span>
+                      </span>
+                      <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <Layers className="h-3 w-3 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+                        <span>{item.contextLabel}</span>
+                      </span>
+                      <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[var(--muted)]">
+                        {item.deviceInfo === 'Mobile' ? (
+                          <Smartphone className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        ) : (
+                          <Monitor className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        )}
+                        <span>{item.deviceInfo}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <span
+                    className={`text-xs font-medium ${
+                      item.status === 'done'
+                        ? 'text-[var(--status-ok)]'
+                        : item.status === 'accepted'
+                          ? 'text-[var(--accent)]'
+                          : item.status === 'dismissed'
+                            ? 'text-[var(--muted-soft)]'
+                            : 'text-[var(--status-warn)]'
+                    }`}
+                  >
+                    {FEEDBACK_STATUS_LABEL[item.status]}
+                  </span>
+                </div>
+
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--foreground)]">
+                  {item.message}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3">
+                  <button
+                    type="button"
+                    disabled={busy || item.status === 'accepted'}
+                    onClick={() => void handleSetStatus(item, 'accepted')}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      item.status === 'accepted'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                    }`}
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <span>Acatar</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy || item.status === 'done'}
+                    onClick={() => void handleSetStatus(item, 'done')}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      item.status === 'done'
+                        ? 'border-[var(--status-ok)] bg-[var(--status-ok-soft)] text-[var(--status-ok)]'
+                        : 'border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                    <span>Concluído</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy || item.status === 'dismissed'}
+                    onClick={() => void handleSetStatus(item, 'dismissed')}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      item.status === 'dismissed'
+                        ? 'border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--muted)]'
+                        : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
+                    }`}
+                  >
+                    <XCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Descartar</span>
+                  </button>
                 </div>
               </article>
             );

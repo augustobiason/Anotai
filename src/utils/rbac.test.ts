@@ -188,17 +188,35 @@ test('granular per-module permissions isolate modules independently of isAdmin',
   // Legacy finance_only without explicit permissions derives flags from modules
   assert.deepEqual(
     resolvePermissionsForProfile({ role: 'finance_only', modules: ['compras'] }),
-    { anotai: false, financeiro: false, compras: true, alimentacao: false }
+    { anotai: false, financeiro: false, compras: true, alimentacao: false, betaTester: false }
   );
-  // Legacy full-access user without explicit permissions gets all modules true
+  // Legacy full-access user without explicit permissions gets all modules true and betaTester false unless admin
   assert.deepEqual(resolvePermissionsForProfile({ role: 'admin' }), {
     anotai: true,
     financeiro: true,
     compras: true,
     alimentacao: true,
+    betaTester: false,
+  });
+  assert.deepEqual(resolvePermissionsForProfile({ role: 'admin', isAdmin: true }), {
+    anotai: true,
+    financeiro: true,
+    compras: true,
+    alimentacao: true,
+    betaTester: true,
   });
 
+  const { isBetaTesterProfile, resolveDefaultPermissionsForUser } = await import('./rbac');
+  assert.equal(resolveDefaultPermissionsForUser('partner@example.com', true).betaTester, false);
+  assert.equal(resolveDefaultPermissionsForUser(ADMIN_BOOTSTRAP_EMAIL, true).betaTester, true);
+  assert.equal(
+    isBetaTesterProfile({ isAdmin: false, permissions: { anotai: true, financeiro: true, compras: true, alimentacao: true, betaTester: true } }),
+    true
+  );
+  assert.equal(isBetaTesterProfile(standardUser), false);
+
   assert.equal(isValidPermissionsObject(standardUser.permissions), true);
+  assert.equal(isValidPermissionsObject({ ...standardUser.permissions, betaTester: true }), true);
   assert.equal(isValidPermissionsObject({ anotai: true }), false);
 
   const converted = permissionsToLegacyRoleAndModules({

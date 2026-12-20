@@ -63,6 +63,7 @@ export const DEFAULT_STANDARD_PERMISSIONS: UserModulePermissions = {
   financeiro: true,
   compras: true,
   alimentacao: true,
+  betaTester: false,
 };
 
 export const PERMISSION_MODULE_ITEMS: ReadonlyArray<{
@@ -249,7 +250,8 @@ export function isValidPermissionsObject(raw: unknown): raw is UserModulePermiss
     typeof obj.anotai === 'boolean' &&
     typeof obj.financeiro === 'boolean' &&
     typeof obj.compras === 'boolean' &&
-    typeof obj.alimentacao === 'boolean'
+    typeof obj.alimentacao === 'boolean' &&
+    (obj.betaTester === undefined || typeof obj.betaTester === 'boolean')
   );
 }
 
@@ -258,9 +260,9 @@ export function resolveDefaultPermissionsForUser(
   emailVerified?: boolean
 ): UserModulePermissions {
   if (isBootstrapAdminEmail(email, emailVerified)) {
-    return { ...DEFAULT_STANDARD_PERMISSIONS };
+    return { ...DEFAULT_STANDARD_PERMISSIONS, betaTester: true };
   }
-  return { ...DEFAULT_STANDARD_PERMISSIONS };
+  return { ...DEFAULT_STANDARD_PERMISSIONS, betaTester: false };
 }
 
 export function resolvePermissionsForProfile(
@@ -276,14 +278,25 @@ export function resolvePermissionsForProfile(
     | undefined
 ): UserModulePermissions {
   if (!profile) {
-    return { anotai: false, financeiro: false, compras: false, alimentacao: false };
+    return {
+      anotai: false,
+      financeiro: false,
+      compras: false,
+      alimentacao: false,
+      betaTester: false,
+    };
   }
+  const explicitBetaTester =
+    profile.permissions && typeof profile.permissions.betaTester === 'boolean'
+      ? profile.permissions.betaTester
+      : Boolean(profile.isAdmin);
   if (isValidPermissionsObject(profile.permissions)) {
     return {
       anotai: profile.permissions.anotai,
       financeiro: profile.permissions.financeiro,
       compras: profile.permissions.compras,
       alimentacao: profile.permissions.alimentacao,
+      betaTester: explicitBetaTester,
     };
   }
   if (profile.role === 'finance_only') {
@@ -293,9 +306,24 @@ export function resolvePermissionsForProfile(
       financeiro: allowed.includes('financeiro'),
       compras: allowed.includes('compras'),
       alimentacao: allowed.includes('alimentacao'),
+      betaTester: explicitBetaTester,
     };
   }
-  return { ...DEFAULT_STANDARD_PERMISSIONS };
+  return { ...DEFAULT_STANDARD_PERMISSIONS, betaTester: explicitBetaTester };
+}
+
+export function isBetaTesterProfile(
+  profile:
+    | {
+        role?: UserRole;
+        modules?: readonly string[];
+        permissions?: Partial<UserModulePermissions> | null;
+        isAdmin?: boolean;
+      }
+    | null
+    | undefined
+): boolean {
+  return Boolean(resolvePermissionsForProfile(profile).betaTester);
 }
 
 export function permissionsToLegacyRoleAndModules(

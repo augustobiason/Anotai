@@ -84,6 +84,9 @@ const VaultModal = lazy(() =>
 const GeminiActivationModal = lazy(() =>
   import('./components/GeminiActivationModal').then((m) => ({ default: m.GeminiActivationModal }))
 );
+const BetaFeedbackWidget = lazy(() =>
+  import('./components/BetaFeedbackWidget').then((m) => ({ default: m.BetaFeedbackWidget }))
+);
 
 function ViewLoadingSkeleton() {
   return (
@@ -104,8 +107,15 @@ function ViewLoadingSkeleton() {
 
 function AnotaiShell() {
   const location = useLocation();
-  const { firebaseConfigured, authReady, profileReady, user, userProfile, isFinanceOnly } =
-    useAuth();
+  const {
+    firebaseConfigured,
+    authReady,
+    profileReady,
+    user,
+    userProfile,
+    isBetaTester,
+    isFinanceOnly,
+  } = useAuth();
   const {
     activeModule,
     setActiveModule,
@@ -297,6 +307,7 @@ function AnotaiShell() {
             onClose={closeAiActivationModal}
             onConfigure={openAiSettings}
           />
+          {isBetaTester && <BetaFeedbackWidget />}
         </Suspense>
       )}
     </Layout>

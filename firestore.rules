@@ -49,11 +49,12 @@ service cloud.firestore {
     function isValidPermissionsMap(perms) {
       return perms is map
         && perms.keys().hasAll(['anotai', 'financeiro', 'compras', 'alimentacao'])
-        && perms.keys().hasOnly(['anotai', 'financeiro', 'compras', 'alimentacao'])
+        && perms.keys().hasOnly(['anotai', 'financeiro', 'compras', 'alimentacao', 'betaTester'])
         && perms.anotai is bool
         && perms.financeiro is bool
         && perms.compras is bool
-        && perms.alimentacao is bool;
+        && perms.alimentacao is bool
+        && (!('betaTester' in perms) || perms.betaTester is bool);
     }
 
     function isValidId(id) {
@@ -1392,6 +1393,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAppFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'userName', 'username', 'type', 'message',
+          'route', 'contextLabel', 'deviceInfo', 'status',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'userName', 'username', 'type', 'message',
+          'route', 'contextLabel', 'deviceInfo', 'status',
+          'clientCreatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == feedbackId
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && data.username is string && data.username.size() <= 30
+        && data.type in ['improvement', 'bug', 'idea']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.route is string && data.route.size() >= 1 && data.route.size() <= 200
+        && data.contextLabel is string && data.contextLabel.size() >= 1 && data.contextLabel.size() <= 200
+        && data.deviceInfo is string && data.deviceInfo.size() >= 1 && data.deviceInfo.size() <= 100
+        && data.status in ['pending', 'accepted', 'done', 'dismissed']
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Match Blocks
 
     // Connection health probe
@@ -1467,7 +1495,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isBootstrapAdmin()
-          || (!('isAdmin' in incoming()) || incoming().isAdmin == false)
+          || (
+            (!('isAdmin' in incoming()) || incoming().isAdmin == false)
+            && (
+              !('permissions' in incoming())
+              || !('betaTester' in incoming().permissions)
+              || incoming().permissions.betaTester == false
+            )
+          )
         );
       allow update: if isVerified()
         && isValidId(userId)
@@ -1498,6 +1533,13 @@ service cloud.firestore {
             && (isBootstrapAdmin() || !('isAdmin' in incoming()) || incoming().isAdmin == false)
             && (!('isAdmin' in existing()) || isBootstrapAdmin() || incoming().isAdmin == existing().isAdmin)
             && (!('permissions' in existing()) || incoming().permissions == existing().permissions)
+            && (
+              isBootstrapAdmin()
+              || !('permissions' in incoming())
+              || !('betaTester' in incoming().permissions)
+              || incoming().permissions.betaTester == false
+              || ('permissions' in existing() && 'betaTester' in existing().permissions && incoming().permissions.betaTester == existing().permissions.betaTester)
+            )
             && (
               existing().get('role', '') != 'finance_only'
               || (
@@ -2749,6 +2791,36 @@ service cloud.firestore {
           allow delete: if isVerified() && isValidId(spaceId) && isValidId(habitId) && isValidId(logId) && isSpaceMember(spaceId);
         }
       }
+    }
+
+    // Contextual Beta Feedback & Suggestions (create by authenticated user, triage by Admin Master only)
+    match /app_feedback/{feedbackId} {
+      allow get: if isAdmin() && isValidId(feedbackId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(feedbackId)
+        && isValidAppFeedback(incoming(), feedbackId)
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(feedbackId)
+        && isValidAppFeedback(incoming(), feedbackId)
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().userName == existing().userName
+        && incoming().username == existing().username
+        && incoming().type == existing().type
+        && incoming().message == existing().message
+        && incoming().route == existing().route
+        && incoming().contextLabel == existing().contextLabel
+        && incoming().deviceInfo == existing().deviceInfo
+        && incoming().clientCreatedAt == existing().clientCreatedAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(feedbackId);
     }
   }
 }
