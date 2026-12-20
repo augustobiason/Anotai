@@ -26,6 +26,7 @@ export interface UserProfileDoc {
   role: UserRole;
   modules: ModuleId[];
   coupleId?: string;
+  username?: string;
   lastDeviceId: string;
   lastDeviceLabel: string;
   schemaVersion: number;

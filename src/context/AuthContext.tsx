@@ -80,6 +80,7 @@ function readCachedProfile(uid: string): UserProfileDoc | null {
         role: parsed.role,
         modules: sanitizeModulesForRole(parsed.role, parsed.modules),
         coupleId: typeof parsed.coupleId === 'string' ? parsed.coupleId : '',
+        username: typeof parsed.username === 'string' ? parsed.username : undefined,
         lastDeviceId: typeof parsed.lastDeviceId === 'string' ? parsed.lastDeviceId : '',
         lastDeviceLabel:
           typeof parsed.lastDeviceLabel === 'string' ? parsed.lastDeviceLabel : 'Este dispositivo',

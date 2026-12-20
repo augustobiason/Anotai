@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AtSign,
   Check,
   Compass,
   Copy,
@@ -17,9 +18,11 @@ import {
 } from '../../modules/financeiro/services/unifiedFinanceSync';
 import type { PartnerLink } from '../../modules/financeiro/types/finance';
 import {
-  buildDeterministicInviteCode,
-  publishMyInviteCode,
-} from '../../services/sharedSpacesService';
+  claimUsername,
+  loadMyUsername,
+  normalizeUsername,
+  validateUsername,
+} from '../../services/usernameService';
 import { SANDBOX_TEST_UID, toAppPath } from '../../utils/rbac';
 import { PeopleAndGroupsSection } from '../settings/PeopleAndGroupsSection';
 import { AreasView } from './AreasView';
@@ -70,10 +73,18 @@ export function ProfileView() {
   const photoURL = user?.photoURL || null;
 
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const [inviteCode, setInviteCode] = useState(() =>
-    effectiveUid ? buildDeterministicInviteCode(effectiveUid) : ''
+
+  // @username state
+  const [savedUsername, setSavedUsername] = useState(() =>
+    normalizeUsername(userProfile?.username || '')
   );
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [usernameInput, setUsernameInput] = useState(() =>
+    normalizeUsername(userProfile?.username || '')
+  );
+  const [savingUsername, setSavingUsername] = useState(false);
+  const [usernameError, setUsernameError] = useState('');
+  const [usernameSuccess, setUsernameSuccess] = useState('');
+  const [copiedUsername, setCopiedUsername] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [partnerLink, setPartnerLink] = useState<PartnerLink | null>(null);
 
@@ -97,7 +108,23 @@ export function ProfileView() {
     setAvatarFailed(false);
   }, [photoURL]);
 
-  // Publish invite code & load current partner link
+  // Load current @username from Firestore / sandbox
+  useEffect(() => {
+    let cancelled = false;
+    if (!effectiveUid) return;
+    void loadMyUsername(effectiveUid, isTestMode).then((found) => {
+      if (cancelled) return;
+      if (found) {
+        setSavedUsername(found);
+        setUsernameInput(found);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveUid, isTestMode]);
+
+  // Load current partner link
   const refreshPartnerLink = useCallback(async () => {
     if (!effectiveUid) {
       setPartnerLink(null);
@@ -110,21 +137,6 @@ export function ProfileView() {
       // ignore offline/uninitialized errors
     }
   }, [effectiveUid, isTestMode]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!effectiveUid) {
-      setInviteCode('');
-      return;
-    }
-    setInviteCode(buildDeterministicInviteCode(effectiveUid));
-    void publishMyInviteCode(effectiveUid, displayName, isTestMode).then((code) => {
-      if (!cancelled && code) setInviteCode(code);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [effectiveUid, displayName, isTestMode]);
 
   useEffect(() => {
     void refreshPartnerLink();
@@ -178,13 +190,51 @@ export function ProfileView() {
     [canManageAreas, setSelectedAreaId]
   );
 
-  const handleCopyCode = async () => {
-    if (!inviteCode) return;
+  const handleSaveUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveUid || savingUsername) return;
+    setUsernameError('');
+    setUsernameSuccess('');
+    const check = validateUsername(usernameInput);
+    if (!check.valid) {
+      setUsernameError(check.error || 'Username inválido.');
+      return;
+    }
+    if (check.normalized === savedUsername) {
+      setUsernameSuccess(`@${savedUsername} já está salvo.`);
+      return;
+    }
+    setSavingUsername(true);
     try {
-      await navigator.clipboard.writeText(inviteCode);
-      setCopiedCode(true);
-      notify('Código de convite copiado.', 'ok');
-      window.setTimeout(() => setCopiedCode(false), 2000);
+      const saved = await claimUsername({
+        uid: effectiveUid,
+        displayName,
+        photoURL,
+        nextUsername: check.normalized,
+        previousUsername: savedUsername,
+        isTestMode,
+      });
+      setSavedUsername(saved);
+      setUsernameInput(saved);
+      setUsernameSuccess(`Username @${saved} salvo com sucesso.`);
+      notify(`Seu username agora é @${saved}.`, 'ok');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Não foi possível salvar este username.';
+      setUsernameError(msg);
+      notify(msg, 'alert');
+    } finally {
+      setSavingUsername(false);
+    }
+  };
+
+  const handleCopyUsername = async () => {
+    if (!savedUsername) return;
+    try {
+      await navigator.clipboard.writeText(`@${savedUsername}`);
+      setCopiedUsername(true);
+      notify(`@${savedUsername} copiado.`, 'ok');
+      window.setTimeout(() => setCopiedUsername(false), 2000);
     } catch {
       notify('Não foi possível copiar automaticamente.', 'alert');
     }
@@ -209,6 +259,8 @@ export function ProfileView() {
   }, [isTestMode, userProfile?.role]);
 
   const initials = useMemo(() => getInitials(displayName), [displayName]);
+  const normalizedDraft = normalizeUsername(usernameInput);
+  const isDirty = normalizedDraft !== savedUsername;
 
   const handleEditGroupConsumed = useCallback(() => {
     setPendingEditGroupId(null);
@@ -225,7 +277,7 @@ export function ProfileView() {
             Perfil
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
-            Seus dados de conta, convite para amigos, grupos compartilhados
+            Seus dados de conta, @username único, grupos compartilhados
             {canManageAreas ? ' e áreas da vida.' : '.'}
           </p>
         </div>
@@ -270,6 +322,11 @@ export function ProfileView() {
                 <h2 className="truncate font-display text-xl font-semibold text-[var(--foreground)]">
                   {displayName}
                 </h2>
+                {savedUsername && (
+                  <span className="font-mono-tabular inline-flex items-center rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+                    @{savedUsername}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
                   <ShieldCheck className="h-3 w-3 text-[var(--accent)]" strokeWidth={1.75} />
                   {roleLabel}
@@ -290,66 +347,122 @@ export function ProfileView() {
           </div>
         </div>
 
-        {/* Convite rápido (Código & E-mail) */}
-        <div className="mt-5 grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-2">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5">
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
-                Código de convite
-              </p>
-              <p className="font-mono-tabular mt-0.5 truncate text-sm font-semibold tracking-wider text-[var(--foreground)] tabular-nums">
-                {inviteCode || '—'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleCopyCode()}
-              disabled={!inviteCode}
-              aria-label="Copiar código de convite"
-              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
-            >
-              {copiedCode ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                  <span>Copiado</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>Copiar</span>
-                </>
+        {/* @username editável & E-mail para convites */}
+        <div className="mt-5 grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-4 lg:grid-cols-[1.35fr_1fr]">
+          <form
+            onSubmit={(e) => void handleSaveUsername(e)}
+            className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3.5 py-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="profile-username-input"
+                className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]"
+              >
+                Seu @username único
+              </label>
+              {savedUsername && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyUsername()}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                >
+                  {copiedUsername ? (
+                    <>
+                      <Check className="h-3 w-3" strokeWidth={2} />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" strokeWidth={1.75} />
+                      <span>Copiar @{savedUsername}</span>
+                    </>
+                  )}
+                </button>
               )}
-            </button>
-          </div>
+            </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5">
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
-                E-mail para convites
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <AtSign
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]"
+                  strokeWidth={1.75}
+                />
+                <input
+                  id="profile-username-input"
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={30}
+                  value={usernameInput}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/^@+/, '').replace(/\s+/g, '').toLowerCase();
+                    setUsernameInput(raw);
+                    if (usernameError) setUsernameError('');
+                    if (usernameSuccess) setUsernameSuccess('');
+                  }}
+                  placeholder="augusto.b"
+                  className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] pl-9 pr-3 font-mono-tabular text-[16px] text-[var(--foreground)] sm:text-xs"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingUsername || !usernameInput.trim() || (!isDirty && Boolean(savedUsername))}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" strokeWidth={1.75} />
+                <span>{savingUsername ? 'Salvando...' : 'Salvar'}</span>
+              </button>
+            </div>
+
+            {usernameError ? (
+              <p role="alert" className="text-xs text-[var(--status-alert)]">
+                {usernameError}
               </p>
-              <p className="mt-0.5 truncate text-sm font-medium text-[var(--foreground)]">
+            ) : usernameSuccess ? (
+              <p className="text-xs text-[var(--status-ok)]">{usernameSuccess}</p>
+            ) : (
+              <p className="text-[11px] text-[var(--muted)]">
+                Use letras minúsculas, números, ponto (.) ou underline (_). Compartilhe para amigos
+                adicionarem você.
+              </p>
+            )}
+          </form>
+
+          <div className="flex flex-col justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3.5 py-3">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
+                E-mail da conta
+              </p>
+              <p className="mt-1 truncate text-sm font-medium text-[var(--foreground)]">
                 {email || 'Não informado'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleCopyEmail()}
-              disabled={!email}
-              aria-label="Copiar e-mail"
-              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
-            >
-              {copiedEmail ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                  <span>Copiado</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>Copiar</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--muted)]">
+                Vinculado à sua autenticação Google
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyEmail()}
+                disabled={!email}
+                aria-label="Copiar e-mail"
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+              >
+                {copiedEmail ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+                    <span>Copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Copiar</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </section>

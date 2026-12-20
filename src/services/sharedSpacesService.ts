@@ -30,6 +30,7 @@ import type {
   SharedSpace,
   SharedSpaceType,
 } from '../types/sharedSpaces';
+import { lookupUserByUsername, validateUsername } from './usernameService';
 
 const SPACES_QUERY_LIMIT = 100;
 const VALID_ID_RX = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -350,6 +351,29 @@ export async function resolveFriendByEmailOrInviteCode(params: {
   const raw = String(params.input || '').trim();
   if (!raw) return null;
 
+  // Direct @username lookup (works in both sandbox and Firestore via getDoc on usernames/{username})
+  const looksLikeEmail = EMAIL_RX.test(raw);
+  const looksLikeLegacyCode = INVITE_CODE_RX.test(normalizeInviteCode(raw));
+  if (!looksLikeEmail && !looksLikeLegacyCode) {
+    const check = validateUsername(raw);
+    if (check.valid) {
+      const byUsername = await lookupUserByUsername({
+        rawUsername: check.normalized,
+        currentUid: params.currentUid,
+        isTestMode: params.isTestMode,
+      });
+      if (byUsername) {
+        return {
+          uid: byUsername.uid,
+          displayName: (params.fallbackName?.trim() || byUsername.displayName).slice(0, 80),
+        };
+      }
+      if (raw.startsWith('@')) {
+        return null;
+      }
+    }
+  }
+
   if (params.isTestMode) {
     if (EMAIL_RX.test(raw)) {
       const lower = raw.toLowerCase();
@@ -545,7 +569,7 @@ export async function addFriendSpace(params: {
   });
   if (!resolved) {
     throw new Error(
-      'Pessoa não encontrada. Peça para seu amigo acessar o Anotaí uma vez ou compartilhe o código de convite.'
+      'Usuário não encontrado. Confira o @username (ou e-mail) e peça para seu amigo salvar um @username no Perfil.'
     );
   }
 

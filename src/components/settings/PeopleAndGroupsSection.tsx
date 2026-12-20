@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
-  Copy,
   Heart,
   Layers,
   Pencil,
@@ -15,13 +14,11 @@ import {
 import {
   GROUP_NAME_SUGGESTIONS,
   addFriendSpace,
-  buildDeterministicInviteCode,
   clearCouplePartnerDesignation,
   createOrUpdateGroupSpace,
   deriveContactsFromSpaces,
   designateCouplePartner,
   getCachedContactEmails,
-  publishMyInviteCode,
   removeSharedSpace,
   subscribeSharedSpaces,
   syncCoupleSpaceMirror,
@@ -55,8 +52,6 @@ export function PeopleAndGroupsSection({
 }: PeopleAndGroupsSectionProps) {
   const [spaces, setSpaces] = useState<SharedSpace[]>([]);
   const [legacyCoupleId, setLegacyCoupleId] = useState('');
-  const [inviteCode, setInviteCode] = useState(() => buildDeterministicInviteCode(uid));
-  const [copiedCode, setCopiedCode] = useState(false);
 
   // Add friend form
   const [friendInput, setFriendInput] = useState('');
@@ -94,15 +89,10 @@ export function PeopleAndGroupsSection({
     return () => unsub();
   }, [uid, isTestMode]);
 
-  // Publish invite code & resolve existing coupleId (backwards-compatible)
+  // Resolve existing coupleId (backwards-compatible)
   useEffect(() => {
     let cancelled = false;
-    setInviteCode(buildDeterministicInviteCode(uid));
     if (!uid) return;
-
-    void publishMyInviteCode(uid, displayName, isTestMode).then((code) => {
-      if (!cancelled && code) setInviteCode(code);
-    });
 
     if (isTestMode) {
       setLegacyCoupleId(partnerLink ? 'couple_sandbox_casal' : '');
@@ -167,16 +157,6 @@ export function PeopleAndGroupsSection({
     onInitialEditGroupConsumed?.();
   }, [initialEditGroupId, groups, uid, onInitialEditGroupConsumed]);
 
-  const handleCopyInviteCode = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteCode);
-      setCopiedCode(true);
-      notify('Código de convite copiado.', 'ok');
-      window.setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      notify('Não foi possível copiar automaticamente. Selecione o código acima.', 'alert');
-    }
-  };
 
   const handleAddFriend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -344,7 +324,7 @@ export function PeopleAndGroupsSection({
 
   return (
     <div className="space-y-8">
-      {/* Seu código de convite */}
+      {/* Cabeçalho informativo (opcional fora da página de Perfil) */}
       {!hideInviteCodeCard && (
         <section className="space-y-3">
           <div className="flex items-start gap-2.5">
@@ -352,39 +332,11 @@ export function PeopleAndGroupsSection({
             <div>
               <h2 className="font-display text-lg font-semibold">Pessoas &amp; Grupos</h2>
               <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
-                Adicione amigos por e-mail ou código de convite, defina quem é o seu{' '}
-                <strong>Parceiro(a) (Casal)</strong> e organize grupos personalizados mantendo todo o
-                compartilhamento do casal intacto.
+                Adicione amigos pelo <strong>@username</strong> único (definido na Página de
+                Perfil), defina quem é o seu <strong>Parceiro(a) (Casal)</strong> e organize grupos
+                personalizados.
               </p>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5">
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
-                Seu código de convite
-              </p>
-              <p className="font-mono-tabular mt-0.5 text-base font-semibold tracking-wider text-[var(--foreground)] tabular-nums">
-                {inviteCode}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleCopyInviteCode()}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
-            >
-              {copiedCode ? (
-                <>
-                  <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
-                  <span>Copiado</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-4 w-4" strokeWidth={1.75} />
-                  <span>Copiar código</span>
-                </>
-              )}
-            </button>
           </div>
         </section>
       )}
@@ -456,8 +408,8 @@ export function PeopleAndGroupsSection({
             </div>
           ) : (
             <p className="text-xs leading-relaxed text-[var(--muted)]">
-              Nenhum parceiro(a) definido ainda. Adicione um contato abaixo por e-mail ou código de
-              convite e toque em <strong>Definir como Parceiro(a)</strong>.
+              Nenhum parceiro(a) definido ainda. Adicione um amigo abaixo pelo{' '}
+              <strong>@username</strong> e toque em <strong>Definir como Parceiro(a)</strong>.
             </p>
           )}
         </div>
@@ -471,8 +423,8 @@ export function PeopleAndGroupsSection({
             <div>
               <h3 className="font-display text-base font-semibold">Amigos e contatos</h3>
               <p className="mt-0.5 text-xs text-[var(--muted)]">
-                Busque pelo e-mail cadastrado, código <span className="font-mono-tabular">ANT-...</span>{' '}
-                ou UID.
+                Busque diretamente pelo <span className="font-mono-tabular">@username</span> (ou
+                e-mail cadastrado).
               </p>
             </div>
           </div>
@@ -491,17 +443,20 @@ export function PeopleAndGroupsSection({
                 htmlFor="friend-lookup-input"
                 className="mb-1 block text-xs font-medium text-[var(--muted)]"
               >
-                E-mail, código de convite ou UID
+                @username do amigo (ou e-mail)
               </label>
               <input
                 id="friend-lookup-input"
                 type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={friendInput}
                 onChange={(e) => {
                   setFriendInput(e.target.value);
                   if (friendError) setFriendError('');
                 }}
-                placeholder="amigo@exemplo.com ou ANT-XXXXXX"
+                placeholder="@maria.s ou amigo@exemplo.com"
                 className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[16px] text-[var(--foreground)] sm:text-xs"
               />
             </div>
