@@ -35,6 +35,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -45,6 +46,7 @@ import {
   Unlock,
   Upload,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
@@ -2381,6 +2383,7 @@ export function SettingsView() {
             <AdminPermissionsSection
               currentUid={user.uid}
               currentEmail={user.email}
+              currentPhotoUrl={user.photoURL}
               isTestMode={false}
               notify={notify}
               onRefreshOwnProfile={() => void refreshUserProfile()}
@@ -2586,22 +2589,33 @@ function PermissionSwitch({
   );
 }
 
+function getAdminUserInitials(name: string, email?: string): string {
+  const source = (name || email || 'AN').trim();
+  const parts = source.split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length === 0) return 'AN';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+}
+
 function AdminPermissionsSection({
   currentUid,
   currentEmail,
+  currentPhotoUrl,
   isTestMode,
   onRefreshOwnProfile,
   notify,
 }: {
   currentUid: string;
   currentEmail: string;
+  currentPhotoUrl?: string | null;
   isTestMode: boolean;
   onRefreshOwnProfile: () => void;
   notify: (text: string, tone?: 'neutral' | 'ok' | 'alert') => void;
 }) {
   const [profiles, setProfiles] = useState<UserProfileDoc[]>([]);
   const [loading, setLoading] = useState(false);
-  const [lookupInput, setLookupInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [expandedUids, setExpandedUids] = useState<Record<string, boolean>>({});
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -2630,25 +2644,50 @@ function AdminPermissionsSection({
     void loadProfiles();
   }, [loadProfiles]);
 
-  const handleLookup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = lookupInput.trim();
+  const filteredProfiles = useMemo(() => {
+    const raw = searchQuery.trim().toLowerCase();
+    if (!raw) return profiles;
+    const strippedAt = raw.startsWith('@') ? raw.slice(1) : raw;
+    return profiles.filter((p) => {
+      const name = (p.displayName || '').toLowerCase();
+      const username = (p.username || '').toLowerCase();
+      const email = (p.email || '').toLowerCase();
+      const uid = (p.ownerUid || '').toLowerCase();
+      return (
+        name.includes(raw) ||
+        (strippedAt.length > 0 && username.includes(strippedAt)) ||
+        email.includes(raw) ||
+        uid.includes(raw)
+      );
+    });
+  }, [profiles, searchQuery]);
+
+  const toggleExpanded = (uid: string) => {
+    setExpandedUids((prev) => ({
+      ...prev,
+      [uid]: !prev[uid],
+    }));
+  };
+
+  const handleCloudLookup = async (rawQuery: string) => {
+    const trimmed = rawQuery.trim();
     if (!trimmed) return;
     setLoading(true);
     setError('');
     try {
       let targetUid = trimmed;
-      if (trimmed.startsWith('@')) {
+      if (trimmed.startsWith('@') || (!trimmed.includes('@') && /^[a-z0-9._]{3,30}$/.test(trimmed))) {
         const foundUser = await lookupUserByUsername({
           rawUsername: trimmed,
           currentUid,
           isTestMode,
         });
-        if (!foundUser) {
+        if (foundUser) {
+          targetUid = foundUser.uid;
+        } else if (trimmed.startsWith('@')) {
           setError('Nenhum usuário encontrado com este @username.');
           return;
         }
-        targetUid = foundUser.uid;
       }
       const found = await lookupUserProfileByUid(targetUid);
       if (!found) {
@@ -2660,7 +2699,7 @@ function AdminPermissionsSection({
             ? prev.map((p) => (p.ownerUid === found.ownerUid ? found : p))
             : [found, ...prev];
         });
-        setLookupInput('');
+        setExpandedUids((prev) => ({ ...prev, [found.ownerUid]: true }));
         notify(`Perfil de ${found.displayName} carregado.`, 'ok');
       }
     } catch (err) {
@@ -2855,8 +2894,12 @@ function AdminPermissionsSection({
     }
   };
 
+  const trimmedSearch = searchQuery.trim();
+  const canTryCloudLookup =
+    trimmedSearch.length >= 3 && !trimmedSearch.includes(' ') && filteredProfiles.length === 0;
+
   return (
-    <section className="space-y-5">
+    <section className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <ShieldCheck
@@ -2864,11 +2907,19 @@ function AdminPermissionsSection({
             strokeWidth={1.75}
           />
           <div>
-            <h2 className="font-display text-lg font-semibold">Admin &amp; Permissões</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-semibold">Admin &amp; Permissões</h2>
+              {profiles.length > 0 && (
+                <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
+                  {trimmedSearch
+                    ? `${filteredProfiles.length} de ${profiles.length}`
+                    : `${profiles.length} ${profiles.length === 1 ? 'usuário' : 'usuários'}`}
+                </span>
+              )}
+            </div>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
-              Controle de forma granular quais módulos ficam liberados para cada conta cadastrada
-              (isoladas em <span className="font-mono-tabular">users/&#123;uid&#125;</span>) e
-              defina quem possui privilégios de <strong>Admin Master</strong>.
+              Clique em um usuário para expandir e configurar módulos, Modo Teste e privilégios de
+              Admin Master.
             </p>
           </div>
         </div>
@@ -2887,29 +2938,44 @@ function AdminPermissionsSection({
         </button>
       </div>
 
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <form onSubmit={(e) => void handleLookup(e)} className="flex flex-col gap-2 sm:flex-row">
+      {/* Campo rápido de busca/filtro no topo da lista */}
+      <div className="space-y-2">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--muted)]"
+            strokeWidth={1.75}
+          />
           <input
-            type="text"
-            value={lookupInput}
-            onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Buscar usuário por @username ou UID"
+            type="search"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              if (error) setError('');
+            }}
+            placeholder="Filtrar por nome ou @username..."
+            aria-label="Filtrar usuários por nome ou @username"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            className="min-h-[44px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted)] sm:min-h-[40px] sm:text-xs"
+            className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] pr-10 pl-10 text-base text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none sm:min-h-[40px] sm:text-xs"
           />
-          <button
-            type="submit"
-            disabled={loading || !lookupInput.trim()}
-            className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--background)] px-4 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50 sm:min-h-[40px]"
-          >
-            Consultar conta
-          </button>
-        </form>
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setError('');
+              }}
+              aria-label="Limpar filtro de usuários"
+              className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
 
         {error && (
-          <p role="alert" className="mt-3 text-xs text-[var(--status-alert)]">
+          <p role="alert" className="text-xs text-[var(--status-alert)]">
             {error}
           </p>
         )}
@@ -2925,9 +2991,26 @@ function AdminPermissionsSection({
           Nenhum usuário encontrado. Assim que novas contas entrarem com o Google, elas aparecerão
           aqui para gerenciamento.
         </div>
+      ) : filteredProfiles.length === 0 ? (
+        <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
+          <p className="text-xs text-[var(--muted)]">
+            Nenhum usuário listado corresponde a &ldquo;{trimmedSearch}&rdquo;.
+          </p>
+          {canTryCloudLookup && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleCloudLookup(trimmedSearch)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-1.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+            >
+              <Search className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Consultar @username ou UID na nuvem</span>
+            </button>
+          )}
+        </div>
       ) : (
-        <div className="space-y-4">
-          {profiles.map((p) => {
+        <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)]">
+          {filteredProfiles.map((p) => {
             const isSelf = p.ownerUid === currentUid;
             const isBootstrapTarget = isBootstrapAdminEmail(p.email, true);
             const perms = resolvePermissionsForProfile(p);
@@ -2935,131 +3018,175 @@ function AdminPermissionsSection({
             const allEnabled = enabledCount === 4;
             const busy = updatingUid === p.ownerUid;
             const adminProtected = isSelf || isBootstrapTarget;
+            const isExpanded = Boolean(expandedUids[p.ownerUid]);
+            const panelId = `admin-user-panel-${p.ownerUid}`;
+            const secondaryIdentifier = p.username
+              ? `@${p.username}`
+              : p.email || 'Sem e-mail registrado';
 
             return (
-              <article
-                key={p.ownerUid}
-                className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-semibold text-[var(--foreground)]">
+              <div key={p.ownerUid}>
+                {/* Linha compacta clicável (Acordeão) */}
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  aria-controls={panelId}
+                  onClick={() => toggleExpanded(p.ownerUid)}
+                  className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    {isSelf && currentPhotoUrl ? (
+                      <img
+                        src={currentPhotoUrl}
+                        alt={p.displayName}
+                        referrerPolicy="no-referrer"
+                        className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] object-cover"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent)]"
+                      >
+                        {getAdminUserInitials(p.displayName, p.email)}
+                      </span>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-[var(--foreground)]">
                         {p.displayName}
                         {isSelf ? ' (você)' : ''}
                       </p>
-                      {p.username && (
-                        <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                          @{p.username}
-                        </span>
-                      )}
+                      <p className="font-mono-tabular truncate text-xs text-[var(--muted)]">
+                        {secondaryIdentifier}
+                      </p>
                     </div>
-                    <p className="font-mono-tabular truncate text-xs text-[var(--muted)]">
-                      {p.email || 'Sem e-mail registrado'}
-                    </p>
-                    <p className="font-mono-tabular truncate text-[11px] text-[var(--muted-soft)] tabular-nums">
-                      UID: {p.ownerUid}
-                    </p>
                   </div>
 
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium ${
-                      p.isAdmin
-                        ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : allEnabled
-                          ? 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                          : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)]'
-                    }`}
+                  <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                    {p.isAdmin && (
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                        <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={1.85} />
+                        <span>Admin</span>
+                      </span>
+                    )}
+                    {Boolean(perms.betaTester) && (
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                        <FlaskConical className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                        <span>Modo Teste</span>
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-[var(--muted)] transition-transform duration-150 ${
+                        isExpanded ? 'rotate-180' : ''
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                  </div>
+                </button>
+
+                {/* Painel expansível de permissões (recolhido por padrão) */}
+                {isExpanded && (
+                  <div
+                    id={panelId}
+                    className="space-y-4 border-t border-[var(--border)] bg-[var(--surface-subtle)]/35 px-4 py-4"
                   >
-                    {p.isAdmin && <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.85} />}
-                    <span>
-                      {p.isAdmin
-                        ? 'Admin Master'
-                        : allEnabled
-                          ? 'Acesso completo'
-                          : `${enabledCount}/4 módulos ativos`}
-                    </span>
-                  </span>
-                </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--muted)]">
+                      {p.email && <span className="font-mono-tabular">{p.email}</span>}
+                      {p.email && (
+                        <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <span className="font-mono-tabular tabular-nums">UID: {p.ownerUid}</span>
+                      <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-medium text-[var(--foreground)] tabular-nums">
+                        {allEnabled ? 'Acesso completo' : `${enabledCount}/4 módulos ativos`}
+                      </span>
+                    </div>
 
-                {/* Switches independentes por módulo + Modo Teste (Sugestões) */}
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {PERMISSION_MODULE_ITEMS.map((item) => {
-                    const checked = Boolean(perms[item.key]);
-                    const disableLast = checked && enabledCount <= 1;
-                    const disableSelfCore = isSelf && item.key === 'anotai' && checked;
-                    const isDisabled = busy || disableLast || disableSelfCore;
+                    {/* Switches independentes por módulo + Modo Teste (Sugestões) */}
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {PERMISSION_MODULE_ITEMS.map((item) => {
+                        const checked = Boolean(perms[item.key]);
+                        const disableLast = checked && enabledCount <= 1;
+                        const disableSelfCore = isSelf && item.key === 'anotai' && checked;
+                        const isDisabled = busy || disableLast || disableSelfCore;
 
-                    return (
-                      <div
-                        key={item.key}
-                        className="flex min-h-[56px] items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5"
-                      >
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex min-h-[56px] items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[var(--foreground)]">
+                                {item.label}
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                                {item.description}
+                              </p>
+                            </div>
+                            <PermissionSwitch
+                              checked={checked}
+                              disabled={isDisabled}
+                              label={`${item.label} para ${p.displayName}`}
+                              onChange={() => void handleToggleModulePermission(p, item.key)}
+                            />
+                          </div>
+                        );
+                      })}
+
+                      <div className="flex min-h-[56px] items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 sm:col-span-2">
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[var(--foreground)]">
-                            {item.label}
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground)]">
+                            <MessageSquarePlus
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                              strokeWidth={1.75}
+                            />
+                            <span>Modo Teste (Sugestões)</span>
                           </p>
                           <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                            {item.description}
+                            Exibe o botão discreto &ldquo;Sugerir melhoria&rdquo; com captura
+                            automática de contexto para envio de relatórios.
                           </p>
                         </div>
                         <PermissionSwitch
-                          checked={checked}
-                          disabled={isDisabled}
-                          label={`${item.label} para ${p.displayName}`}
-                          onChange={() => void handleToggleModulePermission(p, item.key)}
+                          checked={Boolean(perms.betaTester)}
+                          disabled={busy}
+                          label={`Modo Teste (Sugestões) para ${p.displayName}`}
+                          onChange={() => void handleToggleBetaTester(p)}
                         />
                       </div>
-                    );
-                  })}
-
-                  <div className="flex min-h-[56px] items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5 sm:col-span-2">
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground)]">
-                        <MessageSquarePlus
-                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
-                          strokeWidth={1.75}
-                        />
-                        <span>Modo Teste (Sugestões)</span>
-                      </p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
-                        Exibe o botão discreto &ldquo;Sugerir melhoria&rdquo; com captura automática de contexto para envio de relatórios.
-                      </p>
                     </div>
-                    <PermissionSwitch
-                      checked={Boolean(perms.betaTester)}
-                      disabled={busy}
-                      label={`Modo Teste (Sugestões) para ${p.displayName}`}
-                      onChange={() => void handleToggleBetaTester(p)}
-                    />
-                  </div>
-                </div>
 
-                {/* Switch de promoção / remoção de Admin Master */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3.5">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[var(--foreground)]">
-                      Privilégio de Admin Master
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-[var(--muted)]">
-                      {adminProtected
-                        ? 'Seu acesso principal de Admin Master está protegido contra remoção acidental.'
-                        : 'Permite visualizar esta aba e gerenciar permissões de outros usuários.'}
-                    </p>
+                    {/* Switch de promoção / remoção de Admin Master */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[var(--foreground)]">
+                          Privilégio de Admin Master
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                          {adminProtected
+                            ? 'Seu acesso principal de Admin Master está protegido contra remoção acidental.'
+                            : 'Permite visualizar esta aba e gerenciar permissões de outros usuários.'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-xs font-medium text-[var(--muted)]">
+                          {p.isAdmin ? 'Ativo' : 'Desativado'}
+                        </span>
+                        <PermissionSwitch
+                          checked={Boolean(p.isAdmin)}
+                          disabled={busy || adminProtected}
+                          label={`Admin Master para ${p.displayName}`}
+                          onChange={() => void handleToggleAdminMaster(p)}
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-xs font-medium text-[var(--muted)]">
-                      {p.isAdmin ? 'Ativo' : 'Desativado'}
-                    </span>
-                    <PermissionSwitch
-                      checked={Boolean(p.isAdmin)}
-                      disabled={busy || adminProtected}
-                      label={`Admin Master para ${p.displayName}`}
-                      onChange={() => void handleToggleAdminMaster(p)}
-                    />
-                  </div>
-                </div>
-              </article>
+                )}
+              </div>
             );
           })}
         </div>
