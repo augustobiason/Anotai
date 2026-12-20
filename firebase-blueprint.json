@@ -487,6 +487,32 @@
       },
       "required": ["id", "memberIds", "type", "name", "createdBy", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
+    "SpaceExpense": {
+      "title": "SpaceExpense",
+      "description": "Splitwise-mode shared expense or settlement under shared_spaces/{spaceId}/expenses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["expense", "settlement"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "note": { "type": "string", "maxLength": 500 },
+        "recurrence": { "type": "string", "enum": ["none", "weekly", "monthly", "yearly"] },
+        "splitMode": { "type": "string", "enum": ["equal", "percentage", "exact", "shares"] },
+        "payers": { "type": "array", "description": "Bounded list (1-50) of { uid, amount } maps." },
+        "participants": { "type": "array", "description": "Bounded list (1-50) of { uid, shareValue, owedAmount } maps." },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deletedAt": { "type": "number", "description": "Optional soft-delete epoch timestamp in ms or null." },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "spaceId", "kind", "title", "amount", "date", "category", "note", "recurrence", "splitMode", "payers", "participants", "createdBy", "deletedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
     "SpaceInvite": {
       "title": "SpaceInvite",
       "description": "Exact-match invite code index mapping ANT-* codes to a user's UID and displayName (no listing).",
@@ -944,6 +970,10 @@
     "/shared_spaces/{spaceId}": {
       "schema": { "$ref": "#/entities/SharedSpace" },
       "description": "Generalized shared spaces (couple, friend, group) with real-time read/write for users listed in memberIds."
+    },
+    "/shared_spaces/{spaceId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SpaceExpense" },
+      "description": "Splitwise-mode shared expenses and settlements with soft delete (deletedAt), restricted to parent space memberIds."
     },
     "/space_invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/SpaceInvite" },

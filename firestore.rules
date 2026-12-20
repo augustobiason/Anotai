@@ -139,6 +139,13 @@ service cloud.firestore {
       );
     }
 
+    // Master Gate: verify caller is listed in shared_spaces/{spaceId}.memberIds
+    function isSpaceMember(spaceId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/shared_spaces/$(spaceId))
+        && request.auth.uid in get(/databases/$(database)/documents/shared_spaces/$(spaceId)).data.memberIds;
+    }
+
     // 3. Entity Validation Blueprints (called on BOTH create & update)
 
     function isValidUserProfile(data, userId) {
@@ -856,6 +863,41 @@ service cloud.firestore {
         && (!('memberNames' in data) || (data.memberNames is map && data.memberNames.keys().size() <= 50))
         && (!('legacyCoupleId' in data) || isValidId(data.legacyCoupleId))
         && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 32 && data.inviteCode.matches('^[A-Z0-9\\-]+$')))
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpaceExpense(data, spaceId, expenseId) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'kind', 'title', 'amount', 'date',
+          'category', 'note', 'recurrence', 'splitMode',
+          'payers', 'participants', 'createdBy', 'deletedAt',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'kind', 'title', 'amount', 'date',
+          'category', 'note', 'recurrence', 'splitMode',
+          'payers', 'participants', 'createdBy', 'deletedAt',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == expenseId
+        && isValidId(data.id)
+        && data.spaceId == spaceId
+        && isValidId(data.spaceId)
+        && data.kind in ['expense', 'settlement']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000000
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.note is string && data.note.size() <= 500
+        && data.recurrence in ['none', 'weekly', 'monthly', 'yearly']
+        && data.splitMode in ['equal', 'percentage', 'exact', 'shares']
+        && isMapList(data.payers, 50) && data.payers.size() >= 1
+        && isMapList(data.participants, 50) && data.participants.size() >= 1
+        && isValidId(data.createdBy)
+        && isOptNumber(data.deletedAt, 0, 9999999999999)
         && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
         && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
         && data.createdAt is timestamp
@@ -2313,6 +2355,36 @@ service cloud.firestore {
           'inviteCode', 'clientUpdatedAt', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(spaceId) && existing().createdBy == request.auth.uid;
+
+      // Splitwise-mode shared expenses & settlements (real-time for space memberIds)
+      match /expenses/{expenseId} {
+        allow get: if isValidId(spaceId) && isValidId(expenseId) && isSpaceMember(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerified()
+          && isValidId(spaceId)
+          && isValidId(expenseId)
+          && isSpaceMember(spaceId)
+          && isValidSpaceExpense(incoming(), spaceId, expenseId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(spaceId)
+          && isValidId(expenseId)
+          && isSpaceMember(spaceId)
+          && isValidSpaceExpense(incoming(), spaceId, expenseId)
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind', 'title', 'amount', 'date', 'category', 'note',
+            'recurrence', 'splitMode', 'payers', 'participants',
+            'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(spaceId) && isValidId(expenseId) && isSpaceMember(spaceId);
+      }
     }
   }
 }

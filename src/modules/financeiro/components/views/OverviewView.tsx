@@ -29,6 +29,7 @@ import type {
 } from '../../types/finance';
 import type { FinanceOutletContext } from '../Shell';
 import { CoupleSettlementCard } from '../CoupleSettlementCard';
+import { SplitwiseOverviewCard } from '../SplitwiseOverviewCard';
 import { PayableBillsSection } from '../PayableBillsSection';
 import { OutrasModal } from '../modals/OutrasModal';
 import {
@@ -767,6 +768,8 @@ export const OverviewView: React.FC = () => {
 
         <CoupleSettlementCard />
 
+        <SplitwiseOverviewCard />
+
         <PayableBillsSection
           bills={financeBills}
           bankOptions={inboxBankOptions}
@@ -1020,6 +1023,8 @@ export const OverviewView: React.FC = () => {
       </section>
 
       <CoupleSettlementCard />
+
+      <SplitwiseOverviewCard />
 
       <PayableBillsSection
         bills={financeBills}

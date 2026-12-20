@@ -29,6 +29,9 @@ const InsightsView = lazy(() =>
 const AssistantView = lazy(() =>
   import('./components/views/AssistantView').then((m) => ({ default: m.AssistantView }))
 );
+const SplitwiseView = lazy(() =>
+  import('./components/views/SplitwiseView').then((m) => ({ default: m.SplitwiseView }))
+);
 const SettingsView = lazy(() =>
   import('./components/views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
@@ -117,6 +120,14 @@ const FinanceiroRoutes: React.FC = () => {
             element={
               <Suspense fallback={<TabFallback />}>
                 <AssistantView />
+              </Suspense>
+            }
+          />
+          <Route
+            path="divisoes"
+            element={
+              <Suspense fallback={<TabFallback />}>
+                <SplitwiseView />
               </Suspense>
             }
           />

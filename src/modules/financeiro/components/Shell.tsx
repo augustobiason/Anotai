@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bot,
   FlaskConical,
+  Layers,
   LayoutDashboard,
   List,
   Menu,
@@ -51,6 +52,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/financeiro/metas': 'Metas de orçamento',
   '/financeiro/comparativo': 'Comparativo mensal',
   '/financeiro/insights': 'Insights e assinaturas',
+  '/financeiro/divisoes': 'Divisões & Grupos',
   '/financeiro/ia': 'Assistente de IA',
   '/financeiro/configuracoes': 'Ajustes do Financeiro',
 };
@@ -161,6 +163,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
     { to: '/financeiro/metas', label: 'Metas de orçamento', icon: Target },
     { to: '/financeiro/comparativo', label: 'Comparativo mensal', icon: BarChart3 },
     { to: '/financeiro/insights', label: 'Insights e assinaturas', icon: Sparkles },
+    { to: '/financeiro/divisoes', label: 'Divisões & Grupos', icon: Layers },
     { to: '/financeiro/ia', label: 'Assistente de IA', icon: Bot },
   ];
 

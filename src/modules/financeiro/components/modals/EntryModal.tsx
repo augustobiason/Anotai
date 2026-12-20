@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
   Check,
@@ -154,6 +155,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   const [manualMod, setManualMod] = useState<Modality>('');
   const [manualKind, setManualKind] = useState<'' | 'fixa' | 'variavel'>('');
   const [manualSharePartner, setManualSharePartner] = useState(false);
+  const navigate = useNavigate();
   const [manualAsBill, setManualAsBill] = useState(false);
   const [manualCatTouched, setManualCatTouched] = useState(false);
   const [manualCatSource, setManualCatSource] = useState<'' | 'rule' | 'ai'>('');
@@ -1302,6 +1304,20 @@ export const EntryModal: React.FC<EntryModalProps> = ({
                     </button>
                   )}
                 </div>
+              )}
+
+              {!manualAsBill && manualType === 'despesa' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate('/financeiro/divisoes');
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  <Users size={13} aria-hidden="true" />
+                  <span>Dividir esta despesa com amigo ou grupo (Modo Splitwise)</span>
+                </button>
               )}
 
               {manualError && (
