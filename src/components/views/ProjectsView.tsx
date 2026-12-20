@@ -580,10 +580,19 @@ export function ProjectsView() {
                     : 'text-[var(--muted)] hover:text-[var(--foreground)]'
                 }`}
               >
-                Todas as frentes ({projectRecordsActive.length})
+                Todas as frentes ({
+                  projectRecordsActive.filter(
+                    (r) => isTaskRecordType(r.recordType) && r.status !== 'concluido'
+                  ).length
+                })
               </button>
               {selectedProject.fronts.map((front) => {
-                const count = projectRecordsActive.filter((r) => r.frontName === front).length;
+                const count = projectRecordsActive.filter(
+                  (r) =>
+                    isTaskRecordType(r.recordType) &&
+                    r.status !== 'concluido' &&
+                    r.frontName === front
+                ).length;
                 const active = activeFront === front;
                 return (
                   <button
