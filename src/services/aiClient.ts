@@ -1830,7 +1830,312 @@ export async function requestAiDistillNote(payload: {
     throw mapGeminiClientError(err);
   }
 }
+export type VoiceCapturedKind = 'tarefa' | 'compra' | 'gasto' | 'nota';
 
+export interface VoiceCapturedItem {
+  kind: VoiceCapturedKind;
+  title: string;
+  content: string;
+  scheduledDate: string | null;
+  scheduledTime: string | null;
+  amount: number | null;
+}
 
+export interface VoiceCaptureParseResult {
+  transcript: string;
+  items: VoiceCapturedItem[];
+}
 
+const VALID_VOICE_KINDS = new Set<VoiceCapturedKind>(['tarefa', 'compra', 'gasto', 'nota']);
+const YMD_RX = /^\d{4}-\d{2}-\d{2}$/;
+const HM_RX = /^\d{2}:\d{2}$/;
 
+export function normalizeVoiceCapturedItems(rawItems: unknown): VoiceCapturedItem[] {
+  if (!Array.isArray(rawItems)) return [];
+  const results: VoiceCapturedItem[] = [];
+  for (const raw of rawItems.slice(0, 12)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const rawKind = cleanStr(obj.kind, 20).toLowerCase() as VoiceCapturedKind;
+    const kind: VoiceCapturedKind = VALID_VOICE_KINDS.has(rawKind) ? rawKind : 'nota';
+    const title = cleanStr(obj.title, 180);
+    if (!title) continue;
+    const content = cleanStr(obj.content, 600);
+    const rawDate = typeof obj.scheduledDate === 'string' ? obj.scheduledDate.trim() : '';
+    const scheduledDate = YMD_RX.test(rawDate) ? rawDate : null;
+    const rawTime = typeof obj.scheduledTime === 'string' ? obj.scheduledTime.trim() : '';
+    const scheduledTime = HM_RX.test(rawTime) ? rawTime : null;
+
+    let amount: number | null = null;
+    if (typeof obj.amount === 'number' && Number.isFinite(obj.amount) && obj.amount > 0) {
+      amount = Math.round(obj.amount * 100) / 100;
+    } else if (typeof obj.amount === 'string') {
+      const cleaned = obj.amount.replace(/[^\d.,]/g, '');
+      const normalized = cleaned.includes(',')
+        ? cleaned.replace(/\./g, '').replace(',', '.')
+        : cleaned;
+      const parsedNum = Number(normalized);
+      if (Number.isFinite(parsedNum) && parsedNum > 0) {
+        amount = Math.round(parsedNum * 100) / 100;
+      }
+    }
+
+    results.push({
+      kind,
+      title,
+      content,
+      scheduledDate: kind === 'tarefa' || kind === 'gasto' ? scheduledDate : null,
+      scheduledTime: kind === 'tarefa' ? scheduledTime : null,
+      amount: kind === 'gasto' ? amount : null,
+    });
+  }
+  return results;
+}
+
+export async function requestAiParseVoiceCapture(payload: {
+  audioBase64: string;
+  mimeType: string;
+  todayYmd: string;
+  weekdayLabel?: string;
+}): Promise<VoiceCaptureParseResult> {
+  if (!payload.audioBase64 || !payload.mimeType) {
+    throw new Error('Nenhum áudio foi capturado para análise.');
+  }
+  const ai = getClientOrThrow();
+  ensureOnline();
+
+  const todayYmd = YMD_RX.test(payload.todayYmd) ? payload.todayYmd : new Date().toISOString().slice(0, 10);
+  const weekday = cleanStr(payload.weekdayLabel || '', 40);
+
+  try {
+    const response = await generateTextWithModelPriority(ai, {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType: payload.mimeType,
+                data: payload.audioBase64,
+              },
+            },
+            {
+              text:
+                `Data local atual: ${todayYmd}${weekday ? ` (${weekday})` : ''}.\n` +
+                'Transcreva exatamente o que foi falado em português do Brasil e extraia cada intenção separada em items.',
+            },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction:
+          'Você é o extrator de voz do aplicativo Anotaí (português do Brasil, ZERO emojis). ' +
+          'Transcreva o áudio com fidelidade em "transcript" e divida a fala em itens estruturados em "items", classificando cada um em:\n' +
+          '- "tarefa": ação, lembrete, compromisso ou conta a pagar no futuro (resolva expressões relativas como "hoje", "amanhã", "segunda" em YYYY-MM-DD usando a data local fornecida; extraia horário em HH:mm se citado).\n' +
+          '- "compra": produto ou item para Lista de Compras (título limpo e curto, ex.: "Café", "Leite integral").\n' +
+          '- "gasto": despesa JÁ realizada com valor em reais (extraia o número positivo em "amount", ex.: 45.00; título curto do gasto, ex.: "Almoço"; se não houver data, use a data de hoje).\n' +
+          '- "nota": ideia, observação, reflexão ou informação solta que não seja tarefa, compra nem gasto.\n' +
+          'Não invente itens nem valores que não estejam no áudio. Retorne JSON válido.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            transcript: {
+              type: Type.STRING,
+              description: 'Transcrição fiel em português do que foi falado no áudio.',
+            },
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  kind: {
+                    type: Type.STRING,
+                    description: 'Um de: tarefa, compra, gasto, nota',
+                  },
+                  title: {
+                    type: Type.STRING,
+                    description: 'Título curto, limpo e direto do item (sem emojis).',
+                  },
+                  content: {
+                    type: Type.STRING,
+                    description: 'Detalhe complementar opcional ou string vazia.',
+                  },
+                  scheduledDate: {
+                    type: Type.STRING,
+                    description: 'Data no formato YYYY-MM-DD se aplicável, ou string vazia.',
+                  },
+                  scheduledTime: {
+                    type: Type.STRING,
+                    description: 'Horário HH:mm se mencionado, ou string vazia.',
+                  },
+                  amount: {
+                    type: Type.NUMBER,
+                    description: 'Valor em reais (> 0) quando kind for "gasto", ou 0 caso contrário.',
+                  },
+                },
+                required: ['kind', 'title', 'content', 'scheduledDate', 'scheduledTime', 'amount'],
+              },
+            },
+          },
+          required: ['transcript', 'items'],
+        },
+      },
+    });
+
+    const parsed = parseGeminiJson<{ transcript?: unknown; items?: unknown }>(response.text);
+    const transcript = cleanStr(parsed.transcript, 1500);
+    const items = normalizeVoiceCapturedItems(parsed.items);
+
+    if (!transcript && items.length === 0) {
+      throw new Error('Não consegui entender nenhuma frase no áudio. Tente falar mais perto do microfone.');
+    }
+
+    return {
+      transcript,
+      items: items.length > 0 ? items : [{
+        kind: 'nota',
+        title: transcript.slice(0, 100),
+        content: transcript,
+        scheduledDate: null,
+        scheduledTime: null,
+        amount: null,
+      }],
+    };
+  } catch (err) {
+    throw mapGeminiClientError(err);
+  }
+}
+
+export interface VoiceConversationTurnResult {
+  transcript: string;
+  reply: string;
+}
+
+export async function requestAiVoiceConversationTurn(payload: {
+  audioBase64: string;
+  mimeType: string;
+  todayYmd: string;
+  history: AiChatTurn[];
+  contextSummary: {
+    scopeLabel: string;
+    tasksToday: Array<{ title: string; time?: string | null; status?: string }>;
+    habitsToday: Array<{ name: string; done: boolean }>;
+    projects: Array<{ name: string; status: string; nextAction?: string }>;
+    financeSummary?: {
+      monthLabel: string;
+      income: number;
+      expenses: number;
+      pendingInboxCount: number;
+      pendingInboxTotal: number;
+      recentExpenses: Array<{ desc: string; amount: number; date: string }>;
+    } | null;
+    notes: SanitizedAiRecord[];
+  };
+}): Promise<VoiceConversationTurnResult> {
+  assertNoBlockedRecords(
+    payload.contextSummary.notes,
+    'Bloqueio de privacidade: registros marcados como Sensível ou trancados nunca podem ser enviados à IA.'
+  );
+  if (!payload.audioBase64 || !payload.mimeType) {
+    throw new Error('Nenhum áudio foi capturado.');
+  }
+
+  const ai = getClientOrThrow();
+  ensureOnline();
+
+  const safeNotes = normalizeRecords(payload.contextSummary.notes)
+    .slice(0, 35)
+    .map((r) => ({
+      titulo: r.title,
+      tipo: r.recordTypeLabel || r.recordType,
+      status: r.status,
+      data: r.scheduledDate || r.updatedAt?.slice(0, 10),
+      conteudo: r.content.slice(0, 350),
+    }));
+
+  const safeHistory = (payload.history ?? [])
+    .slice(-10)
+    .map((h) => ({
+      papel: h.role === 'assistant' ? 'assistente' : 'usuario',
+      texto: cleanStr(h.text, 500),
+    }))
+    .filter((h) => h.texto.length > 0);
+
+  const contextJson = JSON.stringify({
+    dataAtual: payload.todayYmd,
+    escopo: cleanStr(payload.contextSummary.scopeLabel, 120),
+    historicoConversa: safeHistory,
+    tarefasHoje: payload.contextSummary.tasksToday.slice(0, 20),
+    habitosHoje: payload.contextSummary.habitsToday.slice(0, 15),
+    projetosAtivos: payload.contextSummary.projects.slice(0, 15),
+    resumoFinanceiro: payload.contextSummary.financeSummary ?? null,
+    notasPermitidas: safeNotes,
+  });
+
+  try {
+    const response = await generateTextWithModelPriority(ai, {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType: payload.mimeType,
+                data: payload.audioBase64,
+              },
+            },
+            {
+              text:
+                `Contexto atual do usuário no Anotaí:\n${contextJson}\n\n` +
+                'Transcreva o que o usuário acabou de falar e responda de forma natural para ser lida em voz alta.',
+            },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction:
+          'Você é o assistente de voz do aplicativo pessoal Anotaí, conversando em português do Brasil. ' +
+          'Seu tom é calmo, direto, prestativo e natural — como uma conversa falada curta e objetiva. ' +
+          'REGRAS PARA RESPOSTA EM VOZ: ' +
+          '1) Responda em texto corrido puro (SEM markdown, SEM asteriscos, SEM listas com traços, SEM emojis, SEM URLs). ' +
+          '2) Seja conciso: normalmente 1 a 4 frases curtas fáceis de ouvir. ' +
+          '3) Baseie-se exclusivamente nos dados fornecidos em tarefasHoje, habitosHoje, projetosAtivos, resumoFinanceiro e notasPermitidas. Nunca invente valores, tarefas ou fatos. ' +
+          '4) Registros Sensíveis nunca são enviados para você; não especule sobre eles. ' +
+          '5) Se a fala estiver inaudível ou vazia, peça educadamente para repetir.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            transcript: {
+              type: Type.STRING,
+              description: 'Transcrição fiel em português do áudio do usuário.',
+            },
+            reply: {
+              type: Type.STRING,
+              description: 'Resposta conversacional em português puro (sem markdown nem emojis), pronta para leitura em voz alta.',
+            },
+          },
+          required: ['transcript', 'reply'],
+        },
+      },
+    });
+
+    const parsed = parseGeminiJson<{ transcript?: unknown; reply?: unknown }>(response.text);
+    const transcript = cleanStr(parsed.transcript, 1200);
+    const reply = cleanStr(parsed.reply, 1200);
+
+    if (!reply) {
+      throw new Error('Não consegui formular uma resposta agora. Pode repetir?');
+    }
+
+    return {
+      transcript: transcript || '(Áudio enviado)',
+      reply,
+    };
+  } catch (err) {
+    throw mapGeminiClientError(err);
+  }
+}

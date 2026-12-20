@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpRight,
+  AudioLines,
   Check,
   ChevronDown,
   FileText,
@@ -44,6 +45,7 @@ import { createId } from '../utils/format';
 import { normalizeRecordType } from '../utils/domain';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MissingGeminiKeyNotice } from './MissingGeminiKeyNotice';
+import { VoiceConversationOverlay } from './VoiceConversationOverlay';
 
 interface AssistantMessage {
   id: string;
@@ -94,6 +96,7 @@ export function AiAssistantDrawer() {
     draft: AiDraftAction;
   } | null>(null);
   const [createdDraftRecords, setCreatedDraftRecords] = useState<Record<string, string>>({});
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -346,7 +349,15 @@ export function AiAssistantDrawer() {
                 Camada complementar · separação entre fatos, interpretações e hipóteses
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setVoiceOpen(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)]"
+              >
+                <AudioLines className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+                <span>Modo Conversa</span>
+              </button>
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -687,7 +698,19 @@ export function AiAssistantDrawer() {
                   }
 
                   const data = msg.structured;
-                  if (!data) return null;
+                  if (!data) {
+                    return (
+                      <div
+                        key={msg.id}
+                        className="rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm leading-relaxed text-[var(--foreground)]"
+                      >
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--accent)]">
+                          Resposta por voz
+                        </p>
+                        <p>{msg.text}</p>
+                      </div>
+                    );
+                  }
 
                   return (
                     <div
@@ -942,6 +965,27 @@ export function AiAssistantDrawer() {
         confirmLabel="Confirmar criação"
         onCancel={() => setPendingDraft(null)}
         onConfirm={() => void handleConfirmDraft()}
+      />
+
+      <VoiceConversationOverlay
+        open={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+        scopeLabel={scopeLabel}
+        eligibleRecords={partition.eligible}
+        initialHistory={messages
+          .filter((m) => !m.error)
+          .slice(-8)
+          .map((m) => ({
+            role: m.role,
+            text: m.structured ? m.structured.summary : m.text,
+          }))}
+        onTurnComplete={(userText, assistantText) => {
+          setMessages((prev) => [
+            ...prev,
+            { id: createId('msg'), role: 'user', text: userText },
+            { id: createId('msg'), role: 'assistant', text: assistantText },
+          ]);
+        }}
       />
     </>
   );

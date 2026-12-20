@@ -6,6 +6,7 @@ import {
   Inbox,
   Link2,
   Lock,
+  Mic,
   Paperclip,
   Receipt,
   Tag,
@@ -43,6 +44,7 @@ import { useSwipeToDismiss } from '../hooks/useSwipeToDismiss';
 import { MentionAutocompleteField } from './MentionAutocompleteField';
 import { SheetDragHandle } from './SheetDragHandle';
 import { TagInputWithSuggestions } from './TagInputWithSuggestions';
+import { VoiceCapturePanel } from './VoiceCapturePanel';
 
 const MAX_ATTACHMENT_BYTES = 4_000_000;
 
@@ -88,6 +90,7 @@ export function QuickCaptureModal() {
   const tomorrowYmd = useMemo(() => shiftYmd(todayYmd, 1), [todayYmd]);
 
   const [mode, setMode] = useState<CaptureMode>('entrada');
+  const [voiceMode, setVoiceMode] = useState(false);
 
   // Shared record fields (Entrada & Tarefa)
   const [title, setTitle] = useState('');
@@ -141,6 +144,7 @@ export function QuickCaptureModal() {
           : 'entrada';
 
     setMode(requestedMode);
+    setVoiceMode(false);
     setTitle('');
     setContent('');
     setSourceUrl('');
@@ -489,16 +493,40 @@ export function QuickCaptureModal() {
                   : 'Não é obrigatório classificar agora — organize depois na Entrada.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={closeQuickCapture}
-            aria-label="Fechar captura rápida"
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
-          >
-            <X className="h-4 w-4" strokeWidth={1.75} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setVoiceMode((v) => !v)}
+              aria-pressed={voiceMode}
+              aria-label={voiceMode ? 'Voltar para texto' : 'Capturar por voz'}
+              title="Capturar por voz"
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                voiceMode
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-foreground)]'
+                  : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <Mic className="h-4 w-4 shrink-0" strokeWidth={1.85} />
+              <span className="hidden sm:inline">Voz</span>
+            </button>
+            <button
+              type="button"
+              onClick={closeQuickCapture}
+              aria-label="Fechar captura rápida"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]"
+            >
+              <X className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </div>
         </div>
 
+        {voiceMode ? (
+          <VoiceCapturePanel
+            onDistributed={closeQuickCapture}
+            onCancel={() => setVoiceMode(false)}
+          />
+        ) : (
+        <>
         {/* Mode Selector */}
         <div
           role="tablist"
@@ -1151,6 +1179,8 @@ export function QuickCaptureModal() {
             </button>
           </div>
         </div>
+        </>
+        )}
       </form>
     </div>
   );
