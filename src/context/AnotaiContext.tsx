@@ -443,10 +443,10 @@ interface AnotaiContextValue {
   assistantInitialProjectId: string | null;
   openAiAssistant: (opts?: { prompt?: string; projectId?: string | null }) => void;
   closeAiAssistant: () => void;
-  settingsFocusSection: 'geral' | 'ia' | 'dados' | 'acesso' | null;
+  settingsFocusSection: 'geral' | 'ia' | 'dados' | 'admin' | null;
   clearSettingsFocusSection: () => void;
   openAiSettings: () => void;
-  openSettingsTab: (tab: 'geral' | 'ia' | 'dados' | 'acesso') => void;
+  openSettingsTab: (tab: 'geral' | 'ia' | 'dados' | 'admin') => void;
   profileFocusSection: 'grupos' | 'areas' | null;
   profileFocusGroupId: string | null;
   clearProfileFocus: () => void;
@@ -704,7 +704,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [assistantInitialPrompt, setAssistantInitialPrompt] = useState('');
   const [assistantInitialProjectId, setAssistantInitialProjectId] = useState<string | null>(null);
   const [settingsFocusSection, setSettingsFocusSection] = useState<
-    'geral' | 'ia' | 'dados' | 'acesso' | null
+    'geral' | 'ia' | 'dados' | 'admin' | null
   >(null);
   const [profileFocusSection, setProfileFocusSection] = useState<'grupos' | 'areas' | null>(null);
   const [profileFocusGroupId, setProfileFocusGroupId] = useState<string | null>(null);
@@ -1063,7 +1063,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setDeviceId(data.deviceId);
       setDeviceLabel(data.deviceLabel);
       setStorageEngine(data.storageEngine);
-      if (userProfile?.role === 'admin') {
+      if (canAccessModule(userProfile, 'inicio')) {
         const finSnap = await loadFinanceBridgeSnapshot(user.uid, isTestMode);
         if (active) {
           setFinanceBridgeSnapshot(finSnap);
@@ -1077,26 +1077,26 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [authReady, isTestMode, profileReady, user, userProfile?.role, resetInMemoryState]);
+  }, [authReady, isTestMode, profileReady, user, userProfile, resetInMemoryState]);
 
   const refreshFinanceBridge = useCallback(async (): Promise<FinanceBridgeSnapshot | null> => {
-    if (!user || userProfile?.role !== 'admin') {
+    if (!user || !canAccessModule(userProfile, 'inicio')) {
       setFinanceBridgeSnapshot(null);
       return null;
     }
     const snap = await loadFinanceBridgeSnapshot(user.uid, isTestMode);
     setFinanceBridgeSnapshot(snap);
     return snap;
-  }, [user, userProfile?.role, isTestMode]);
+  }, [user, userProfile, isTestMode]);
 
   const prevModuleRef = useRef<ModuleId>(activeModule);
   useEffect(() => {
     const prev = prevModuleRef.current;
     prevModuleRef.current = activeModule;
-    if (prev === 'financeiro' && activeModule !== 'financeiro' && userProfile?.role === 'admin') {
+    if (prev === 'financeiro' && activeModule !== 'financeiro' && canAccessModule(userProfile, 'inicio')) {
       void refreshFinanceBridge();
     }
-  }, [activeModule, userProfile?.role, refreshFinanceBridge]);
+  }, [activeModule, userProfile, refreshFinanceBridge]);
 
   const currentFinanceMonthKey = useMemo(
     () => resolveCurrentFinanceMonthKey(financeBridgeSnapshot),
@@ -1105,10 +1105,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
 
   const getMonthlyFinanceBridgeSummary = useCallback(
     (monthKey: string): FinanceMonthBridgeSummary | null => {
-      if (userProfile?.role !== 'admin') return null;
+      if (!canAccessModule(userProfile, 'inicio')) return null;
       return getFinanceMonthSummaryFromData(financeBridgeSnapshot, monthKey);
     },
-    [userProfile?.role, financeBridgeSnapshot]
+    [userProfile, financeBridgeSnapshot]
   );
 
   // Synchronize activeModule & browser URL pathname according to user RBAC profile
@@ -1118,7 +1118,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
     const syncFromLocation = () => {
       const pathname = stripAppBase(window.location.pathname);
       if (pathname === '/share-target') {
-        if (userProfile.role === 'finance_only') {
+        if (!canAccessModule(userProfile, 'inicio')) {
           const partnerRoot = toAppPath(
             getDefaultPathForRole(userProfile.role, userProfile.modules)
           );
@@ -1132,13 +1132,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }
       const normalized = normalizePathname(pathname);
       if (normalized === '/areas') {
-        const targetAreas = userProfile.role === 'admin' ? '/perfil?section=areas' : '/financeiro';
-        if (userProfile.role === 'admin') {
-          setProfileFocusSection('areas');
-          setActiveModuleState('perfil');
-        } else {
-          setActiveModuleState(resolveAuthorizedModule(userProfile, 'financeiro'));
-        }
+        const canAreas = canAccessModule(userProfile, 'areas');
+        const targetAreas = canAreas ? '/perfil?section=areas' : '/perfil?section=grupos';
+        setProfileFocusSection(canAreas ? 'areas' : 'grupos');
+        setActiveModuleState('perfil');
         const nextUrl = toAppPath(targetAreas);
         if (window.location.pathname + window.location.search !== nextUrl) {
           window.history.replaceState({}, '', nextUrl);
@@ -3288,16 +3285,20 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openSettingsTab = useCallback(
-    (tab: 'geral' | 'ia' | 'dados' | 'acesso') => {
+    (tab: 'geral' | 'ia' | 'dados' | 'admin') => {
       setAssistantOpen(false);
       setSearchOpen(false);
       setOpenRecordId(null);
       setCaptureOpen(false);
+      if (tab === 'admin' && !userProfile?.isAdmin) {
+        notify('A aba Admin & Permissões é exclusiva do Admin Master.', 'neutral');
+        return;
+      }
       if (userProfile && !canAccessModule(userProfile, 'configuracoes')) {
         notify(
           tab === 'ia'
             ? 'A configuração da chave Gemini é gerenciada nas Configurações gerais pela conta administradora.'
-            : 'As Configurações gerais do aplicativo ficam disponíveis para a conta administradora.',
+            : 'As Configurações gerais do aplicativo ficam disponíveis para contas com acesso ao Anotaí.',
           'neutral'
         );
         return;
@@ -3328,7 +3329,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       setOpenRecordId(null);
       setCaptureOpen(false);
       const safeSection =
-        section === 'areas' && userProfile?.role === 'finance_only' ? 'grupos' : section;
+        section === 'areas' && !canAccessModule(userProfile, 'areas') ? 'grupos' : section;
       if (safeSection !== 'areas') {
         setSelectedAreaId(null);
       }
@@ -3344,7 +3345,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }
       scrollToTop();
     },
-    [userProfile?.role, navigateToModule]
+    [userProfile, navigateToModule]
   );
 
   const addRadarItems = useCallback(
@@ -3497,7 +3498,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       existingRadarItems: liveRadar,
     });
     const finSnap =
-      userProfile?.role === 'admin'
+      canAccessModule(userProfile, 'inicio')
         ? financeBridgeSnapshot ?? (await refreshFinanceBridge())
         : null;
     const financeGenerated = finSnap
@@ -3513,7 +3514,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       [...generated, ...prev].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     );
     return generated.length;
-  }, [records, projects, areas, radarItems, userProfile?.role, financeBridgeSnapshot, refreshFinanceBridge]);
+  }, [records, projects, areas, radarItems, userProfile, financeBridgeSnapshot, refreshFinanceBridge]);
 
   const openReviewsTab = useCallback(
     (tab: 'semanal' | 'mensal' | 'historico' | 'financas') => {

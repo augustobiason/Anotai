@@ -34,7 +34,7 @@ interface ShoppingListViewProps {
 
 export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) => {
   const { user, isTestMode } = useAuth();
-  const { openSettingsTab } = useAnotai();
+  const { openProfile } = useAnotai();
   const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const {
     ready,
@@ -338,7 +338,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                 </span>
                 <button
                   type="button"
-                  onClick={() => openSettingsTab('acesso')}
+                  onClick={() => openProfile('grupos')}
                   className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline"
                 >
                   Vincular casal
@@ -1240,7 +1240,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
             {!hasCoupleSpace && (
               <button
                 type="button"
-                onClick={() => openSettingsTab('acesso')}
+                onClick={() => openProfile('grupos')}
                 className="inline-block font-semibold text-[var(--accent)] hover:underline"
               >
                 Vincular casal

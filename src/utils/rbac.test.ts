@@ -134,3 +134,79 @@ test('isSandboxSessionActive defaults to false in non-browser environment and lo
   assert.ok(bundle.sharedTransactions.length > 0);
   assert.equal(bundle.financeEntries[0]?.ownerUid, SANDBOX_TEST_UID);
 });
+
+test('granular per-module permissions isolate modules independently of isAdmin', async () => {
+  const {
+    countEnabledPermissions,
+    getAllowedPartnerModules,
+    getDefaultModuleForProfile,
+    hasAnotaiCoreAccess,
+    isValidPermissionsObject,
+    permissionsToLegacyRoleAndModules,
+    resolvePermissionsForProfile,
+  } = await import('./rbac');
+
+  const standardUser = {
+    role: 'admin' as const,
+    isAdmin: false,
+    permissions: { anotai: true, financeiro: true, compras: true, alimentacao: true },
+  };
+  assert.equal(standardUser.isAdmin, false);
+  assert.equal(hasAnotaiCoreAccess(standardUser), true);
+  assert.equal(canAccessModule(standardUser, 'inicio'), true);
+  assert.equal(canAccessModule(standardUser, 'financeiro'), true);
+  assert.equal(canAccessModule(standardUser, 'compras'), true);
+  assert.equal(canAccessModule(standardUser, 'alimentacao'), true);
+  assert.equal(canAccessModule(standardUser, 'configuracoes'), true);
+
+  const customUserNoFinance = {
+    role: 'admin' as const,
+    isAdmin: false,
+    permissions: { anotai: true, financeiro: false, compras: true, alimentacao: false },
+  };
+  assert.equal(canAccessModule(customUserNoFinance, 'inicio'), true);
+  assert.equal(canAccessModule(customUserNoFinance, 'financeiro'), false);
+  assert.equal(canAccessModule(customUserNoFinance, 'compras'), true);
+  assert.equal(canAccessModule(customUserNoFinance, 'alimentacao'), false);
+  assert.equal(resolveAuthorizedModule(customUserNoFinance, 'financeiro'), 'inicio');
+  assert.deepEqual(getAllowedPartnerModules(customUserNoFinance), ['compras']);
+  assert.equal(countEnabledPermissions(customUserNoFinance.permissions), 2);
+
+  const shoppingOnly = {
+    role: 'finance_only' as const,
+    isAdmin: false,
+    permissions: { anotai: false, financeiro: false, compras: true, alimentacao: false },
+  };
+  assert.equal(hasAnotaiCoreAccess(shoppingOnly), false);
+  assert.equal(canAccessModule(shoppingOnly, 'inicio'), false);
+  assert.equal(canAccessModule(shoppingOnly, 'financeiro'), false);
+  assert.equal(canAccessModule(shoppingOnly, 'compras'), true);
+  assert.equal(canAccessModule(shoppingOnly, 'configuracoes'), false);
+  assert.equal(canAccessModule(shoppingOnly, 'perfil'), true);
+  assert.equal(getDefaultModuleForProfile(shoppingOnly), 'compras');
+
+  // Legacy finance_only without explicit permissions derives flags from modules
+  assert.deepEqual(
+    resolvePermissionsForProfile({ role: 'finance_only', modules: ['compras'] }),
+    { anotai: false, financeiro: false, compras: true, alimentacao: false }
+  );
+  // Legacy full-access user without explicit permissions gets all modules true
+  assert.deepEqual(resolvePermissionsForProfile({ role: 'admin' }), {
+    anotai: true,
+    financeiro: true,
+    compras: true,
+    alimentacao: true,
+  });
+
+  assert.equal(isValidPermissionsObject(standardUser.permissions), true);
+  assert.equal(isValidPermissionsObject({ anotai: true }), false);
+
+  const converted = permissionsToLegacyRoleAndModules({
+    anotai: false,
+    financeiro: false,
+    compras: true,
+    alimentacao: true,
+  });
+  assert.equal(converted.role, 'finance_only');
+  assert.deepEqual(converted.modules, ['compras', 'alimentacao']);
+});

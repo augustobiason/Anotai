@@ -26,11 +26,16 @@ import { localRepo } from '../db/indexedDb';
 import { clearSandboxFinanceStore } from '../services/financeService';
 import { geminiKeyStorageName, setActiveGeminiKeyUid } from '../services/geminiKey';
 import { clearWorkspaceAccessToken } from '../services/googleAuth';
-import type { ModuleId, UserProfileDoc, UserRole } from '../types/anotai';
+import type { ModuleId, UserModulePermissions, UserProfileDoc, UserRole } from '../types/anotai';
 import {
   ALL_ANOTAI_MODULES,
+  DEFAULT_STANDARD_PERMISSIONS,
+  hasAnotaiCoreAccess,
+  isBootstrapAdminEmail,
   isSandboxSessionActive,
-  resolveDefaultRoleForUser,
+  isValidPermissionsObject,
+  permissionsToLegacyRoleAndModules,
+  resolvePermissionsForProfile,
   SANDBOX_TEST_UID,
   sanitizeModulesForRole,
   setSandboxSessionActive,
@@ -53,6 +58,8 @@ const SANDBOX_PROFILE: UserProfileDoc = {
   displayName: 'Modo de Teste (Sandbox)',
   role: 'admin',
   modules: [...ALL_ANOTAI_MODULES],
+  isAdmin: true,
+  permissions: { ...DEFAULT_STANDARD_PERMISSIONS },
   lastDeviceId: '',
   lastDeviceLabel: 'Este dispositivo',
   schemaVersion: 7,
@@ -73,12 +80,21 @@ function readCachedProfile(uid: string): UserProfileDoc | null {
       parsed.ownerUid === uid &&
       (parsed.role === 'admin' || parsed.role === 'finance_only')
     ) {
+      const cachedIsAdmin = typeof parsed.isAdmin === 'boolean' ? parsed.isAdmin : false;
+      const cachedPermissions = resolvePermissionsForProfile({
+        role: parsed.role,
+        modules: parsed.modules,
+        permissions: parsed.permissions,
+        isAdmin: cachedIsAdmin,
+      });
       return {
         ownerUid: uid,
         email: typeof parsed.email === 'string' ? parsed.email : '',
         displayName: typeof parsed.displayName === 'string' ? parsed.displayName : 'Conta pessoal',
         role: parsed.role,
         modules: sanitizeModulesForRole(parsed.role, parsed.modules),
+        isAdmin: cachedIsAdmin,
+        permissions: cachedPermissions,
         coupleId: typeof parsed.coupleId === 'string' ? parsed.coupleId : '',
         username: typeof parsed.username === 'string' ? parsed.username : undefined,
         lastDeviceId: typeof parsed.lastDeviceId === 'string' ? parsed.lastDeviceId : '',
@@ -185,6 +201,7 @@ interface AuthContextValue {
   userProfile: UserProfileDoc | null;
   profileReady: boolean;
   isAdmin: boolean;
+  hasAnotaiAccess: boolean;
   isFinanceOnly: boolean;
   authLoading: boolean;
   authError: string;
@@ -209,14 +226,17 @@ function mapFirebaseUser(u: User): AuthUserSummary {
 }
 
 function buildFallbackProfile(user: AuthUserSummary): UserProfileDoc {
-  const role: UserRole = resolveDefaultRoleForUser(user.email, user.emailVerified);
-  const modules: ModuleId[] = sanitizeModulesForRole(role);
+  const bootstrapAdmin = isBootstrapAdminEmail(user.email, user.emailVerified);
+  const permissions: UserModulePermissions = { ...DEFAULT_STANDARD_PERMISSIONS };
+  const { role, modules } = permissionsToLegacyRoleAndModules(permissions);
   return {
     ownerUid: user.uid,
     email: user.email,
     displayName: user.displayName.slice(0, 120),
     role,
     modules,
+    isAdmin: bootstrapAdmin,
+    permissions,
     coupleId: '',
     lastDeviceId: '',
     lastDeviceLabel: 'Este dispositivo',
@@ -240,12 +260,13 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
 
   try {
     const snap = await withSoftTimeout(getDoc(profileRef), 6000);
-    const defaultRole = resolveDefaultRoleForUser(userSummary.email, userSummary.emailVerified);
+    const bootstrapAdmin = isBootstrapAdminEmail(userSummary.email, userSummary.emailVerified);
     const safeDisplayName = (userSummary.displayName || 'Conta pessoal').slice(0, 120);
     const safeEmail = (userSummary.email || '').trim().slice(0, 254);
 
     if (!snap.exists()) {
-      const modules = sanitizeModulesForRole(defaultRole);
+      const permissions: UserModulePermissions = { ...DEFAULT_STANDARD_PERMISSIONS };
+      const { role: defaultRole, modules } = permissionsToLegacyRoleAndModules(permissions);
       const nowClientIso = new Date().toISOString();
       if (userSummary.emailVerified) {
         try {
@@ -256,6 +277,8 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
               displayName: safeDisplayName,
               role: defaultRole,
               modules,
+              isAdmin: bootstrapAdmin,
+              permissions,
               lastDeviceId: '',
               lastDeviceLabel: 'Este dispositivo',
               schemaVersion: 7,
@@ -277,6 +300,8 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
         displayName: safeDisplayName,
         role: defaultRole,
         modules,
+        isAdmin: bootstrapAdmin,
+        permissions,
         lastDeviceId: '',
         lastDeviceLabel: 'Este dispositivo',
         schemaVersion: 7,
@@ -289,17 +314,49 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
     const data = snap.data();
     const rawRole = data.role;
     const hasValidRole = rawRole === 'admin' || rawRole === 'finance_only';
-    const resolvedRole: UserRole = hasValidRole ? rawRole : defaultRole;
-    const resolvedModules = sanitizeModulesForRole(resolvedRole, data.modules);
+    const hasExplicitIsAdmin = typeof data.isAdmin === 'boolean';
+    const hasExplicitPermissions = isValidPermissionsObject(data.permissions);
 
-    // One-time legacy migration when existing root doc lacks role/modules/email (non-blocking)
-    if ((!hasValidRole || !data.email || !Array.isArray(data.modules)) && userSummary.emailVerified) {
+    const resolvedIsAdmin = bootstrapAdmin
+      ? true
+      : hasExplicitIsAdmin
+        ? Boolean(data.isAdmin)
+        : false;
+
+    const resolvedPermissions: UserModulePermissions = bootstrapAdmin
+      ? { ...DEFAULT_STANDARD_PERMISSIONS }
+      : resolvePermissionsForProfile({
+          role: hasValidRole ? (rawRole as UserRole) : 'admin',
+          modules: Array.isArray(data.modules) ? (data.modules as string[]) : undefined,
+          permissions: hasExplicitPermissions ? (data.permissions as UserModulePermissions) : null,
+          isAdmin: resolvedIsAdmin,
+        });
+
+    const derived = permissionsToLegacyRoleAndModules(resolvedPermissions);
+    const resolvedRole: UserRole = hasValidRole ? (rawRole as UserRole) : derived.role;
+    const resolvedModules: ModuleId[] =
+      hasExplicitPermissions
+        ? derived.modules
+        : sanitizeModulesForRole(resolvedRole, data.modules);
+
+    // One-time legacy migration when existing root doc lacks role/modules/email/isAdmin/permissions (non-blocking)
+    if (
+      (!hasValidRole ||
+        !data.email ||
+        !Array.isArray(data.modules) ||
+        !hasExplicitIsAdmin ||
+        !hasExplicitPermissions ||
+        (bootstrapAdmin && data.isAdmin !== true)) &&
+      userSummary.emailVerified
+    ) {
       try {
         await withSoftTimeout(
           updateDoc(profileRef, {
             email: safeEmail || String(data.email ?? ''),
             role: resolvedRole,
             modules: resolvedModules,
+            isAdmin: resolvedIsAdmin,
+            permissions: resolvedPermissions,
             updatedAt: serverTimestamp(),
           }),
           5000
@@ -320,7 +377,10 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
           : safeDisplayName,
       role: resolvedRole,
       modules: resolvedModules,
+      isAdmin: resolvedIsAdmin,
+      permissions: resolvedPermissions,
       coupleId: typeof data.coupleId === 'string' ? data.coupleId : '',
+      username: typeof data.username === 'string' ? data.username : undefined,
       lastDeviceId: typeof data.lastDeviceId === 'string' ? data.lastDeviceId : '',
       lastDeviceLabel:
         typeof data.lastDeviceLabel === 'string' && data.lastDeviceLabel
@@ -528,8 +588,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearAuthError = useCallback(() => setAuthError(''), []);
 
-  const isAdmin = userProfile?.role === 'admin';
-  const isFinanceOnly = userProfile?.role === 'finance_only';
+  const isAdmin = Boolean(userProfile?.isAdmin === true);
+  const hasAnotaiAccess = hasAnotaiCoreAccess(userProfile);
+  const isFinanceOnly = Boolean(userProfile) && !hasAnotaiAccess;
 
   return (
     <AuthContext.Provider
@@ -541,6 +602,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         userProfile,
         profileReady,
         isAdmin,
+        hasAnotaiAccess,
         isFinanceOnly,
         authLoading,
         authError,

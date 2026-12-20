@@ -125,9 +125,9 @@ export function InboxView() {
     openAiSettings,
     notify,
   } = useAnotai();
-  const { user, userProfile, isTestMode } = useAuth();
+  const { user, userProfile, isFinanceOnly: authIsFinanceOnly, isTestMode } = useAuth();
   const geminiKey = useGeminiKeyStatus(user?.uid);
-  const isFinanceOnly = !isTestMode && userProfile?.role === 'finance_only';
+  const isFinanceOnly = !isTestMode && authIsFinanceOnly;
   const todayYmd = useMemo(() => toYmd(), []);
   const tomorrowYmd = useMemo(() => shiftYmd(todayYmd, 1), [todayYmd]);
 

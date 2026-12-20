@@ -21,13 +21,18 @@ import type {
   SharedFinanceSpace,
   SharedSplitMode,
   SharedTransaction,
+  UserModulePermissions,
   UserProfileDoc,
   UserRole,
 } from '../types/anotai';
 import { createId } from '../utils/format';
 import { toFirestoreSafeId } from '../utils/cloudSync';
 import {
+  isBootstrapAdminEmail,
   isSandboxSessionActive,
+  isValidPermissionsObject,
+  permissionsToLegacyRoleAndModules,
+  resolvePermissionsForProfile,
   SANDBOX_TEST_UID,
   sanitizeModulesForRole,
 } from '../utils/rbac';
@@ -502,14 +507,30 @@ export async function deleteSharedTransaction(
 
 function deserializeUserProfile(id: string, data: DocumentData): UserProfileDoc {
   const role: UserRole = data.role === 'admin' ? 'admin' : 'finance_only';
+  const email = String(data.email ?? '');
+  const isAdmin =
+    typeof data.isAdmin === 'boolean'
+      ? data.isAdmin
+      : isBootstrapAdminEmail(email, true);
+  const permissions: UserModulePermissions = resolvePermissionsForProfile({
+    role,
+    modules: Array.isArray(data.modules) ? (data.modules as string[]) : undefined,
+    permissions: isValidPermissionsObject(data.permissions)
+      ? (data.permissions as UserModulePermissions)
+      : null,
+    isAdmin,
+  });
   const modules: ModuleId[] = sanitizeModulesForRole(role, data.modules);
   return {
     ownerUid: String(data.ownerUid ?? id),
-    email: String(data.email ?? ''),
+    email,
     displayName: String(data.displayName ?? 'Conta pessoal'),
     role,
     modules,
+    isAdmin,
+    permissions,
     coupleId: typeof data.coupleId === 'string' ? data.coupleId : '',
+    username: typeof data.username === 'string' ? data.username : undefined,
     lastDeviceId: String(data.lastDeviceId ?? ''),
     lastDeviceLabel: String(data.lastDeviceLabel ?? ''),
     schemaVersion: typeof data.schemaVersion === 'number' ? data.schemaVersion : 7,
@@ -564,14 +585,50 @@ export async function updateUserRoleAsAdmin(
   }
   const safeUid = toFirestoreSafeId(targetUid, 'usr');
   const modules = sanitizeModulesForRole(newRole, customModules);
+  const permissions: UserModulePermissions = resolvePermissionsForProfile({
+    role: newRole,
+    modules,
+  });
   const path = `users/${safeUid}`;
   try {
     await updateDoc(doc(db, 'users', safeUid), {
       role: newRole,
       modules,
+      permissions,
       updatedAt: serverTimestamp(),
     });
     return modules;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserPermissionsAsAdmin(
+  targetUid: string,
+  isAdmin: boolean,
+  permissions: UserModulePermissions
+): Promise<{ isAdmin: boolean; permissions: UserModulePermissions; role: UserRole; modules: ModuleId[] }> {
+  if (isSandboxFinance(targetUid)) {
+    throw new Error('Alterações de perfil na nuvem ficam desativadas no Modo de Teste.');
+  }
+  const safeUid = toFirestoreSafeId(targetUid, 'usr');
+  const normalized: UserModulePermissions = {
+    anotai: Boolean(permissions.anotai),
+    financeiro: Boolean(permissions.financeiro),
+    compras: Boolean(permissions.compras),
+    alimentacao: Boolean(permissions.alimentacao),
+  };
+  const { role, modules } = permissionsToLegacyRoleAndModules(normalized);
+  const path = `users/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      isAdmin: Boolean(isAdmin),
+      permissions: normalized,
+      role,
+      modules,
+      updatedAt: serverTimestamp(),
+    });
+    return { isAdmin: Boolean(isAdmin), permissions: normalized, role, modules };
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }

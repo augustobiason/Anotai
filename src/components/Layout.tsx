@@ -200,7 +200,8 @@ export function Layout({ children }: LayoutProps) {
     toasts,
     dismissToast,
   } = useAnotai();
-  const { firebaseConfigured, isTestMode, user, userProfile, isFinanceOnly } = useAuth();
+  const { firebaseConfigured, isTestMode, user, userProfile, isAdmin, hasAnotaiAccess, isFinanceOnly } =
+    useAuth();
   const { syncing, syncError, syncReviewIssues, lastSyncedAt, syncNow, signOutSafely } = useCloudSync();
 
   const [moreOpen, setMoreOpen] = useState(false);
@@ -312,7 +313,39 @@ export function Layout({ children }: LayoutProps) {
     areas,
     habits,
     records,
+  }).filter((entry) => {
+    if (entry.kind === 'module') {
+      if (entry.id === 'financeiro') return canAccessModule(userProfile, 'financeiro');
+      if (entry.id === 'compras') return canAccessModule(userProfile, 'compras');
+      if (entry.id === 'alimentacao') return canAccessModule(userProfile, 'alimentacao');
+    }
+    return true;
   });
+
+  const visibleNavGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => canAccessModule(userProfile, item.id)),
+  })).filter((group) => group.items.length > 0);
+
+  const canSeeIntegrations = canAccessModule(userProfile, 'integracoes');
+  const canSeeSettings = canAccessModule(userProfile, 'configuracoes') || isAdmin;
+  const canSeeHome = canAccessModule(userProfile, 'inicio');
+  const canSeeRotina = canAccessModule(userProfile, 'rotina');
+  const canSeeFinanceiro = canAccessModule(userProfile, 'financeiro');
+  const mobileTabCount =
+    (canSeeHome ? 1 : 0) +
+    (canSeeRotina ? 1 : 0) +
+    (hasAnotaiAccess ? 1 : 0) +
+    (canSeeFinanceiro ? 1 : 0) +
+    1;
+  const mobileGridClass =
+    mobileTabCount === 5
+      ? 'grid-cols-5'
+      : mobileTabCount === 4
+        ? 'grid-cols-4'
+        : mobileTabCount === 3
+          ? 'grid-cols-3'
+          : 'grid-cols-2';
 
   const persistFeatured = (next: FeaturedEntryRef[] | null) => {
     setCustomFeatured(next);
@@ -586,7 +619,7 @@ export function Layout({ children }: LayoutProps) {
   ) : null;
 
   const showSyncIndicator =
-    firebaseConfigured && !isTestMode && Boolean(user) && userProfile?.role === 'admin';
+    firebaseConfigured && !isTestMode && Boolean(user) && hasAnotaiAccess;
 
   const syncChip: SyncChipInfo = (() => {
     const disabled = syncing || !isOnline;
@@ -718,7 +751,7 @@ export function Layout({ children }: LayoutProps) {
 
         <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label="Navegação principal">
           <div className="space-y-5">
-            {NAV_GROUPS.map((group) => {
+            {visibleNavGroups.map((group) => {
               const isCollapsed = group.collapsible && !directionOpen;
               return (
                 <div key={group.id}>
@@ -980,49 +1013,53 @@ export function Layout({ children }: LayoutProps) {
             </button>
           )}
           <PWAInstallButton variant="sidebar" />
-          <button
-            type="button"
-            onClick={() => setActiveModule('integracoes')}
-            aria-current={activeModule === 'integracoes' ? 'page' : undefined}
-            className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
-              activeModule === 'integracoes'
-                ? 'bg-[var(--surface)] font-semibold text-[var(--accent)]'
-                : 'font-medium text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Plug className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-              <span>Integrações</span>
-            </span>
-            {externalRefs.length > 0 && (
-              <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                {externalRefs.length}
+          {canSeeIntegrations && (
+            <button
+              type="button"
+              onClick={() => setActiveModule('integracoes')}
+              aria-current={activeModule === 'integracoes' ? 'page' : undefined}
+              className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
+                activeModule === 'integracoes'
+                  ? 'bg-[var(--surface)] font-semibold text-[var(--accent)]'
+                  : 'font-medium text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Plug className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>Integrações</span>
               </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModule('configuracoes')}
-            aria-current={activeModule === 'configuracoes' ? 'page' : undefined}
-            className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
-              activeModule === 'configuracoes'
-                ? 'bg-[var(--surface)] font-semibold text-[var(--accent)]'
-                : 'font-medium text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Settings className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-              <span>Configurações</span>
-            </span>
-            {pendingConflictsCount > 0 && (
-              <span
-                className="font-mono-tabular text-xs font-medium text-[var(--status-warn)]"
-                title={`${pendingConflictsCount} conflito(s) pendente(s)`}
-              >
-                {pendingConflictsCount}
+              {externalRefs.length > 0 && (
+                <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                  {externalRefs.length}
+                </span>
+              )}
+            </button>
+          )}
+          {canSeeSettings && (
+            <button
+              type="button"
+              onClick={() => setActiveModule('configuracoes')}
+              aria-current={activeModule === 'configuracoes' ? 'page' : undefined}
+              className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
+                activeModule === 'configuracoes'
+                  ? 'bg-[var(--surface)] font-semibold text-[var(--accent)]'
+                  : 'font-medium text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Settings className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span>Configurações</span>
               </span>
-            )}
-          </button>
+              {pendingConflictsCount > 0 && (
+                <span
+                  className="font-mono-tabular text-xs font-medium text-[var(--status-warn)]"
+                  title={`${pendingConflictsCount} conflito(s) pendente(s)`}
+                >
+                  {pendingConflictsCount}
+                </span>
+              )}
+            </button>
+          )}
 
           {(firebaseConfigured || isTestMode) && user && (
             <div className="mt-1 border-t border-[var(--border)] pt-2">
@@ -1191,65 +1228,73 @@ export function Layout({ children }: LayoutProps) {
         aria-label="Navegação móvel"
         className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md lg:hidden"
       >
-        <div className="grid h-16 grid-cols-5 items-center">
-          <button
-            type="button"
-            onClick={() => {
-              setMoreOpen(false);
-              setActiveModule('inicio');
-            }}
-            className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
-              activeModule === 'inicio' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-            }`}
-          >
-            <Home className="h-5 w-5" strokeWidth={activeModule === 'inicio' ? 2.1 : 1.75} />
-            <span className="text-[10px] font-medium">Início</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMoreOpen(false);
-              setActiveModule('rotina');
-            }}
-            className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
-              activeModule === 'rotina' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-            }`}
-          >
-            <CalendarCheck2
-              className="h-5 w-5"
-              strokeWidth={activeModule === 'rotina' ? 2.1 : 1.75}
-            />
-            <span className="text-[10px] font-medium">Tarefas</span>
-          </button>
-
-          <div className="flex items-center justify-center">
+        <div className={`grid h-16 ${mobileGridClass} items-center`}>
+          {canSeeHome && (
             <button
               type="button"
-              onClick={() => openQuickCapture()}
-              aria-label="Nova captura rápida"
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] transition-transform active:scale-95"
+              onClick={() => {
+                setMoreOpen(false);
+                setActiveModule('inicio');
+              }}
+              className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
+                activeModule === 'inicio' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+              }`}
             >
-              <Plus className="h-5 w-5" strokeWidth={2.2} />
+              <Home className="h-5 w-5" strokeWidth={activeModule === 'inicio' ? 2.1 : 1.75} />
+              <span className="text-[10px] font-medium">Início</span>
             </button>
-          </div>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setMoreOpen(false);
-              setActiveModule('financeiro');
-            }}
-            className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
-              activeModule === 'financeiro' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
-            }`}
-          >
-            <Wallet
-              className="h-5 w-5"
-              strokeWidth={activeModule === 'financeiro' ? 2.1 : 1.75}
-            />
-            <span className="text-[10px] font-medium">Financeiro</span>
-          </button>
+          {canSeeRotina && (
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                setActiveModule('rotina');
+              }}
+              className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
+                activeModule === 'rotina' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+              }`}
+            >
+              <CalendarCheck2
+                className="h-5 w-5"
+                strokeWidth={activeModule === 'rotina' ? 2.1 : 1.75}
+              />
+              <span className="text-[10px] font-medium">Tarefas</span>
+            </button>
+          )}
+
+          {hasAnotaiAccess && (
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => openQuickCapture()}
+                aria-label="Nova captura rápida"
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)] transition-transform active:scale-95"
+              >
+                <Plus className="h-5 w-5" strokeWidth={2.2} />
+              </button>
+            </div>
+          )}
+
+          {canSeeFinanceiro && (
+            <button
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                setActiveModule('financeiro');
+              }}
+              className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
+                activeModule === 'financeiro' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'
+              }`}
+            >
+              <Wallet
+                className="h-5 w-5"
+                strokeWidth={activeModule === 'financeiro' ? 2.1 : 1.75}
+              />
+              <span className="text-[10px] font-medium">Financeiro</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1384,8 +1429,8 @@ export function Layout({ children }: LayoutProps) {
                 )}
               </div>
 
-              {/* 3 Navigation Blocks */}
-              {NAV_GROUPS.map((group) => (
+              {/* Navigation Blocks filtered by user permissions */}
+              {visibleNavGroups.map((group) => (
                 <section key={group.id} className="space-y-1">
                   <p className="text-[11px] font-medium text-[var(--muted-soft)]">{group.label}</p>
                   <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--background)] px-3">
@@ -1434,73 +1479,79 @@ export function Layout({ children }: LayoutProps) {
               ))}
 
               {/* Integrações & Configurações */}
-              <section className="space-y-1">
-                <p className="text-[11px] font-medium text-[var(--muted-soft)]">Sistema</p>
-                <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--background)] px-3">
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveModule('integracoes');
-                        setMoreOpen(false);
-                      }}
-                      className={`flex min-h-[46px] w-full items-center justify-between gap-3 py-2 text-left text-sm ${
-                        activeModule === 'integracoes'
-                          ? 'font-semibold text-[var(--accent)]'
-                          : 'text-[var(--foreground)]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-3">
-                        <Plug
-                          className={`h-4 w-4 ${
+              {(canSeeIntegrations || canSeeSettings) && (
+                <section className="space-y-1">
+                  <p className="text-[11px] font-medium text-[var(--muted-soft)]">Sistema</p>
+                  <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--background)] px-3">
+                    {canSeeIntegrations && (
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveModule('integracoes');
+                            setMoreOpen(false);
+                          }}
+                          className={`flex min-h-[46px] w-full items-center justify-between gap-3 py-2 text-left text-sm ${
                             activeModule === 'integracoes'
-                              ? 'text-[var(--accent)]'
-                              : 'text-[var(--muted)]'
+                              ? 'font-semibold text-[var(--accent)]'
+                              : 'text-[var(--foreground)]'
                           }`}
-                          strokeWidth={1.75}
-                        />
-                        <span>Integrações</span>
-                      </span>
-                      {externalRefs.length > 0 && (
-                        <span className="font-mono-tabular text-xs text-[var(--muted)]">
-                          {externalRefs.length}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveModule('configuracoes');
-                        setMoreOpen(false);
-                      }}
-                      className={`flex min-h-[46px] w-full items-center justify-between gap-3 py-2 text-left text-sm ${
-                        activeModule === 'configuracoes'
-                          ? 'font-semibold text-[var(--accent)]'
-                          : 'text-[var(--foreground)]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-3">
-                        <Settings
-                          className={`h-4 w-4 ${
+                        >
+                          <span className="flex items-center gap-3">
+                            <Plug
+                              className={`h-4 w-4 ${
+                                activeModule === 'integracoes'
+                                  ? 'text-[var(--accent)]'
+                                  : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                            <span>Integrações</span>
+                          </span>
+                          {externalRefs.length > 0 && (
+                            <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                              {externalRefs.length}
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    )}
+                    {canSeeSettings && (
+                      <li>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveModule('configuracoes');
+                            setMoreOpen(false);
+                          }}
+                          className={`flex min-h-[46px] w-full items-center justify-between gap-3 py-2 text-left text-sm ${
                             activeModule === 'configuracoes'
-                              ? 'text-[var(--accent)]'
-                              : 'text-[var(--muted)]'
+                              ? 'font-semibold text-[var(--accent)]'
+                              : 'text-[var(--foreground)]'
                           }`}
-                          strokeWidth={1.75}
-                        />
-                        <span>Configurações</span>
-                      </span>
-                      {pendingConflictsCount > 0 && (
-                        <span className="font-mono-tabular text-xs font-medium text-[var(--status-warn)]">
-                          {pendingConflictsCount}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                </ul>
-              </section>
+                        >
+                          <span className="flex items-center gap-3">
+                            <Settings
+                              className={`h-4 w-4 ${
+                                activeModule === 'configuracoes'
+                                  ? 'text-[var(--accent)]'
+                                  : 'text-[var(--muted)]'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                            <span>Configurações</span>
+                          </span>
+                          {pendingConflictsCount > 0 && (
+                            <span className="font-mono-tabular text-xs font-medium text-[var(--status-warn)]">
+                              {pendingConflictsCount}
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    )}
+                  </ul>
+                </section>
+              )}
 
               {(firebaseConfigured || isTestMode) && user && (
                 <SidebarUserFooter

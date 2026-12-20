@@ -30,7 +30,7 @@ import { UnifiedHeader, type SyncChipInfo } from '../../../components/shell/Unif
 import { useSidebarCollapsed } from '../../../components/shell/useSidebarCollapsed';
 import { useSwipeToDismiss } from '../../../hooks/useSwipeToDismiss';
 import type { ModuleId } from '../../../types/anotai';
-import { getAllowedPartnerModules } from '../../../utils/rbac';
+import { canAccessModule, getAllowedPartnerModules } from '../../../utils/rbac';
 import { isTourSeen, markTourSeen, type TourModuleId } from '../../../utils/tours';
 import { useFinance } from '../context/FinanceContext';
 import type { AnalysisPeriod } from '../types/finance';
@@ -89,10 +89,11 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
 
   const { user: authUser, userProfile } = useAuth();
   const { openAiAssistant, setActiveModule, openQuickCapture, openProfile } = useHostAnotai();
+  const canGoBackToAnotai = canAccessModule(userProfile, 'inicio');
   const allowedPartnerModules = getAllowedPartnerModules(userProfile).filter(
     (mod) => mod === 'financeiro' || mod === 'compras' || mod === 'alimentacao'
   );
-  const showPartnerTopModules = role !== 'admin' && allowedPartnerModules.length > 1;
+  const showPartnerTopModules = !canGoBackToAnotai && allowedPartnerModules.length > 1;
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -246,8 +247,8 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
         </div>
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
-          {/* RBAC RoleGuard: Exibe <- Anotaí EXCLUSIVAMENTE se role === 'admin' */}
-          {role === 'admin' && (
+          {/* RBAC RoleGuard: Exibe <- Anotaí se o usuário tiver permissão Anotaí (Core) */}
+          {canGoBackToAnotai && (
             <button
               type="button"
               onClick={navigateToAnotai}

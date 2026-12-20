@@ -39,7 +39,7 @@ import {
 } from '../utils/domain';
 import { createId, formatBytes, shiftYmd, toYmd } from '../utils/format';
 import { extractMentionedRecordIds } from '../utils/mentions';
-import { SANDBOX_TEST_UID } from '../utils/rbac';
+import { canAccessModule, SANDBOX_TEST_UID } from '../utils/rbac';
 import { useSwipeToDismiss } from '../hooks/useSwipeToDismiss';
 import { MentionAutocompleteField } from './MentionAutocompleteField';
 import { SheetDragHandle } from './SheetDragHandle';
@@ -85,7 +85,7 @@ export function QuickCaptureModal() {
     notify,
   } = useAnotai();
 
-  const isFinanceOnly = !isTestMode && userProfile?.role === 'finance_only';
+  const isFinanceOnly = !isTestMode && userProfile ? !canAccessModule(userProfile, 'inicio') : false;
   const todayYmd = useMemo(() => toYmd(), []);
   const tomorrowYmd = useMemo(() => shiftYmd(todayYmd, 1), [todayYmd]);
 

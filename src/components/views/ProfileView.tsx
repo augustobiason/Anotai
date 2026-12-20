@@ -53,7 +53,7 @@ function getInitials(name: string): string {
 }
 
 export function ProfileView() {
-  const { user, userProfile, isAdmin, isTestMode } = useAuth();
+  const { user, userProfile, isAdmin, hasAnotaiAccess, isTestMode } = useAuth();
   const {
     openSettingsTab,
     profileFocusSection,
@@ -63,7 +63,7 @@ export function ProfileView() {
     notify,
   } = useAnotai();
 
-  const canManageAreas = isAdmin || userProfile?.role === 'admin' || isTestMode;
+  const canManageAreas = hasAnotaiAccess || isAdmin || isTestMode;
   const effectiveUid = isTestMode ? SANDBOX_TEST_UID : user?.uid ?? '';
   const displayName =
     user?.displayName ||
@@ -254,9 +254,10 @@ export function ProfileView() {
 
   const roleLabel = useMemo(() => {
     if (isTestMode) return 'Modo de Teste (Sandbox)';
-    if (userProfile?.role === 'admin') return 'Conta principal (Admin)';
-    return 'Conta compartilhada';
-  }, [isTestMode, userProfile?.role]);
+    if (isAdmin) return 'Admin Master';
+    if (hasAnotaiAccess) return 'Acesso completo';
+    return 'Acesso personalizado';
+  }, [hasAnotaiAccess, isAdmin, isTestMode]);
 
   const initials = useMemo(() => getInitials(displayName), [displayName]);
   const normalizedDraft = normalizeUsername(usernameInput);

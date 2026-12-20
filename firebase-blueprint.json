@@ -10,7 +10,19 @@
         "displayName": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["admin", "finance_only"] },
         "modules": { "type": "array" },
+        "isAdmin": { "type": "boolean" },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "anotai": { "type": "boolean" },
+            "financeiro": { "type": "boolean" },
+            "compras": { "type": "boolean" },
+            "alimentacao": { "type": "boolean" }
+          },
+          "required": ["anotai", "financeiro", "compras", "alimentacao"]
+        },
         "coupleId": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 30, "pattern": "^[a-z0-9._]{3,30}$" },
         "lastDeviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "lastDeviceLabel": { "type": "string", "maxLength": 120 },
         "schemaVersion": { "type": "integer" },

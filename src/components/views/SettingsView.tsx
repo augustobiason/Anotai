@@ -38,7 +38,6 @@ import {
   Unlink,
   Unlock,
   Upload,
-  Users,
   Wallet,
 } from 'lucide-react';
 import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
@@ -59,8 +58,9 @@ import { localRepo } from '../../db/indexedDb';
 import {
   listUserProfilesForAdmin,
   lookupUserProfileByUid,
-  updateUserRoleAsAdmin,
+  updateUserPermissionsAsAdmin,
 } from '../../services/financeService';
+import { lookupUserByUsername } from '../../services/usernameService';
 import {
   PARTNER_LINK_CHANGED_EVENT,
   clearOrResetFinanceStandalone,
@@ -70,21 +70,21 @@ import {
   syncFinanceStandalone,
   type FinanceStoreSummary,
 } from '../../modules/financeiro/services/unifiedFinanceSync';
-import type { PartnerLink } from '../../modules/financeiro/types/finance';
 import { POSTGRES_SCHEMA_SQL } from '../../data/postgresSchemaSql';
 import type {
   AiAutonomyLevel,
   AnotaiBackupPayload,
-  ModuleId,
   RecordType,
   ThemePreference,
+  UserModulePermissions,
   UserProfileDoc,
-  UserRole,
 } from '../../types/anotai';
 import {
-  DEFAULT_PARTNER_MODULES,
-  PARTNER_ASSIGNABLE_MODULES,
+  PERMISSION_MODULE_ITEMS,
   SANDBOX_TEST_UID,
+  countEnabledPermissions,
+  isBootstrapAdminEmail,
+  resolvePermissionsForProfile,
   toAppPath,
 } from '../../utils/rbac';
 import {
@@ -98,11 +98,10 @@ import { exportRecordsToCsv, exportRecordsToMarkdown } from '../../utils/domain'
 import { downloadTextFile, formatDateTime, formatShortDate } from '../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { PWAInstallButton } from '../PWAInstallButton';
-import { PeopleAndGroupsSection } from '../settings/PeopleAndGroupsSection';
 
-export type SettingsTabId = 'geral' | 'ia' | 'dados' | 'acesso';
+export type SettingsTabId = 'geral' | 'ia' | 'dados' | 'admin';
 
-const SETTINGS_TABS: Array<{
+const BASE_SETTINGS_TABS: Array<{
   id: SettingsTabId;
   label: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -110,8 +109,13 @@ const SETTINGS_TABS: Array<{
   { id: 'geral', label: 'Geral & Aparência', icon: SlidersHorizontal },
   { id: 'ia', label: 'Inteligência Artificial', icon: Cpu },
   { id: 'dados', label: 'Sincronização & Dados', icon: Database },
-  { id: 'acesso', label: 'Pessoas & Grupos', icon: Users },
 ];
+
+const ADMIN_SETTINGS_TAB: {
+  id: SettingsTabId;
+  label: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+} = { id: 'admin', label: 'Admin & Permissões', icon: ShieldCheck };
 
 const KEYBOARD_SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: 'Ctrl / Cmd + K', description: 'Abrir busca global e comandos rápidos' },
@@ -120,10 +124,11 @@ const KEYBOARD_SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: 'Esc', description: 'Fechar modais, gavetas ou menus abertos' },
 ];
 
-function readTabFromLocation(): SettingsTabId | null {
+function readTabFromLocation(): SettingsTabId | 'acesso_redirect' | null {
   if (typeof window === 'undefined') return null;
   const raw = new URLSearchParams(window.location.search).get('tab');
-  if (raw === 'geral' || raw === 'ia' || raw === 'dados' || raw === 'acesso') {
+  if (raw === 'acesso') return 'acesso_redirect';
+  if (raw === 'geral' || raw === 'ia' || raw === 'dados' || raw === 'admin') {
     return raw;
   }
   return null;
@@ -246,29 +251,68 @@ export function SettingsView() {
     notify,
   } = useAnotai();
 
+  const visibleTabs = useMemo(
+    () => (isAdmin ? [...BASE_SETTINGS_TABS, ADMIN_SETTINGS_TAB] : BASE_SETTINGS_TABS),
+    [isAdmin]
+  );
+
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
-    if (settingsFocusSection) return settingsFocusSection;
-    return readTabFromLocation() ?? 'geral';
+    if (settingsFocusSection) {
+      return settingsFocusSection === 'admin' && !isAdmin ? 'geral' : settingsFocusSection;
+    }
+    const urlTab = readTabFromLocation();
+    if (!urlTab || urlTab === 'acesso_redirect') return 'geral';
+    if (urlTab === 'admin' && !isAdmin) return 'geral';
+    return urlTab;
   });
 
-  const selectTab = useCallback((tab: SettingsTabId) => {
-    setActiveTab(tab);
-    if (typeof window !== 'undefined') {
-      window.history.replaceState({}, '', toAppPath(`/configuracoes?tab=${tab}`));
+  const selectTab = useCallback(
+    (tab: SettingsTabId) => {
+      const safeTab: SettingsTabId = tab === 'admin' && !isAdmin ? 'geral' : tab;
+      setActiveTab(safeTab);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', toAppPath(`/configuracoes?tab=${safeTab}`));
+      }
+    },
+    [isAdmin]
+  );
+
+  // Redirect legacy ?tab=acesso directly to /perfil?section=grupos and enforce admin-only tab
+  useEffect(() => {
+    const urlTab = readTabFromLocation();
+    if (urlTab === 'acesso_redirect') {
+      openProfile('grupos');
+      return;
     }
-  }, []);
+    if (activeTab === 'admin' && !isAdmin) {
+      setActiveTab('geral');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', toAppPath('/configuracoes?tab=geral'));
+      }
+    }
+  }, [activeTab, isAdmin, openProfile]);
 
   useEffect(() => {
     const onPopState = () => {
       const urlTab = readTabFromLocation();
-      if (urlTab) setActiveTab(urlTab);
+      if (urlTab === 'acesso_redirect') {
+        openProfile('grupos');
+        return;
+      }
+      if (urlTab) {
+        setActiveTab(urlTab === 'admin' && !isAdmin ? 'geral' : urlTab);
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [isAdmin, openProfile]);
 
   useEffect(() => {
     if (!settingsFocusSection) return;
+    if (settingsFocusSection === 'admin' && !isAdmin) {
+      clearSettingsFocusSection();
+      return;
+    }
     setActiveTab(settingsFocusSection);
     if (settingsFocusSection === 'ia') {
       const timer = window.setTimeout(() => {
@@ -281,7 +325,7 @@ export function SettingsView() {
       return () => window.clearTimeout(timer);
     }
     clearSettingsFocusSection();
-  }, [settingsFocusSection, clearSettingsFocusSection]);
+  }, [settingsFocusSection, isAdmin, clearSettingsFocusSection]);
 
   // --- Tab 1: Regras locais & dispositivo ---
   const [ruleName, setRuleName] = useState('');
@@ -360,19 +404,14 @@ export function SettingsView() {
   const [confirmFinanceResetOpen, setConfirmFinanceResetOpen] = useState(false);
   const financeRestoreInputRef = useRef<HTMLInputElement>(null);
 
-  // --- Tab 4: Pessoas & Grupos ---
-  const [partnerLink, setPartnerLink] = useState<PartnerLink | null>(null);
-
   const refreshFinanceSummary = useCallback(async () => {
     if (!effectiveStorageUid) {
       setFinanceSummary(null);
-      setPartnerLink(null);
       return;
     }
     try {
       const summary = await loadFinanceStoreSummary(effectiveStorageUid, isTestMode);
       setFinanceSummary(summary);
-      setPartnerLink(summary.partnerLink);
     } catch {
       // ignore read errors when offline/uninitialized
     }
@@ -539,7 +578,6 @@ export function SettingsView() {
         isTestMode
       );
       setFinanceSummary(res);
-      setPartnerLink(res.partnerLink);
       const details =
         res.pushedCount > 0 || res.pulledCount > 0
           ? `${res.pushedCount} enviado(s), ${res.pulledCount} recebido(s)`
@@ -595,8 +633,8 @@ export function SettingsView() {
       <header>
         <h1 className="font-display text-3xl font-semibold tracking-tight">Configurações</h1>
         <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
-          Preferências globais do Anotaí, inteligência artificial, sincronização unificada e
-          permissões de acesso.
+          Preferências globais do Anotaí, inteligência artificial e sincronização unificada.
+          {isAdmin ? ' Controle de permissões disponível na aba Admin & Permissões.' : ''}
         </p>
       </header>
 
@@ -632,7 +670,7 @@ export function SettingsView() {
               {user?.displayName || (isTestMode ? 'Você (Sandbox)' : 'Minha conta')}
             </p>
             <p className="truncate text-xs text-[var(--muted)]">
-              Abrir Perfil: convite, casal, amigos, grupos e áreas da vida
+              Abrir Perfil: @username, casal, amigos, grupos e áreas da vida
             </p>
           </div>
         </div>
@@ -642,12 +680,12 @@ export function SettingsView() {
         />
       </button>
 
-      {/* 4 Abas Principais */}
+      {/* Abas Principais (Admin & Permissões visível exclusivamente para Admin Master) */}
       <nav
         aria-label="Seções de Configurações"
-        className="grid grid-cols-2 gap-1.5 border-b border-[var(--border)] pb-2.5 sm:flex sm:items-center"
+        className="grid grid-cols-2 gap-1.5 border-b border-[var(--border)] pb-2.5 sm:flex sm:flex-wrap sm:items-center"
       >
-        {SETTINGS_TABS.map((tab) => {
+        {visibleTabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
@@ -2322,51 +2360,29 @@ export function SettingsView() {
         </div>
       )}
 
-      {/* TAB 4: PESSOAS & GRUPOS */}
-      {activeTab === 'acesso' && (
+      {/* TAB 4: ADMIN & PERMISSÕES (exclusiva para Admin Master) */}
+      {isAdmin && activeTab === 'admin' && (
         <div className="space-y-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 px-4 py-3 text-xs">
-            <p className="text-[var(--foreground)]">
-              A gestão de casal, amigos, grupos e áreas da vida também está centralizada na sua{' '}
-              <strong>Página de Perfil</strong>.
-            </p>
-            <button
-              type="button"
-              onClick={() => openProfile('grupos')}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)]"
-            >
-              <span>Ir para o Perfil</span>
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </button>
-          </div>
-
-          <PeopleAndGroupsSection
-            uid={effectiveStorageUid || SANDBOX_TEST_UID}
-            displayName={user?.displayName || (isTestMode ? 'Você (Sandbox)' : 'Você')}
-            isTestMode={isTestMode}
-            partnerLink={partnerLink}
-            onPartnerChanged={refreshFinanceSummary}
-            notify={notify}
-          />
-
-          {/* Gestão de Permissões do Parceiro */}
-          {isAdmin && user && !isTestMode ? (
-            <AdminRbacUsersSection currentUid={user.uid} notify={notify} />
+          {user && !isTestMode ? (
+            <AdminPermissionsSection
+              currentUid={user.uid}
+              currentEmail={user.email}
+              isTestMode={false}
+              notify={notify}
+            />
           ) : (
-            <section className="space-y-3 border-t border-[var(--border)] pt-6">
+            <section className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <div className="flex items-start gap-2.5">
                 <ShieldCheck
                   className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]"
                   strokeWidth={1.75}
                 />
                 <div>
-                  <h2 className="font-display text-lg font-semibold">
-                    Permissões de módulos do parceiro
-                  </h2>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
-                    {isTestMode
-                      ? 'A gestão de contas na nuvem (Painel Financeiro, Compras e Alimentação) fica desativada durante o Modo Sandbox.'
-                      : 'Disponível apenas para a conta administradora autenticada no Google.'}
+                  <h2 className="font-display text-lg font-semibold">Admin &amp; Permissões</h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
+                    A gestão de permissões por módulo e status de Admin Master na nuvem fica
+                    desativada durante o Modo Sandbox. Entre com sua conta administradora no Google
+                    para gerenciar os usuários cadastrados.
                   </p>
                 </div>
               </div>
@@ -2518,46 +2534,106 @@ function TipsModeSettingsSection({
   );
 }
 
-function AdminRbacUsersSection({
+function PermissionSwitch({
+  checked,
+  disabled,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  onChange: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onChange}
+      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+        checked
+          ? 'border-[var(--accent)] bg-[var(--accent)]'
+          : 'border-[var(--border-strong)] bg-[var(--surface-subtle)]'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+          checked ? 'translate-x-5' : 'translate-x-0.5'
+        }`}
+      />
+    </button>
+  );
+}
+
+function AdminPermissionsSection({
   currentUid,
+  currentEmail,
+  isTestMode,
   notify,
 }: {
   currentUid: string;
+  currentEmail: string;
+  isTestMode: boolean;
   notify: (text: string, tone?: 'neutral' | 'ok' | 'alert') => void;
 }) {
   const [profiles, setProfiles] = useState<UserProfileDoc[]>([]);
   const [loading, setLoading] = useState(false);
-  const [lookupUid, setLookupUid] = useState('');
+  const [lookupInput, setLookupInput] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
   const [error, setError] = useState('');
 
-  const loadProfiles = async () => {
+  const loadProfiles = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const list = await listUserProfilesForAdmin();
+      list.sort((a, b) => {
+        if (a.ownerUid === currentUid) return -1;
+        if (b.ownerUid === currentUid) return 1;
+        const aAdmin = Boolean(a.isAdmin);
+        const bAdmin = Boolean(b.isAdmin);
+        if (aAdmin !== bAdmin) return aAdmin ? -1 : 1;
+        return a.displayName.localeCompare(b.displayName, 'pt-BR');
+      });
       setProfiles(list);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível listar os perfis.');
+      setError(err instanceof Error ? err.message : 'Não foi possível listar os usuários.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentUid]);
 
   useEffect(() => {
     void loadProfiles();
-  }, []);
+  }, [loadProfiles]);
 
-  const handleLookupUid = async (e: React.FormEvent) => {
+  const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = lookupUid.trim();
+    const trimmed = lookupInput.trim();
     if (!trimmed) return;
     setLoading(true);
     setError('');
     try {
-      const found = await lookupUserProfileByUid(trimmed);
+      let targetUid = trimmed;
+      if (trimmed.startsWith('@')) {
+        const foundUser = await lookupUserByUsername({
+          rawUsername: trimmed,
+          currentUid,
+          isTestMode,
+        });
+        if (!foundUser) {
+          setError('Nenhum usuário encontrado com este @username.');
+          return;
+        }
+        targetUid = foundUser.uid;
+      }
+      const found = await lookupUserProfileByUid(targetUid);
       if (!found) {
-        setError('Nenhum perfil encontrado para este UID no Firestore.');
+        setError('Nenhum perfil encontrado em users/{uid} para esta busca.');
       } else {
         setProfiles((prev) => {
           const exists = prev.some((p) => p.ownerUid === found.ownerUid);
@@ -2565,102 +2641,155 @@ function AdminRbacUsersSection({
             ? prev.map((p) => (p.ownerUid === found.ownerUid ? found : p))
             : [found, ...prev];
         });
-        setLookupUid('');
+        setLookupInput('');
+        notify(`Perfil de ${found.displayName} carregado.`, 'ok');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível consultar este UID.');
+      setError(err instanceof Error ? err.message : 'Não foi possível consultar este usuário.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleToggleRole = async (profile: UserProfileDoc) => {
-    if (profile.ownerUid === currentUid) {
-      notify('Sua própria conta administradora permanece ativa.', 'neutral');
+  const handleToggleModulePermission = async (
+    profile: UserProfileDoc,
+    key: keyof UserModulePermissions
+  ) => {
+    if (updatingUid) return;
+    const currentPerms = resolvePermissionsForProfile(profile);
+    const nextValue = !currentPerms[key];
+    const nextPerms: UserModulePermissions = {
+      ...currentPerms,
+      [key]: nextValue,
+    };
+
+    if (countEnabledPermissions(nextPerms) === 0) {
+      notify('Mantenha pelo menos um módulo liberado para este usuário.', 'neutral');
       return;
     }
-    const nextRole: UserRole = profile.role === 'admin' ? 'finance_only' : 'admin';
-    const nextModules = nextRole === 'admin' ? undefined : [...DEFAULT_PARTNER_MODULES];
+
+    const isSelfProtected =
+      profile.ownerUid === currentUid &&
+      (key === 'anotai' || isBootstrapAdminEmail(currentEmail, true));
+    if (isSelfProtected && !nextValue && key === 'anotai') {
+      notify('Mantenha o módulo Anotaí (Core) ativo na sua própria conta Admin.', 'neutral');
+      return;
+    }
+
+    const nextIsAdmin = Boolean(profile.isAdmin);
+    const prevSnapshot = profile;
     setUpdatingUid(profile.ownerUid);
     setError('');
+    setProfiles((prev) =>
+      prev.map((p) =>
+        p.ownerUid === profile.ownerUid ? { ...p, permissions: nextPerms } : p
+      )
+    );
+
     try {
-      const savedModules = await updateUserRoleAsAdmin(profile.ownerUid, nextRole, nextModules);
+      const saved = await updateUserPermissionsAsAdmin(
+        profile.ownerUid,
+        nextIsAdmin,
+        nextPerms
+      );
       setProfiles((prev) =>
         prev.map((p) =>
           p.ownerUid === profile.ownerUid
             ? {
                 ...p,
-                role: nextRole,
-                modules: savedModules,
+                isAdmin: saved.isAdmin,
+                permissions: saved.permissions,
+                role: saved.role,
+                modules: saved.modules,
               }
             : p
         )
       );
+      const modMeta = PERMISSION_MODULE_ITEMS.find((m) => m.key === key);
       notify(
-        nextRole === 'admin'
-          ? 'Acesso completo liberado em workspace isolado para esta conta.'
-          : 'Conta configurada com acesso restrito aos módulos permitidos.',
+        `${modMeta?.label || key} ${nextValue ? 'liberado' : 'bloqueado'} para ${profile.displayName}.`,
         'ok'
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível alterar o perfil.');
+      setProfiles((prev) =>
+        prev.map((p) => (p.ownerUid === profile.ownerUid ? prevSnapshot : p))
+      );
+      setError(err instanceof Error ? err.message : 'Não foi possível salvar a permissão.');
     } finally {
       setUpdatingUid(null);
     }
   };
 
-  const handleTogglePartnerModule = async (profile: UserProfileDoc, modId: ModuleId) => {
-    if (profile.ownerUid === currentUid || profile.role === 'admin') return;
-    const currentSet = new Set<ModuleId>(profile.modules);
-    if (currentSet.has(modId)) {
-      if (currentSet.size <= 1) {
-        notify('Mantenha pelo menos um módulo permitido para esta conta.', 'neutral');
-        return;
-      }
-      currentSet.delete(modId);
-    } else {
-      currentSet.add(modId);
+  const handleToggleAdminMaster = async (profile: UserProfileDoc) => {
+    if (updatingUid) return;
+    const isSelf = profile.ownerUid === currentUid;
+    const isBootstrapTarget = isBootstrapAdminEmail(profile.email, true);
+    if (isSelf || isBootstrapTarget) {
+      notify('O acesso de Admin Master desta conta principal está protegido.', 'neutral');
+      return;
     }
-    const nextModules = PARTNER_ASSIGNABLE_MODULES.map((m) => m.id).filter((id) =>
-      currentSet.has(id)
-    );
+
+    const currentPerms = resolvePermissionsForProfile(profile);
+    const nextIsAdmin = !Boolean(profile.isAdmin);
+    const prevSnapshot = profile;
+
     setUpdatingUid(profile.ownerUid);
     setError('');
+    setProfiles((prev) =>
+      prev.map((p) =>
+        p.ownerUid === profile.ownerUid ? { ...p, isAdmin: nextIsAdmin } : p
+      )
+    );
+
     try {
-      const savedModules = await updateUserRoleAsAdmin(
+      const saved = await updateUserPermissionsAsAdmin(
         profile.ownerUid,
-        'finance_only',
-        nextModules
+        nextIsAdmin,
+        currentPerms
       );
       setProfiles((prev) =>
         prev.map((p) =>
-          p.ownerUid === profile.ownerUid ? { ...p, modules: savedModules } : p
+          p.ownerUid === profile.ownerUid
+            ? {
+                ...p,
+                isAdmin: saved.isAdmin,
+                permissions: saved.permissions,
+                role: saved.role,
+                modules: saved.modules,
+              }
+            : p
         )
       );
-      notify('Permissões de módulos atualizadas.', 'ok');
+      notify(
+        nextIsAdmin
+          ? `${profile.displayName} promovido a Admin Master.`
+          : `Status de Admin Master removido de ${profile.displayName}.`,
+        'ok'
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível atualizar os módulos.');
+      setProfiles((prev) =>
+        prev.map((p) => (p.ownerUid === profile.ownerUid ? prevSnapshot : p))
+      );
+      setError(err instanceof Error ? err.message : 'Não foi possível alterar o status de Admin.');
     } finally {
       setUpdatingUid(null);
     }
   };
 
   return (
-    <section className="space-y-4 border-t border-[var(--border)] pt-6">
+    <section className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <ShieldCheck
-            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]"
+            className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent)]"
             strokeWidth={1.75}
           />
           <div>
-            <h2 className="font-display text-lg font-semibold">
-              Permissões do parceiro e isolamento multi-usuário
-            </h2>
+            <h2 className="font-display text-lg font-semibold">Admin &amp; Permissões</h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
-              Controle quais módulos compartilhados (Financeiro, Compras e Alimentação) ficam
-              liberados para o perfil restrito, mantendo cada usuário isolado em{' '}
-              <span className="font-mono-tabular">users/&#123;uid&#125;</span>.
+              Controle de forma granular quais módulos ficam liberados para cada conta cadastrada
+              (isoladas em <span className="font-mono-tabular">users/&#123;uid&#125;</span>) e
+              defina quem possui privilégios de <strong>Admin Master</strong>.
             </p>
           </div>
         </div>
@@ -2668,118 +2797,173 @@ function AdminRbacUsersSection({
           type="button"
           onClick={() => void loadProfiles()}
           disabled={loading}
-          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-60"
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-60"
         >
           {loading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />
           )}
-          Atualizar perfis
+          <span>Atualizar usuários</span>
         </button>
       </div>
 
-      <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <form onSubmit={(e) => void handleLookupUid(e)} className="flex flex-wrap gap-2">
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <form onSubmit={(e) => void handleLookup(e)} className="flex flex-col gap-2 sm:flex-row">
           <input
             type="text"
-            value={lookupUid}
-            onChange={(e) => setLookupUid(e.target.value)}
-            placeholder="Buscar conta por UID (opcional)"
-            className="min-w-[220px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)] placeholder:text-[var(--muted)]"
+            value={lookupInput}
+            onChange={(e) => setLookupInput(e.target.value)}
+            placeholder="Buscar usuário por @username ou UID"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className="min-h-[44px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted)] sm:min-h-[40px] sm:text-xs"
           />
           <button
             type="submit"
-            disabled={loading || !lookupUid.trim()}
-            className="inline-flex min-h-[34px] items-center rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+            disabled={loading || !lookupInput.trim()}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--background)] px-4 py-2 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50 sm:min-h-[40px]"
           >
-            Consultar UID
+            Consultar conta
           </button>
         </form>
 
         {error && (
-          <p role="alert" className="text-xs text-[var(--status-alert)]">
+          <p role="alert" className="mt-3 text-xs text-[var(--status-alert)]">
             {error}
           </p>
         )}
+      </div>
 
-        {profiles.length === 0 ? (
-          <p className="text-xs text-[var(--muted)]">
-            Nenhum perfil adicional carregado ainda. Assim que outra pessoa entrar com o Google, ela
-            receberá automaticamente o perfil restrito aos módulos compartilhados.
-          </p>
-        ) : (
-          <div className="divide-y divide-[var(--border)]">
-            {profiles.map((p) => {
-              const isSelf = p.ownerUid === currentUid;
-              return (
-                <div key={p.ownerUid} className="space-y-2.5 py-3 first:pt-1 last:pb-1">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="truncate text-xs font-semibold text-[var(--foreground)]">
-                        {p.displayName} {isSelf ? '(você)' : ''}
+      {loading && profiles.length === 0 ? (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-10 text-xs text-[var(--muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Carregando usuários cadastrados...</span>
+        </div>
+      ) : profiles.length === 0 ? (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-xs text-[var(--muted)]">
+          Nenhum usuário encontrado. Assim que novas contas entrarem com o Google, elas aparecerão
+          aqui para gerenciamento.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {profiles.map((p) => {
+            const isSelf = p.ownerUid === currentUid;
+            const isBootstrapTarget = isBootstrapAdminEmail(p.email, true);
+            const perms = resolvePermissionsForProfile(p);
+            const enabledCount = countEnabledPermissions(perms);
+            const allEnabled = enabledCount === 4;
+            const busy = updatingUid === p.ownerUid;
+            const adminProtected = isSelf || isBootstrapTarget;
+
+            return (
+              <article
+                key={p.ownerUid}
+                className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-semibold text-[var(--foreground)]">
+                        {p.displayName}
+                        {isSelf ? ' (você)' : ''}
                       </p>
-                      <p className="font-mono-tabular truncate text-[11px] text-[var(--muted)]">
-                        {p.email || 'Sem e-mail registrado'} · UID: {p.ownerUid}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                          p.role === 'admin'
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
-                        }`}
-                      >
-                        {p.role === 'admin' ? 'Admin (Acesso total)' : 'Acesso restrito por módulos'}
-                      </span>
-                      {!isSelf && (
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleRole(p)}
-                          disabled={updatingUid === p.ownerUid}
-                          className="inline-flex min-h-[30px] items-center rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)] disabled:opacity-60"
-                        >
-                          {updatingUid === p.ownerUid
-                            ? 'Salvando...'
-                            : p.role === 'admin'
-                              ? 'Restringir módulos'
-                              : 'Liberar Anotaí isolado'}
-                        </button>
+                      {p.username && (
+                        <span className="font-mono-tabular text-xs text-[var(--muted)]">
+                          @{p.username}
+                        </span>
                       )}
                     </div>
+                    <p className="font-mono-tabular truncate text-xs text-[var(--muted)]">
+                      {p.email || 'Sem e-mail registrado'}
+                    </p>
+                    <p className="font-mono-tabular truncate text-[11px] text-[var(--muted-soft)] tabular-nums">
+                      UID: {p.ownerUid}
+                    </p>
                   </div>
-                  {!isSelf && p.role !== 'admin' && (
-                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                      <span className="text-[11px] text-[var(--muted)]">Módulos liberados:</span>
-                      {PARTNER_ASSIGNABLE_MODULES.map((mod) => {
-                        const checked = p.modules.includes(mod.id);
-                        return (
-                          <button
-                            key={mod.id}
-                            type="button"
-                            disabled={updatingUid === p.ownerUid}
-                            onClick={() => void handleTogglePartnerModule(p, mod.id)}
-                            aria-pressed={checked}
-                            className={`inline-flex min-h-[28px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                              checked
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:text-[var(--foreground)]'
-                            }`}
-                          >
-                            {checked && <Check className="h-3 w-3" strokeWidth={2} />}
-                            <span>{mod.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium ${
+                      p.isAdmin
+                        ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : allEnabled
+                          ? 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
+                          : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted)]'
+                    }`}
+                  >
+                    {p.isAdmin && <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.85} />}
+                    <span>
+                      {p.isAdmin
+                        ? 'Admin Master'
+                        : allEnabled
+                          ? 'Acesso completo'
+                          : `${enabledCount}/4 módulos ativos`}
+                    </span>
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+
+                {/* Switches independentes por módulo */}
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {PERMISSION_MODULE_ITEMS.map((item) => {
+                    const checked = perms[item.key];
+                    const disableLast = checked && enabledCount <= 1;
+                    const disableSelfCore = isSelf && item.key === 'anotai' && checked;
+                    const isDisabled = busy || disableLast || disableSelfCore;
+
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex min-h-[56px] items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[var(--foreground)]">
+                            {item.label}
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
+                            {item.description}
+                          </p>
+                        </div>
+                        <PermissionSwitch
+                          checked={checked}
+                          disabled={isDisabled}
+                          label={`${item.label} para ${p.displayName}`}
+                          onChange={() => void handleToggleModulePermission(p, item.key)}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Switch de promoção / remoção de Admin Master */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--foreground)]">
+                      Privilégio de Admin Master
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+                      {adminProtected
+                        ? 'Seu acesso principal de Admin Master está protegido contra remoção acidental.'
+                        : 'Permite visualizar esta aba e gerenciar permissões de outros usuários.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xs font-medium text-[var(--muted)]">
+                      {p.isAdmin ? 'Ativo' : 'Desativado'}
+                    </span>
+                    <PermissionSwitch
+                      checked={Boolean(p.isAdmin)}
+                      disabled={busy || adminProtected}
+                      label={`Admin Master para ${p.displayName}`}
+                      onChange={() => void handleToggleAdminMaster(p)}
+                    />
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

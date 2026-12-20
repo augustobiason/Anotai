@@ -19,12 +19,21 @@ export type ModuleId =
 
 export type UserRole = 'admin' | 'finance_only';
 
+export interface UserModulePermissions {
+  anotai: boolean;
+  financeiro: boolean;
+  compras: boolean;
+  alimentacao: boolean;
+}
+
 export interface UserProfileDoc {
   ownerUid: string;
   email: string;
   displayName: string;
   role: UserRole;
   modules: ModuleId[];
+  isAdmin?: boolean;
+  permissions?: UserModulePermissions;
   coupleId?: string;
   username?: string;
   lastDeviceId: string;

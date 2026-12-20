@@ -5,7 +5,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { useGoogleWorkspace } from '../../../context/GoogleWorkspaceContext';
 import { useAnotai as useHostAnotai } from '../../../context/AnotaiContext';
 import type { GoogleWorkspaceUserInfo } from '../../../services/googleAuth';
-import { SANDBOX_TEST_UID } from '../../../utils/rbac';
+import { canAccessModule, SANDBOX_TEST_UID } from '../../../utils/rbac';
 import {
   getAllTipsForModule,
   getVisibleTipsForModule,
@@ -259,7 +259,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [authUser]);
 
-  const realRole: UserRole = userProfile?.role ?? (isTestMode ? 'admin' : 'finance_only');
+  const realRole: UserRole = userProfile
+    ? canAccessModule(userProfile, 'inicio')
+      ? 'admin'
+      : 'finance_only'
+    : isTestMode
+      ? 'admin'
+      : 'finance_only';
   const [previewRoleOverride, setPreviewRoleOverride] = useState<UserRole | null>(null);
   const role: UserRole =
     realRole === 'admin' && previewRoleOverride ? previewRoleOverride : realRole;

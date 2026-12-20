@@ -1,4 +1,4 @@
-import type { ModuleId, UserRole } from '../types/anotai';
+import type { ModuleId, UserModulePermissions, UserRole } from '../types/anotai';
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'augustobiason@gmail.com';
 export const SANDBOX_TEST_UID = 'sandbox_test_user';
@@ -57,6 +57,40 @@ export const DEFAULT_PARTNER_MODULES: readonly ModuleId[] = [
 ] as const;
 
 export const FINANCE_ONLY_MODULES: readonly ModuleId[] = DEFAULT_PARTNER_MODULES;
+
+export const DEFAULT_STANDARD_PERMISSIONS: UserModulePermissions = {
+  anotai: true,
+  financeiro: true,
+  compras: true,
+  alimentacao: true,
+};
+
+export const PERMISSION_MODULE_ITEMS: ReadonlyArray<{
+  key: keyof UserModulePermissions;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'anotai',
+    label: 'Anotaí (Core)',
+    description: 'Início, Entrada, Tarefas e Hábitos, Projetos, Acervo, Revisões e Integrações.',
+  },
+  {
+    key: 'financeiro',
+    label: 'Painel Financeiro',
+    description: 'Lançamentos, metas, comparativos, insights e Divisões & Grupos.',
+  },
+  {
+    key: 'compras',
+    label: 'Compras',
+    description: 'Listas de compras individuais, do casal e de grupos.',
+  },
+  {
+    key: 'alimentacao',
+    label: 'Alimentação',
+    description: 'Cardápio semanal, receitas e planejamento de refeições.',
+  },
+];
 
 export const PARTNER_ASSIGNABLE_MODULES: ReadonlyArray<{
   id: ModuleId;
@@ -208,6 +242,119 @@ export function sanitizeModulesForRole(role: UserRole, rawModules?: unknown): Mo
   return [...DEFAULT_PARTNER_MODULES];
 }
 
+export function isValidPermissionsObject(raw: unknown): raw is UserModulePermissions {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.anotai === 'boolean' &&
+    typeof obj.financeiro === 'boolean' &&
+    typeof obj.compras === 'boolean' &&
+    typeof obj.alimentacao === 'boolean'
+  );
+}
+
+export function resolveDefaultPermissionsForUser(
+  email: string | null | undefined,
+  emailVerified?: boolean
+): UserModulePermissions {
+  if (isBootstrapAdminEmail(email, emailVerified)) {
+    return { ...DEFAULT_STANDARD_PERMISSIONS };
+  }
+  return { ...DEFAULT_STANDARD_PERMISSIONS };
+}
+
+export function resolvePermissionsForProfile(
+  profile:
+    | {
+        role?: UserRole;
+        modules?: readonly string[];
+        permissions?: Partial<UserModulePermissions> | null;
+        isAdmin?: boolean;
+        email?: string;
+      }
+    | null
+    | undefined
+): UserModulePermissions {
+  if (!profile) {
+    return { anotai: false, financeiro: false, compras: false, alimentacao: false };
+  }
+  if (isValidPermissionsObject(profile.permissions)) {
+    return {
+      anotai: profile.permissions.anotai,
+      financeiro: profile.permissions.financeiro,
+      compras: profile.permissions.compras,
+      alimentacao: profile.permissions.alimentacao,
+    };
+  }
+  if (profile.role === 'finance_only') {
+    const allowed = sanitizeModulesForRole('finance_only', profile.modules);
+    return {
+      anotai: false,
+      financeiro: allowed.includes('financeiro'),
+      compras: allowed.includes('compras'),
+      alimentacao: allowed.includes('alimentacao'),
+    };
+  }
+  return { ...DEFAULT_STANDARD_PERMISSIONS };
+}
+
+export function permissionsToLegacyRoleAndModules(
+  permissions: UserModulePermissions
+): { role: UserRole; modules: ModuleId[] } {
+  if (permissions.anotai) {
+    const mods: ModuleId[] = [
+      'inicio',
+      'entrada',
+      'rotina',
+      'projetos',
+      'acervo',
+      'revisoes_radar',
+      'areas',
+      'biblioteca',
+      'radar',
+      'revisoes',
+      'integracoes',
+      'perfil',
+      'configuracoes',
+    ];
+    if (permissions.financeiro) mods.push('financeiro');
+    if (permissions.compras) mods.push('compras');
+    if (permissions.alimentacao) mods.push('alimentacao');
+    return { role: 'admin', modules: mods };
+  }
+  const partnerMods: ModuleId[] = [];
+  if (permissions.financeiro) partnerMods.push('financeiro');
+  if (permissions.compras) partnerMods.push('compras');
+  if (permissions.alimentacao) partnerMods.push('alimentacao');
+  return {
+    role: 'finance_only',
+    modules: partnerMods.length > 0 ? partnerMods : ['financeiro'],
+  };
+}
+
+export function countEnabledPermissions(permissions: UserModulePermissions): number {
+  return (
+    (permissions.anotai ? 1 : 0) +
+    (permissions.financeiro ? 1 : 0) +
+    (permissions.compras ? 1 : 0) +
+    (permissions.alimentacao ? 1 : 0)
+  );
+}
+
+export function hasAnotaiCoreAccess(
+  profile:
+    | {
+        role?: UserRole;
+        modules?: readonly string[];
+        permissions?: Partial<UserModulePermissions> | null;
+        isAdmin?: boolean;
+      }
+    | null
+    | undefined
+): boolean {
+  return resolvePermissionsForProfile(profile).anotai;
+}
+
 export function getDefaultModuleForRole(role: UserRole, modules?: readonly string[]): ModuleId {
   if (role === 'admin') return 'inicio';
   const allowed = sanitizeModulesForRole('finance_only', modules);
@@ -215,57 +362,82 @@ export function getDefaultModuleForRole(role: UserRole, modules?: readonly strin
   return allowed[0] ?? 'financeiro';
 }
 
+export function getDefaultModuleForProfile(
+  profile:
+    | {
+        role?: UserRole;
+        modules?: readonly string[];
+        permissions?: Partial<UserModulePermissions> | null;
+        isAdmin?: boolean;
+      }
+    | null
+    | undefined
+): ModuleId {
+  if (!profile) return 'inicio';
+  const perms = resolvePermissionsForProfile(profile);
+  if (perms.anotai) return 'inicio';
+  if (perms.financeiro) return 'financeiro';
+  if (perms.compras) return 'compras';
+  if (perms.alimentacao) return 'alimentacao';
+  return 'perfil';
+}
+
 export function getDefaultPathForRole(role: UserRole, modules?: readonly string[]): string {
   return moduleToPath(getDefaultModuleForRole(role, modules));
 }
 
 export function getAllowedPartnerModules(
-  profile: { role: UserRole; modules?: readonly string[] } | null | undefined
+  profile:
+    | {
+        role: UserRole;
+        modules?: readonly string[];
+        permissions?: Partial<UserModulePermissions> | null;
+        isAdmin?: boolean;
+      }
+    | null
+    | undefined
 ): ModuleId[] {
   if (!profile) return [];
-  if (profile.role === 'admin') return [...ALL_ANOTAI_MODULES];
-  return sanitizeModulesForRole('finance_only', profile.modules);
+  const perms = resolvePermissionsForProfile(profile);
+  const list: ModuleId[] = [];
+  if (perms.financeiro) list.push('financeiro');
+  if (perms.compras) list.push('compras');
+  if (perms.alimentacao) list.push('alimentacao');
+  return list;
 }
 
 export function canAccessModule(
-  profile: { role: UserRole; modules?: readonly string[] } | null | undefined,
+  profile:
+    | {
+        role: UserRole;
+        modules?: readonly string[];
+        permissions?: Partial<UserModulePermissions> | null;
+        isAdmin?: boolean;
+      }
+    | null
+    | undefined,
   moduleId: ModuleId
 ): boolean {
   if (!profile) return false;
-  if (profile.role === 'admin') return true;
-  if (profile.role === 'finance_only') {
-    if (moduleId === 'perfil') return true;
-    const allowed = sanitizeModulesForRole('finance_only', profile.modules);
-    if (moduleId === 'objetivos') {
-      return allowed.includes('projetos') || allowed.includes('objetivos');
-    }
-    if (moduleId === 'acervo') {
-      return (
-        allowed.includes('acervo') ||
-        allowed.includes('biblioteca') ||
-        allowed.includes('areas')
-      );
-    }
-    if (moduleId === 'areas' || moduleId === 'biblioteca') {
-      return allowed.includes(moduleId) || allowed.includes('acervo');
-    }
-    if (moduleId === 'revisoes_radar') {
-      return (
-        allowed.includes('revisoes_radar') ||
-        allowed.includes('revisoes') ||
-        allowed.includes('radar')
-      );
-    }
-    if (moduleId === 'radar' || moduleId === 'revisoes') {
-      return allowed.includes(moduleId) || allowed.includes('revisoes_radar');
-    }
-    return allowed.includes(moduleId);
-  }
-  return false;
+  if (moduleId === 'perfil') return true;
+  const perms = resolvePermissionsForProfile(profile);
+  if (moduleId === 'financeiro') return perms.financeiro;
+  if (moduleId === 'compras') return perms.compras;
+  if (moduleId === 'alimentacao') return perms.alimentacao;
+  if (moduleId === 'configuracoes') return perms.anotai || profile.isAdmin === true;
+  return perms.anotai;
 }
 
 export function resolveAuthorizedModule(
-  profile: { role: UserRole; modules?: readonly string[] } | null | undefined,
+  profile:
+    | {
+        role: UserRole;
+        modules?: readonly string[];
+        permissions?: Partial<UserModulePermissions> | null;
+        isAdmin?: boolean;
+      }
+    | null
+    | undefined,
   requestedModule: ModuleId | null | undefined
 ): ModuleId {
   if (!profile) return 'inicio';
@@ -275,7 +447,7 @@ export function resolveAuthorizedModule(
     if (requestedModule === 'radar' || requestedModule === 'revisoes') return 'revisoes_radar';
     return requestedModule;
   }
-  return getDefaultModuleForRole(profile.role, profile.modules);
+  return getDefaultModuleForProfile(profile);
 }
 
 export function buildUserIndexedDbName(uid: string): string {

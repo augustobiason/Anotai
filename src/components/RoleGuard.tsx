@@ -5,7 +5,7 @@ import { useAnotai } from '../context/AnotaiContext';
 import type { ModuleId } from '../types/anotai';
 import {
   canAccessModule,
-  getDefaultModuleForRole,
+  getDefaultModuleForProfile,
   moduleToPath,
   toAppPath,
 } from '../utils/rbac';
@@ -28,7 +28,7 @@ export function RoleGuard({
     Boolean(user && userProfile) && canAccessModule(userProfile, requiredModule);
 
   const targetFallback: ModuleId = userProfile
-    ? fallbackModule ?? getDefaultModuleForRole(userProfile.role, userProfile.modules)
+    ? fallbackModule ?? getDefaultModuleForProfile(userProfile)
     : 'financeiro';
 
   useEffect(() => {

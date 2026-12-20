@@ -41,9 +41,19 @@ service cloud.firestore {
       return isVerified() && (
         isBootstrapAdmin() || (
           exists(/databases/$(database)/documents/users/$(request.auth.uid))
-          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true
         )
       );
+    }
+
+    function isValidPermissionsMap(perms) {
+      return perms is map
+        && perms.keys().hasAll(['anotai', 'financeiro', 'compras', 'alimentacao'])
+        && perms.keys().hasOnly(['anotai', 'financeiro', 'compras', 'alimentacao'])
+        && perms.anotai is bool
+        && perms.financeiro is bool
+        && perms.compras is bool
+        && perms.alimentacao is bool;
     }
 
     function isValidId(id) {
@@ -155,7 +165,7 @@ service cloud.firestore {
           'lastSyncedClientAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerUid', 'email', 'displayName', 'role', 'modules', 'coupleId', 'username',
+          'ownerUid', 'email', 'displayName', 'role', 'modules', 'isAdmin', 'permissions', 'coupleId', 'username',
           'lastDeviceId', 'lastDeviceLabel', 'schemaVersion',
           'lastSyncedClientAt', 'createdAt', 'updatedAt'
         ])
@@ -167,6 +177,8 @@ service cloud.firestore {
         && data.role in ['admin', 'finance_only']
         && data.modules is list && data.modules.size() >= 1 && data.modules.size() <= 20 && data.modules[0] is string
         && (data.role != 'finance_only' || (data.modules.size() >= 1 && data.modules.size() <= 3 && data.modules.hasOnly(['financeiro', 'compras', 'alimentacao'])))
+        && (!('isAdmin' in data) || data.isAdmin is bool)
+        && (!('permissions' in data) || isValidPermissionsMap(data.permissions))
         && (!('coupleId' in data) || isOptString(data.coupleId, 128))
         && (!('username' in data) || (data.username is string && (data.username == '' || isValidUsernameId(data.username))))
         && data.lastDeviceId is string && data.lastDeviceId.size() <= 128 && data.lastDeviceId.matches('^[a-zA-Z0-9_\\-]*$')
@@ -1454,8 +1466,8 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (incoming().role == 'finance_only' && incoming().modules.size() >= 1 && incoming().modules.size() <= 3 && incoming().modules.hasOnly(['financeiro', 'compras', 'alimentacao']))
-          || isBootstrapAdmin()
+          isBootstrapAdmin()
+          || (!('isAdmin' in incoming()) || incoming().isAdmin == false)
         );
       allow update: if isVerified()
         && isValidId(userId)
@@ -1476,17 +1488,33 @@ service cloud.firestore {
           )
           || (
             isVerifiedOwner(userId)
-            && (!('role' in existing()) || !('modules' in existing()) || !('email' in existing()))
-            && (incoming().role == 'finance_only' || isBootstrapAdmin())
+            && (
+              !('role' in existing())
+              || !('modules' in existing())
+              || !('email' in existing())
+              || !('isAdmin' in existing())
+              || !('permissions' in existing())
+            )
+            && (isBootstrapAdmin() || !('isAdmin' in incoming()) || incoming().isAdmin == false)
+            && (!('isAdmin' in existing()) || isBootstrapAdmin() || incoming().isAdmin == existing().isAdmin)
+            && (!('permissions' in existing()) || incoming().permissions == existing().permissions)
+            && (
+              existing().get('role', '') != 'finance_only'
+              || (
+                incoming().role == 'finance_only'
+                && (!('permissions' in incoming()) || incoming().permissions.anotai == false)
+              )
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'email', 'role', 'modules', 'coupleId', 'updatedAt'
+              'email', 'role', 'modules', 'isAdmin', 'permissions', 'coupleId', 'updatedAt'
             ])
           )
           || (
             isAdmin()
             && incoming().email == existing().email
+            && !(userId == request.auth.uid && incoming().get('isAdmin', false) == false)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'role', 'modules', 'coupleId', 'updatedAt'
+              'isAdmin', 'permissions', 'role', 'modules', 'coupleId', 'updatedAt'
             ])
           )
         );

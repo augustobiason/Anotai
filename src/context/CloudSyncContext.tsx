@@ -141,7 +141,7 @@ function friendlySyncError(err: unknown): string {
 }
 
 export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
-  const { authReady, profileReady, isTestMode, user, userProfile, signOutAccount, exitTestMode } =
+  const { authReady, profileReady, isTestMode, user, userProfile, hasAnotaiAccess, signOutAccount, exitTestMode } =
     useAuth();
   const {
     isLoading,
@@ -236,7 +236,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
         }
         return null;
       }
-      if (userProfile.role !== 'admin') {
+      if (!hasAnotaiAccess) {
         return null;
       }
       if (!isOnline) {
@@ -489,6 +489,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       dashboardConfigUpdatedAt,
       deviceId,
       deviceLabel,
+      hasAnotaiAccess,
       isLoading,
       isOnline,
       isTestMode,
@@ -510,22 +511,22 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     [syncNow]
   );
 
-  // Initial sync once per authenticated admin session (with discrete popup notification)
+  // Initial sync once per authenticated session with Anotaí (Core) access
   useEffect(() => {
     if (isTestMode || isSandboxSessionActive()) return;
-    if (!authReady || !profileReady || !user || userProfile?.role !== 'admin' || !isOnline || isLoading || !autoSyncEnabled) return;
+    if (!authReady || !profileReady || !user || !hasAnotaiAccess || !isOnline || isLoading || !autoSyncEnabled) return;
     if (initialSyncedUidRef.current === user.uid) return;
     initialSyncedUidRef.current = user.uid;
     const timer = window.setTimeout(() => {
       void syncNow({ silent: false, source: 'initial' });
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [authReady, autoSyncEnabled, isLoading, isOnline, isTestMode, profileReady, syncNow, user, userProfile?.role]);
+  }, [authReady, autoSyncEnabled, hasAnotaiAccess, isLoading, isOnline, isTestMode, profileReady, syncNow, user]);
 
   // Gentle debounced auto-sync when local queue has pending edits (with 60s error cooldown)
   useEffect(() => {
     if (isTestMode || isSandboxSessionActive()) return;
-    if (!authReady || !profileReady || !user || userProfile?.role !== 'admin' || !isOnline || isLoading || !autoSyncEnabled) return;
+    if (!authReady || !profileReady || !user || !hasAnotaiAccess || !isOnline || isLoading || !autoSyncEnabled) return;
     if (syncQueueCount === 0) return;
     if (initialSyncedUidRef.current !== user.uid) return;
     if (Date.now() - lastErrorAtRef.current < 60_000) return;
@@ -534,7 +535,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       void syncNow({ silent: true, source: 'auto' });
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [authReady, autoSyncEnabled, isLoading, isOnline, isTestMode, profileReady, syncNow, syncQueueCount, user, userProfile?.role]);
+  }, [authReady, autoSyncEnabled, hasAnotaiAccess, isLoading, isOnline, isTestMode, profileReady, syncNow, syncQueueCount, user]);
 
   // Debounced push of Início customization (dashboardConfig) to users/{uid}/config/main
   useEffect(() => {
@@ -543,8 +544,9 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       !authReady ||
       !profileReady ||
       !user ||
+      !userProfile ||
       !user.emailVerified ||
-      userProfile?.role !== 'admin' ||
+      !hasAnotaiAccess ||
       !isOnline ||
       isLoading ||
       !autoSyncEnabled ||
@@ -563,13 +565,15 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const profileRole = userProfile.role;
+    const profileModules = userProfile.modules;
     const timer = window.setTimeout(() => {
       void pushConfigMainDashboard({
         uid: user.uid,
         displayName: user.displayName || 'Usuário Anotaí',
         email: user.email || '',
-        role: userProfile.role,
-        modules: userProfile.modules,
+        role: profileRole,
+        modules: profileModules,
         deviceId,
         deviceLabel,
         aiAutonomyLevel,
@@ -606,8 +610,8 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     lastSyncedAt,
     profileReady,
     user,
-    userProfile?.modules,
-    userProfile?.role,
+    userProfile,
+    hasAnotaiAccess,
     vaultMetadata,
   ]);
 
@@ -619,7 +623,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       !profileReady ||
       !user ||
       !user.emailVerified ||
-      userProfile?.role !== 'finance_only' ||
+      hasAnotaiAccess ||
       !isOnline ||
       isLoading
     ) {
@@ -660,7 +664,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     isTestMode,
     profileReady,
     user,
-    userProfile?.role,
+    hasAnotaiAccess,
   ]);
 
   // Debounced Vault metadata & encrypted Gemini API key push for finance_only accounts
@@ -671,7 +675,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       !profileReady ||
       !user ||
       !user.emailVerified ||
-      userProfile?.role !== 'finance_only' ||
+      hasAnotaiAccess ||
       !isOnline ||
       isLoading ||
       financeOnlyInitDoneUid !== user.uid
@@ -719,7 +723,7 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     profileReady,
     syncQueue,
     user,
-    userProfile?.role,
+    hasAnotaiAccess,
     vaultMetadata,
   ]);
 
