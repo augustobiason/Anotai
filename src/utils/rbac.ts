@@ -46,6 +46,7 @@ export const ALL_ANOTAI_MODULES: readonly ModuleId[] = [
   'radar',
   'revisoes',
   'integracoes',
+  'perfil',
   'configuracoes',
 ] as const;
 
@@ -89,6 +90,7 @@ export const MODULE_TO_PATH: Record<ModuleId, string> = {
   financeiro: '/financeiro',
   compras: '/compras',
   alimentacao: '/alimentacao',
+  perfil: '/perfil',
   configuracoes: '/configuracoes',
 };
 
@@ -108,6 +110,7 @@ const PATH_TO_MODULE_MAP = new Map<string, ModuleId>([
   ['/financeiro', 'financeiro'],
   ['/compras', 'compras'],
   ['/alimentacao', 'alimentacao'],
+  ['/perfil', 'perfil'],
   ['/configuracoes', 'configuracoes'],
 ]);
 
@@ -231,6 +234,7 @@ export function canAccessModule(
   if (!profile) return false;
   if (profile.role === 'admin') return true;
   if (profile.role === 'finance_only') {
+    if (moduleId === 'perfil') return true;
     const allowed = sanitizeModulesForRole('finance_only', profile.modules);
     if (moduleId === 'objetivos') {
       return allowed.includes('projetos') || allowed.includes('objetivos');

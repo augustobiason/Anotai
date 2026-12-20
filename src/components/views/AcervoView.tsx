@@ -1,11 +1,10 @@
 import React from 'react';
-import { BookMarked, Compass } from 'lucide-react';
+import { Compass } from 'lucide-react';
 import { useAnotai } from '../../context/AnotaiContext';
-import { AreasView } from './AreasView';
 import { LibraryView } from './LibraryView';
 
 export function AcervoView() {
-  const { acervoTab, setAcervoTab, setSelectedAreaId } = useAnotai();
+  const { openProfile } = useAnotai();
 
   return (
     <div className="space-y-6">
@@ -15,51 +14,21 @@ export function AcervoView() {
             Acervo
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Biblioteca centralizada de registros, referências e decisões, junto com a estrutura contínua das Áreas da vida.
+            Biblioteca centralizada de registros, referências e decisões.
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => openProfile('areas')}
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 self-start rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)] sm:self-auto"
+        >
+          <Compass className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+          <span>Áreas da vida no Perfil</span>
+        </button>
       </header>
 
-      <div
-        role="tablist"
-        aria-label="Seções do Acervo"
-        className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--surface-subtle)] p-1 sm:inline-flex sm:items-center sm:gap-6 sm:rounded-none sm:bg-transparent sm:p-0 sm:border-b sm:border-[var(--border)]"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={acervoTab === 'biblioteca'}
-          onClick={() => {
-            setSelectedAreaId(null);
-            setAcervoTab('biblioteca');
-          }}
-          className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:rounded-none sm:border-b-2 sm:px-1 sm:py-2 sm:text-sm ${
-            acervoTab === 'biblioteca'
-              ? 'bg-[var(--surface)] text-[var(--accent)] font-semibold shadow-xs sm:bg-transparent sm:border-[var(--accent)] sm:shadow-none'
-              : 'text-[var(--muted)] hover:text-[var(--foreground)] sm:border-transparent'
-          }`}
-        >
-          <BookMarked className="h-4 w-4" strokeWidth={1.75} />
-          <span>Biblioteca</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={acervoTab === 'areas'}
-          onClick={() => setAcervoTab('areas')}
-          className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md px-3 py-2 text-center text-xs font-medium transition-colors sm:min-h-0 sm:rounded-none sm:border-b-2 sm:px-1 sm:py-2 sm:text-sm ${
-            acervoTab === 'areas'
-              ? 'bg-[var(--surface)] text-[var(--accent)] font-semibold shadow-xs sm:bg-transparent sm:border-[var(--accent)] sm:shadow-none'
-              : 'text-[var(--muted)] hover:text-[var(--foreground)] sm:border-transparent'
-          }`}
-        >
-          <Compass className="h-4 w-4" strokeWidth={1.75} />
-          <span>Áreas da vida</span>
-        </button>
-      </div>
-
-      {acervoTab === 'biblioteca' ? <LibraryView embedded /> : <AreasView embedded />}
+      <LibraryView embedded />
     </div>
   );
 }

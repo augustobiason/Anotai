@@ -447,6 +447,10 @@ interface AnotaiContextValue {
   clearSettingsFocusSection: () => void;
   openAiSettings: () => void;
   openSettingsTab: (tab: 'geral' | 'ia' | 'dados' | 'acesso') => void;
+  profileFocusSection: 'grupos' | 'areas' | null;
+  profileFocusGroupId: string | null;
+  clearProfileFocus: () => void;
+  openProfile: (section?: 'grupos' | 'areas', groupId?: string | null) => void;
   addRadarItems: (
     items: Array<Omit<RadarItem, 'id' | 'createdAt' | 'updatedAt'>>
   ) => Promise<RadarItem[]>;
@@ -702,6 +706,8 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const [settingsFocusSection, setSettingsFocusSection] = useState<
     'geral' | 'ia' | 'dados' | 'acesso' | null
   >(null);
+  const [profileFocusSection, setProfileFocusSection] = useState<'grupos' | 'areas' | null>(null);
+  const [profileFocusGroupId, setProfileFocusGroupId] = useState<string | null>(null);
   const {
     googleUser,
     googleRememberedEmail,
@@ -1126,7 +1132,18 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       }
       const normalized = normalizePathname(pathname);
       if (normalized === '/areas') {
-        setAcervoTab('areas');
+        const targetAreas = userProfile.role === 'admin' ? '/perfil?section=areas' : '/financeiro';
+        if (userProfile.role === 'admin') {
+          setProfileFocusSection('areas');
+          setActiveModuleState('perfil');
+        } else {
+          setActiveModuleState(resolveAuthorizedModule(userProfile, 'financeiro'));
+        }
+        const nextUrl = toAppPath(targetAreas);
+        if (window.location.pathname + window.location.search !== nextUrl) {
+          window.history.replaceState({}, '', nextUrl);
+        }
+        return;
       } else if (normalized === '/biblioteca') {
         setAcervoTab('biblioteca');
       } else if (normalized === '/radar') {
@@ -1638,8 +1655,11 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       let normalizedModule: ModuleId = module;
       if (module === 'objetivos') {
         normalizedModule = 'projetos';
-      } else if (module === 'areas' || module === 'biblioteca') {
-        setAcervoTab(module);
+      } else if (module === 'areas') {
+        setProfileFocusSection('areas');
+        normalizedModule = 'perfil';
+      } else if (module === 'biblioteca') {
+        setAcervoTab('biblioteca');
         normalizedModule = 'acervo';
       } else if (module === 'radar' || module === 'revisoes') {
         setReviewsRadarTab(module);
@@ -1654,7 +1674,7 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         window.history.pushState({}, '', nextPath);
         window.dispatchEvent(new PopStateEvent('popstate'));
       }
-      if (target !== 'acervo') setSelectedAreaId(null);
+      if (target !== 'perfil' && target !== 'acervo') setSelectedAreaId(null);
       if (target !== 'projetos') {
         setSelectedProjectId(null);
       }
@@ -1701,9 +1721,12 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         navigateToModule(getDefaultModuleForRole(userProfile.role, userProfile.modules));
         return;
       }
-      setAcervoTab('areas');
+      setProfileFocusSection('areas');
       setSelectedAreaId(areaId);
-      navigateToModule('acervo');
+      navigateToModule('perfil');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', toAppPath('/perfil?section=areas'));
+      }
       scrollToTop();
     },
     [userProfile, navigateToModule]
@@ -3292,6 +3315,37 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
   const openAiSettings = useCallback(() => {
     openSettingsTab('ia');
   }, [openSettingsTab]);
+
+  const clearProfileFocus = useCallback(() => {
+    setProfileFocusSection(null);
+    setProfileFocusGroupId(null);
+  }, []);
+
+  const openProfile = useCallback(
+    (section: 'grupos' | 'areas' = 'grupos', groupId: string | null = null) => {
+      setAssistantOpen(false);
+      setSearchOpen(false);
+      setOpenRecordId(null);
+      setCaptureOpen(false);
+      const safeSection =
+        section === 'areas' && userProfile?.role === 'finance_only' ? 'grupos' : section;
+      if (safeSection !== 'areas') {
+        setSelectedAreaId(null);
+      }
+      setProfileFocusSection(safeSection);
+      setProfileFocusGroupId(groupId || null);
+      navigateToModule('perfil');
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams({ section: safeSection });
+        if (groupId && safeSection === 'grupos') {
+          params.set('group', groupId);
+        }
+        window.history.replaceState({}, '', toAppPath(`/perfil?${params.toString()}`));
+      }
+      scrollToTop();
+    },
+    [userProfile?.role, navigateToModule]
+  );
 
   const addRadarItems = useCallback(
     async (
@@ -4927,6 +4981,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       clearSettingsFocusSection,
       openAiSettings,
       openSettingsTab,
+      profileFocusSection,
+      profileFocusGroupId,
+      clearProfileFocus,
+      openProfile,
       addRadarItems,
       updateRadarItemStatus,
       convertRadarItemToRecord,
@@ -5094,6 +5152,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
       clearSettingsFocusSection,
       openAiSettings,
       openSettingsTab,
+      profileFocusSection,
+      profileFocusGroupId,
+      clearProfileFocus,
+      openProfile,
       addRadarItems,
       updateRadarItemStatus,
       convertRadarItemToRecord,

@@ -150,6 +150,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   financeiro: 'Painel Financeiro',
   compras: 'Lista de Compras',
   alimentacao: 'Alimentação Planejada',
+  perfil: 'Perfil',
   configuracoes: 'Configurações',
 };
 
@@ -194,6 +195,7 @@ export function Layout({ children }: LayoutProps) {
     openProjectWorkspace,
     openAreaDetail,
     openSettingsTab,
+    openProfile,
     notify,
     toasts,
     dismissToast,
@@ -1027,11 +1029,12 @@ export function Layout({ children }: LayoutProps) {
               <SidebarUserFooter
                 displayName={user.displayName}
                 email={user.email}
+                photoURL={user.photoURL}
                 isTestMode={isTestMode}
                 syncChip={syncChip}
                 onSyncNow={!isTestMode ? () => void syncNow() : undefined}
                 onSignOut={() => void signOutSafely()}
-                onOpenSettings={() => setActiveModule('configuracoes')}
+                onOpenProfile={() => openProfile('grupos')}
               />
             </div>
           )}
@@ -1503,6 +1506,7 @@ export function Layout({ children }: LayoutProps) {
                 <SidebarUserFooter
                   displayName={user.displayName}
                   email={user.email}
+                  photoURL={user.photoURL}
                   isTestMode={isTestMode}
                   syncChip={syncChip}
                   onSyncNow={
@@ -1517,9 +1521,9 @@ export function Layout({ children }: LayoutProps) {
                     setMoreOpen(false);
                     void signOutSafely();
                   }}
-                  onOpenSettings={() => {
+                  onOpenProfile={() => {
                     setMoreOpen(false);
-                    setActiveModule('configuracoes');
+                    openProfile('grupos');
                   }}
                 />
               )}

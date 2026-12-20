@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowRightLeft,
@@ -15,6 +14,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { useAnotai } from '../../../../context/AnotaiContext';
 import { subscribeSharedSpaces } from '../../../../services/sharedSpacesService';
 import type { SharedSpace } from '../../../../types/sharedSpaces';
 import { useFinance } from '../../context/FinanceContext';
@@ -44,6 +44,7 @@ function spaceTypeLabel(type: SharedSpace['type']): string {
 }
 
 export const SplitwiseView: React.FC = () => {
+  const { openProfile } = useAnotai();
   const { user, isTestMode, addTransactions, showToast } = useFinance();
   const uid = user.uid;
   const displayName = user.displayName || (isTestMode ? 'Você (Sandbox)' : 'Você');
@@ -257,16 +258,17 @@ export const SplitwiseView: React.FC = () => {
           </h1>
           <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--muted)]">
             Adicione amigos ou crie grupos personalizados (como <strong>Viagem</strong>,{' '}
-            <strong>Churrasco</strong> ou <strong>Casa</strong>) em Configurações para dividir
-            despesas e simplificar acertos em tempo real.
+            <strong>Churrasco</strong> ou <strong>Casa</strong>) na sua Página de Perfil para
+            dividir despesas e simplificar acertos em tempo real.
           </p>
-          <Link
-            to="/configuracoes?tab=acesso"
+          <button
+            type="button"
+            onClick={() => openProfile('grupos')}
             className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[var(--accent)] px-5 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)]"
           >
             <Settings className="h-4 w-4" strokeWidth={1.75} />
             <span>Ir para Pessoas &amp; Grupos</span>
-          </Link>
+          </button>
         </div>
       </div>
     );
@@ -334,13 +336,14 @@ export const SplitwiseView: React.FC = () => {
             </button>
           );
         })}
-        <Link
-          to="/configuracoes?tab=acesso"
+        <button
+          type="button"
+          onClick={() => openProfile('grupos')}
           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-dashed border-[var(--border)] px-3 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
         >
           <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
           <span>Gerenciar</span>
-        </Link>
+        </button>
       </div>
 
       {/* Card de Saldo & Acerto de Contas (Simplificação de Dívidas) */}
@@ -351,9 +354,30 @@ export const SplitwiseView: React.FC = () => {
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
             <div>
-              <h2 className="font-display text-lg font-semibold text-[var(--foreground)]">
-                Saldo &amp; Acerto de Contas
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-lg font-semibold text-[var(--foreground)]">
+                  Saldo &amp; Acerto de Contas
+                </h2>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openProfile('grupos', activeSpace.type === 'group' ? activeSpace.id : null)
+                  }
+                  title={
+                    activeSpace.type === 'group'
+                      ? `Gerenciar grupo ${activeSpace.name}`
+                      : 'Gerenciar pessoas e grupos no Perfil'
+                  }
+                  aria-label={
+                    activeSpace.type === 'group'
+                      ? `Gerenciar grupo ${activeSpace.name}`
+                      : 'Gerenciar pessoas e grupos no Perfil'
+                  }
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
               <p className="text-xs text-[var(--muted)] tabular-nums">
                 {activeSpace.name} · {personalImpact.activeExpenseCount} despesa(s) e{' '}
                 {personalImpact.activeSettlementCount} acerto(s)

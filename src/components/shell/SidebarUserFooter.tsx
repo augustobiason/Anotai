@@ -1,5 +1,5 @@
-import React from 'react';
-import { Cloud, FlaskConical, LogOut, RefreshCw } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Cloud, FlaskConical, LogOut } from 'lucide-react';
 import {
   getSyncChipClass,
   renderSyncChipIcon,
@@ -9,42 +9,82 @@ import {
 export interface SidebarUserFooterProps {
   displayName: string;
   email?: string | null;
+  photoURL?: string | null;
   isTestMode: boolean;
   syncChip: SyncChipInfo;
   onSyncNow?: () => void;
   onSignOut: () => void;
   onOpenSettings?: () => void;
+  onOpenProfile?: () => void;
+}
+
+function getInitials(name: string): string {
+  const parts = (name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'AN';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export const SidebarUserFooter: React.FC<SidebarUserFooterProps> = ({
   displayName,
   email,
+  photoURL,
   isTestMode,
   syncChip,
   onSyncNow,
   onSignOut,
   onOpenSettings,
+  onOpenProfile,
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [photoURL]);
+
   const syncClass = getSyncChipClass(syncChip.state);
+  const handleProfileClick = onOpenProfile || onOpenSettings;
+  const initials = getInitials(displayName);
 
   const profileContent = (
-    <>
-      <p className="truncate text-xs font-semibold text-[var(--foreground)]">{displayName}</p>
-      <p className="truncate text-[11px] text-[var(--muted)]">
-        {isTestMode ? 'Sandbox local (sem nuvem)' : email || 'Conta conectada'}
-      </p>
-    </>
+    <div className="flex min-w-0 items-center gap-2.5">
+      {photoURL && !imgFailed ? (
+        <img
+          src={photoURL}
+          alt={displayName}
+          onError={() => setImgFailed(true)}
+          className="h-8 w-8 shrink-0 rounded-full border border-[var(--border)] object-cover"
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[11px] font-semibold text-[var(--accent)]"
+        >
+          {initials}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-xs font-semibold text-[var(--foreground)]">{displayName}</p>
+        <p className="truncate text-[11px] text-[var(--muted)]">
+          {isTestMode ? 'Sandbox local (sem nuvem)' : email || 'Conta conectada'}
+        </p>
+      </div>
+    </div>
   );
 
   return (
     <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs">
       <div className="flex items-center justify-between gap-2">
-        {onOpenSettings ? (
+        {handleProfileClick ? (
           <button
             type="button"
-            onClick={onOpenSettings}
-            title={email || displayName}
-            className="min-w-0 flex-1 text-left transition-opacity hover:opacity-85"
+            onClick={handleProfileClick}
+            title={`Abrir perfil de ${displayName}`}
+            aria-label={`Abrir perfil de ${displayName}`}
+            className="min-w-0 flex-1 rounded-lg p-0.5 text-left transition-colors hover:bg-[var(--surface-subtle)]"
           >
             {profileContent}
           </button>

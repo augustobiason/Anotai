@@ -210,6 +210,7 @@ export function SettingsView() {
     aiAutonomyLevel,
     setAiAutonomyLevel,
     openAiAssistant,
+    openProfile,
     settingsFocusSection,
     clearSettingsFocusSection,
     isGoogleConnected,
@@ -594,10 +595,52 @@ export function SettingsView() {
       <header>
         <h1 className="font-display text-3xl font-semibold tracking-tight">Configurações</h1>
         <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
-          Preferências globais do Anotaí, inteligência artificial, sincronização unificada, pessoas
-          e grupos compartilhados.
+          Preferências globais do Anotaí, inteligência artificial, sincronização unificada e
+          permissões de acesso.
         </p>
       </header>
+
+      {/* Atalho para a Página de Perfil (/perfil) */}
+      <button
+        type="button"
+        onClick={() => openProfile('grupos')}
+        className="group flex w-full items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--surface-subtle)]/60"
+      >
+        <div className="flex min-w-0 items-center gap-3.5">
+          {user?.photoURL ? (
+            <img
+              src={user.photoURL}
+              alt={user.displayName || 'Perfil'}
+              className="h-11 w-11 shrink-0 rounded-full border border-[var(--border)] object-cover"
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/25 bg-[var(--accent-soft)] text-sm font-semibold text-[var(--accent)]"
+            >
+              {(user?.displayName || 'AN')
+                .trim()
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((p) => p[0])
+                .join('')
+                .toUpperCase()}
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
+              {user?.displayName || (isTestMode ? 'Você (Sandbox)' : 'Minha conta')}
+            </p>
+            <p className="truncate text-xs text-[var(--muted)]">
+              Abrir Perfil: convite, casal, amigos, grupos e áreas da vida
+            </p>
+          </div>
+        </div>
+        <ArrowUpRight
+          className="h-4 w-4 shrink-0 text-[var(--muted)] transition-colors group-hover:text-[var(--accent)]"
+          strokeWidth={1.75}
+        />
+      </button>
 
       {/* 4 Abas Principais */}
       <nav
@@ -2282,6 +2325,21 @@ export function SettingsView() {
       {/* TAB 4: PESSOAS & GRUPOS */}
       {activeTab === 'acesso' && (
         <div className="space-y-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 px-4 py-3 text-xs">
+            <p className="text-[var(--foreground)]">
+              A gestão de casal, amigos, grupos e áreas da vida também está centralizada na sua{' '}
+              <strong>Página de Perfil</strong>.
+            </p>
+            <button
+              type="button"
+              onClick={() => openProfile('grupos')}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--accent-foreground)] transition-colors hover:bg-[var(--accent-hover)]"
+            >
+              <span>Ir para o Perfil</span>
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          </div>
+
           <PeopleAndGroupsSection
             uid={effectiveStorageUid || SANDBOX_TEST_UID}
             displayName={user?.displayName || (isTestMode ? 'Você (Sandbox)' : 'Você')}

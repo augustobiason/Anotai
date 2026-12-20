@@ -14,6 +14,7 @@ export type ModuleId =
   | 'financeiro'
   | 'compras'
   | 'alimentacao'
+  | 'perfil'
   | 'configuracoes';
 
 export type UserRole = 'admin' | 'finance_only';

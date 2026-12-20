@@ -37,6 +37,9 @@ interface PeopleAndGroupsSectionProps {
   partnerLink: PartnerLink | null;
   onPartnerChanged: () => Promise<void> | void;
   notify: (text: string, tone?: 'neutral' | 'ok' | 'alert') => void;
+  hideInviteCodeCard?: boolean;
+  initialEditGroupId?: string | null;
+  onInitialEditGroupConsumed?: () => void;
 }
 
 export function PeopleAndGroupsSection({
@@ -46,6 +49,9 @@ export function PeopleAndGroupsSection({
   partnerLink,
   onPartnerChanged,
   notify,
+  hideInviteCodeCard = false,
+  initialEditGroupId = null,
+  onInitialEditGroupConsumed,
 }: PeopleAndGroupsSectionProps) {
   const [spaces, setSpaces] = useState<SharedSpace[]>([]);
   const [legacyCoupleId, setLegacyCoupleId] = useState('');
@@ -147,6 +153,19 @@ export function PeopleAndGroupsSection({
         .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
     [spaces]
   );
+
+  // Auto-open group editor if requested via deep link (e.g., from Splitwise gear icon)
+  useEffect(() => {
+    if (!initialEditGroupId || groups.length === 0) return;
+    const match = groups.find((g) => g.id === initialEditGroupId);
+    if (!match) return;
+    setEditingGroup(match);
+    setGroupName(match.name);
+    setSelectedMemberUids(match.memberIds.filter((id) => id !== uid));
+    setGroupError('');
+    setGroupFormOpen(true);
+    onInitialEditGroupConsumed?.();
+  }, [initialEditGroupId, groups, uid, onInitialEditGroupConsumed]);
 
   const handleCopyInviteCode = async () => {
     try {
@@ -326,50 +345,52 @@ export function PeopleAndGroupsSection({
   return (
     <div className="space-y-8">
       {/* Seu código de convite */}
-      <section className="space-y-3">
-        <div className="flex items-start gap-2.5">
-          <Users className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-          <div>
-            <h2 className="font-display text-lg font-semibold">Pessoas &amp; Grupos</h2>
-            <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
-              Adicione amigos por e-mail ou código de convite, defina quem é o seu{' '}
-              <strong>Parceiro(a) (Casal)</strong> e organize grupos personalizados mantendo todo o
-              compartilhamento do casal intacto.
-            </p>
+      {!hideInviteCodeCard && (
+        <section className="space-y-3">
+          <div className="flex items-start gap-2.5">
+            <Users className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+            <div>
+              <h2 className="font-display text-lg font-semibold">Pessoas &amp; Grupos</h2>
+              <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
+                Adicione amigos por e-mail ou código de convite, defina quem é o seu{' '}
+                <strong>Parceiro(a) (Casal)</strong> e organize grupos personalizados mantendo todo o
+                compartilhamento do casal intacto.
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5">
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
-              Seu código de convite
-            </p>
-            <p className="font-mono-tabular mt-0.5 text-base font-semibold tracking-wider text-[var(--foreground)] tabular-nums">
-              {inviteCode}
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
+                Seu código de convite
+              </p>
+              <p className="font-mono-tabular mt-0.5 text-base font-semibold tracking-wider text-[var(--foreground)] tabular-nums">
+                {inviteCode}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyInviteCode()}
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
+            >
+              {copiedCode ? (
+                <>
+                  <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
+                  <span>Copiado</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" strokeWidth={1.75} />
+                  <span>Copiar código</span>
+                </>
+              )}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleCopyInviteCode()}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
-          >
-            {copiedCode ? (
-              <>
-                <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
-                <span>Copiado</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-4 w-4" strokeWidth={1.75} />
-                <span>Copiar código</span>
-              </>
-            )}
-          </button>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Parceiro(a) (Casal) — retrocompatível com coupleId */}
-      <section className="space-y-3 border-t border-[var(--border)] pt-6">
+      <section className={`space-y-3 ${hideInviteCodeCard ? '' : 'border-t border-[var(--border)] pt-6'}`}>
         <div className="flex items-start gap-2.5">
           <Heart className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
           <div>

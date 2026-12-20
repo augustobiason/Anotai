@@ -47,6 +47,9 @@ const IntegrationsView = lazy(() =>
 const ReviewsRadarView = lazy(() =>
   import('./components/views/ReviewsRadarView').then((m) => ({ default: m.ReviewsRadarView }))
 );
+const ProfileView = lazy(() =>
+  import('./components/views/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
 const SettingsView = lazy(() =>
   import('./components/views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
@@ -243,6 +246,8 @@ function AnotaiShell() {
         return <RoutineView />;
       case 'integracoes':
         return <IntegrationsView />;
+      case 'perfil':
+        return <ProfileView />;
       case 'configuracoes':
         return <SettingsView />;
       case 'radar':

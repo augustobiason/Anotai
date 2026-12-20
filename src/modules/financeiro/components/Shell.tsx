@@ -87,8 +87,8 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
     dismissToast,
   } = useFinance();
 
-  const { userProfile } = useAuth();
-  const { openAiAssistant, setActiveModule, openQuickCapture } = useHostAnotai();
+  const { user: authUser, userProfile } = useAuth();
+  const { openAiAssistant, setActiveModule, openQuickCapture, openProfile } = useHostAnotai();
   const allowedPartnerModules = getAllowedPartnerModules(userProfile).filter(
     (mod) => mod === 'financeiro' || mod === 'compras' || mod === 'alimentacao'
   );
@@ -330,11 +330,12 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
             <SidebarUserFooter
               displayName={user.displayName}
               email={user.email}
+              photoURL={authUser?.photoURL}
               isTestMode={isTestMode}
               syncChip={syncChip}
               onSyncNow={!isTestMode ? () => void syncNow() : undefined}
               onSignOut={() => void signOut()}
-              onOpenSettings={() => navigate('/financeiro/configuracoes')}
+              onOpenProfile={() => openProfile('grupos')}
             />
           </div>
         </div>
@@ -701,6 +702,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               <SidebarUserFooter
                 displayName={user.displayName}
                 email={user.email}
+                photoURL={authUser?.photoURL}
                 isTestMode={isTestMode}
                 syncChip={syncChip}
                 onSyncNow={
@@ -715,9 +717,9 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
                   setMobileMenuOpen(false);
                   void signOut();
                 }}
-                onOpenSettings={() => {
+                onOpenProfile={() => {
                   setMobileMenuOpen(false);
-                  navigate('/financeiro/configuracoes');
+                  openProfile('grupos');
                 }}
               />
             </div>
