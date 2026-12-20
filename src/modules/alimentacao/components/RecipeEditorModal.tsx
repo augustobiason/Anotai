@@ -2,10 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { ClipboardPaste, Loader2, Sparkles, X } from 'lucide-react';
 import { MissingGeminiKeyNotice } from '../../../components/MissingGeminiKeyNotice';
 import { SheetDragHandle } from '../../../components/SheetDragHandle';
+import {
+  SharedScopeSelector,
+  type SharedScopeSelection,
+} from '../../../components/SharedScopeSelector';
 import { useAuth } from '../../../context/AuthContext';
 import { useGeminiKeyStatus } from '../../../hooks/useGeminiKeyStatus';
 import { useSwipeToDismiss } from '../../../hooks/useSwipeToDismiss';
 import { isGeminiKeyConfigError, requestAiParseRecipe } from '../../../services/aiClient';
+import { SANDBOX_TEST_UID } from '../../../utils/rbac';
 import type { SaveRecipeInput } from '../hooks/useMealPlanner';
 import { RECIPE_CATEGORIES, type MealRecipe } from '../types/mealPlan';
 import { formatIngredientDisplay, parseIngredientsMultiline } from '../utils/mealHelpers';
@@ -27,7 +32,8 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
   onSave,
   onOpenAiSettings,
 }) => {
-  const { user } = useAuth();
+  const { user, isTestMode } = useAuth();
+  const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const keyStatus = useGeminiKeyStatus(user?.uid);
   const hasByokKey =
     keyStatus.source === 'device' || (keyStatus.source === 'env' && Boolean(keyStatus.maskedKey));
@@ -38,6 +44,12 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
   const [ingredientsText, setIngredientsText] = useState('');
   const [stepsText, setStepsText] = useState('');
   const [notes, setNotes] = useState('');
+  const [sharedScope, setSharedScope] = useState<SharedScopeSelection>({
+    scope: 'private',
+    spaceId: null,
+    spaceName: null,
+    spaceType: null,
+  });
 
   const [showAiPaste, setShowAiPaste] = useState(false);
   const [rawPasteText, setRawPasteText] = useState('');
@@ -61,6 +73,18 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
       );
       setStepsText(editingRecipe.steps.join('\n'));
       setNotes(editingRecipe.notes || '');
+      setSharedScope({
+        scope:
+          editingRecipe.sharedScope || (editingRecipe.coupleId ? 'couple' : 'private'),
+        spaceId: editingRecipe.sharedSpaceId ?? null,
+        spaceName: editingRecipe.sharedSpaceName ?? null,
+        spaceType:
+          editingRecipe.sharedScope === 'couple'
+            ? 'couple'
+            : editingRecipe.sharedSpaceId
+              ? 'group'
+              : null,
+      });
       setShowAiPaste(false);
     } else {
       setTitle('');
@@ -70,6 +94,12 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
       setIngredientsText('');
       setStepsText('');
       setNotes('');
+      setSharedScope({
+        scope: 'private',
+        spaceId: null,
+        spaceName: null,
+        spaceType: null,
+      });
       setShowAiPaste(initialOpenAiPaste);
     }
     setRawPasteText('');
@@ -140,6 +170,9 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
         ingredients,
         steps,
         notes: notes.trim(),
+        sharedScope: sharedScope.scope,
+        sharedSpaceId: sharedScope.spaceId,
+        sharedSpaceName: sharedScope.spaceName,
       });
       onClose();
     } catch (err) {
@@ -377,6 +410,16 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
                 placeholder="Substituições, dicas de conservação ou acompanhamentos..."
                 maxLength={2000}
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none sm:text-sm"
+              />
+            </div>
+
+            <div className="border-t border-[var(--border)] pt-3">
+              <SharedScopeSelector
+                id="recipe-shared-scope"
+                uid={currentUid}
+                isTestMode={isTestMode}
+                value={sharedScope}
+                onChange={setSharedScope}
               />
             </div>
           </div>

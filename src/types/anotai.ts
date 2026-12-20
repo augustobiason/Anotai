@@ -242,6 +242,10 @@ export interface Project {
   isFeatured: boolean;
   isFavorite?: boolean;
   requiresEpistemicTag: boolean;
+  sharedScope?: 'private' | 'couple' | 'space';
+  sharedSpaceId?: string | null;
+  sharedSpaceName?: string | null;
+  sharedSpaceType?: 'couple' | 'friend' | 'group' | null;
   deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;
@@ -276,6 +280,10 @@ export interface Habit {
   archived: boolean;
   isFavorite?: boolean;
   order?: number | null;
+  sharedScope?: 'private' | 'couple' | 'space';
+  sharedSpaceId?: string | null;
+  sharedSpaceName?: string | null;
+  sharedSpaceType?: 'couple' | 'friend' | 'group' | null;
   deletedAt?: number | null;
   createdAt: string;
   updatedAt: string;

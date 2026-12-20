@@ -338,6 +338,10 @@ export interface CreateProjectInput {
   isFeatured?: boolean;
   isFavorite?: boolean;
   requiresEpistemicTag?: boolean;
+  sharedScope?: Project['sharedScope'];
+  sharedSpaceId?: string | null;
+  sharedSpaceName?: string | null;
+  sharedSpaceType?: Project['sharedSpaceType'];
 }
 
 export interface CreateMilestoneInput {
@@ -358,6 +362,10 @@ export interface CreateHabitInput {
   preferredPeriod: Habit['preferredPeriod'];
   order?: number | null;
   isFavorite?: boolean;
+  sharedScope?: Habit['sharedScope'];
+  sharedSpaceId?: string | null;
+  sharedSpaceName?: string | null;
+  sharedSpaceType?: Habit['sharedSpaceType'];
 }
 
 export interface QuickCaptureDefaults {
@@ -2366,6 +2374,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         isFeatured: starred,
         isFavorite: starred,
         requiresEpistemicTag: Boolean(input.requiresEpistemicTag),
+        ...(input.sharedScope !== undefined ? { sharedScope: input.sharedScope } : {}),
+        ...(input.sharedSpaceId !== undefined ? { sharedSpaceId: input.sharedSpaceId } : {}),
+        ...(input.sharedSpaceName !== undefined ? { sharedSpaceName: input.sharedSpaceName } : {}),
+        ...(input.sharedSpaceType !== undefined ? { sharedSpaceType: input.sharedSpaceType } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -2744,6 +2756,10 @@ export function AnotaiProvider({ children }: { children: React.ReactNode }) {
         archived: false,
         order: input.order ?? maxOrder + 1,
         isFavorite: Boolean(input.isFavorite),
+        ...(input.sharedScope !== undefined ? { sharedScope: input.sharedScope } : {}),
+        ...(input.sharedSpaceId !== undefined ? { sharedSpaceId: input.sharedSpaceId } : {}),
+        ...(input.sharedSpaceName !== undefined ? { sharedSpaceName: input.sharedSpaceName } : {}),
+        ...(input.sharedSpaceType !== undefined ? { sharedSpaceType: input.sharedSpaceType } : {}),
         createdAt: now,
         updatedAt: now,
       };

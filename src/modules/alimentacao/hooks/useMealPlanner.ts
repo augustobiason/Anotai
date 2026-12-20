@@ -18,6 +18,10 @@ import {
   upsertMealPlanCloud,
   upsertRecipeCloud,
 } from '../services/mealSync';
+import {
+  upsertSpaceMealPlan,
+  upsertSpaceRecipe,
+} from '../../../services/spaceModulesSync';
 import { MealIdbStore } from '../storage/mealIdbStore';
 import type {
   MealPendingOp,
@@ -47,6 +51,9 @@ export interface SaveRecipeInput {
   ingredients: MealRecipeIngredient[];
   steps: string[];
   notes: string;
+  sharedScope?: 'private' | 'couple' | 'space';
+  sharedSpaceId?: string | null;
+  sharedSpaceName?: string | null;
 }
 
 export interface AddMealSlotInput {
@@ -455,6 +462,13 @@ export function useMealPlanner(onToast?: (message: string) => void) {
         ingredients: input.ingredients.slice(0, 80),
         steps: input.steps.map((s) => cleanMealText(s, 600)).filter(Boolean).slice(0, 60),
         notes: String(input.notes || '').trim().slice(0, 2000),
+        sharedScope: input.sharedScope ?? existing?.sharedScope ?? (cid ? 'couple' : 'private'),
+        sharedSpaceId:
+          input.sharedSpaceId !== undefined ? input.sharedSpaceId : existing?.sharedSpaceId ?? null,
+        sharedSpaceName:
+          input.sharedSpaceName !== undefined
+            ? input.sharedSpaceName
+            : existing?.sharedSpaceName ?? null,
         clientCreatedAt: existing?.clientCreatedAt || nowIso,
         clientUpdatedAt: nowIso,
       };
@@ -487,6 +501,29 @@ export function useMealPlanner(onToast?: (message: string) => void) {
           coupleId: cid,
           queuedAt: nowIso,
         });
+      }
+
+      if (recipe.sharedSpaceId && recipe.sharedScope !== 'private' && uid) {
+        try {
+          await upsertSpaceRecipe({
+            spaceId: recipe.sharedSpaceId,
+            uid,
+            displayName,
+            isTestMode,
+            recipe: {
+              id: recipe.id,
+              title: recipe.title,
+              category: recipe.category,
+              prepTime: recipe.prepTime,
+              servings: recipe.servings,
+              ingredients: recipe.ingredients,
+              steps: recipe.steps,
+              notes: recipe.notes,
+            },
+          });
+        } catch {
+          notify('Receita salva localmente; não foi possível sincronizar com o grupo agora.');
+        }
       }
 
       notify(existing ? 'Receita atualizada.' : 'Receita salva no caderno.');
@@ -759,6 +796,47 @@ export function useMealPlanner(onToast?: (message: string) => void) {
     [displayName, isTestMode, notify, refreshShoppingContext, uid]
   );
 
+  const shareMealPlanWithSpace = useCallback(
+    async (
+      weekKey: string,
+      selection: {
+        scope: 'private' | 'couple' | 'space';
+        spaceId: string | null;
+        spaceName: string | null;
+      }
+    ) => {
+      const base = getOrInitPlan(weekKey);
+      const nowIso = new Date().toISOString();
+      const updated: WeeklyMealPlan = {
+        ...base,
+        sharedScope: selection.scope,
+        sharedSpaceId: selection.spaceId,
+        sharedSpaceName: selection.spaceName,
+        clientUpdatedAt: nowIso,
+      };
+      await persistPlan(updated);
+      if (selection.scope !== 'private' && selection.spaceId && uid) {
+        try {
+          await upsertSpaceMealPlan({
+            spaceId: selection.spaceId,
+            weekKey: updated.weekKey,
+            uid,
+            isTestMode,
+            days: updated.days,
+          });
+          notify(`Cardápio da semana compartilhado com ${selection.spaceName || 'o espaço'}.`);
+        } catch {
+          notify('Cardápio salvo localmente; erro ao sincronizar com o grupo.');
+        }
+      } else if (selection.scope === 'private') {
+        notify('Cardápio definido como privado.');
+      } else if (selection.scope === 'couple') {
+        notify('Cardápio compartilhado com o casal.');
+      }
+    },
+    [getOrInitPlan, isTestMode, notify, persistPlan, uid]
+  );
+
   return {
     ready,
     uid,
@@ -778,6 +856,7 @@ export function useMealPlanner(onToast?: (message: string) => void) {
     duplicateMealSlot,
     removeMealSlot,
     copyPreviousWeek,
+    shareMealPlanWithSpace,
     exportIngredientsToShoppingList,
   };
 }

@@ -513,6 +513,22 @@
       },
       "required": ["id", "spaceId", "kind", "title", "amount", "date", "category", "note", "recurrence", "splitMode", "payers", "participants", "createdBy", "deletedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
+    "SpaceSharedDoc": {
+      "title": "SpaceSharedDoc",
+      "description": "Generic collaborative document under shared_spaces/{spaceId} (shopping list, category, item, project, recipe, meal plan, habit, or habit log) with soft delete.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deletedAt": { "type": "number", "description": "Optional soft-delete epoch ms or null." },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "spaceId", "createdBy", "deletedAt", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
     "SpaceInvite": {
       "title": "SpaceInvite",
       "description": "Exact-match invite code index mapping ANT-* codes to a user's UID and displayName (no listing).",
@@ -974,6 +990,38 @@
     "/shared_spaces/{spaceId}/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/SpaceExpense" },
       "description": "Splitwise-mode shared expenses and settlements with soft delete (deletedAt), restricted to parent space memberIds."
+    },
+    "/shared_spaces/{spaceId}/shopping_lists/{listId}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Group/friend-shared shopping lists synchronized in real time with soft delete."
+    },
+    "/shared_spaces/{spaceId}/shopping_lists/{listId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Items inside a group/friend shopping list tracking addedBy and checkedBy attribution."
+    },
+    "/shared_spaces/{spaceId}/shopping_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Group/friend-shared shopping categories synchronized in real time."
+    },
+    "/shared_spaces/{spaceId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Collaborative projects shared with friends or groups with soft delete."
+    },
+    "/shared_spaces/{spaceId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Shared recipes accessible to members of a friend or group space."
+    },
+    "/shared_spaces/{spaceId}/meal_plans/{weekKey}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Shared weekly meal plans synchronized with friends or groups."
+    },
+    "/shared_spaces/{spaceId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Shared habits tracked jointly by space members."
+    },
+    "/shared_spaces/{spaceId}/habits/{habitId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/SpaceSharedDoc" },
+      "description": "Per-member daily completion logs for a shared habit (logId = YYYY-MM-DD_uid)."
     },
     "/space_invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/SpaceInvite" },

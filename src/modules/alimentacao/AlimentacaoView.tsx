@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { SharedScopeSelector } from '../../components/SharedScopeSelector';
 import { useAnotai } from '../../context/AnotaiContext';
 import type { ShoppingCategory } from '../financeiro/types/shopping';
 import { MealSlotModal } from './components/MealSlotModal';
@@ -60,6 +61,7 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
   const { openAiSettings } = useAnotai();
   const {
     ready,
+    uid,
     isLinkedCouple,
     isTestMode,
     recipes,
@@ -74,6 +76,7 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
     duplicateMealSlot,
     removeMealSlot,
     copyPreviousWeek,
+    shareMealPlanWithSpace,
     exportIngredientsToShoppingList,
   } = useMealPlanner(onToast);
 
@@ -362,6 +365,35 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-[180px] flex-1 sm:flex-initial">
+                  <SharedScopeSelector
+                    id="meal-plan-shared-scope"
+                    uid={uid}
+                    isTestMode={isTestMode}
+                    compact
+                    label=""
+                    value={{
+                      scope:
+                        activePlan?.sharedScope ||
+                        (activePlan?.coupleId ? 'couple' : 'private'),
+                      spaceId: activePlan?.sharedSpaceId ?? null,
+                      spaceName: activePlan?.sharedSpaceName ?? null,
+                      spaceType:
+                        activePlan?.sharedScope === 'couple'
+                          ? 'couple'
+                          : activePlan?.sharedSpaceId
+                            ? 'group'
+                            : null,
+                    }}
+                    onChange={(next) =>
+                      void shareMealPlanWithSpace(selectedWeekKey, {
+                        scope: next.scope,
+                        spaceId: next.spaceId,
+                        spaceName: next.spaceName,
+                      })
+                    }
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => void copyPreviousWeek(selectedWeekKey)}
@@ -642,9 +674,19 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
                 >
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
-                        {recipe.category}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                          {recipe.category}
+                        </span>
+                        {(recipe.sharedSpaceName || recipe.sharedScope === 'couple') && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                            <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                            <span>
+                              {recipe.sharedSpaceName || 'Casal'}
+                            </span>
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-2 text-[11px] text-[var(--muted)]">
                         {recipe.prepTime && (
                           <span className="inline-flex items-center gap-1">

@@ -24,6 +24,7 @@ import {
   buildSmartSuggestions,
   groupPendingItemsByCategory,
 } from '../../utils/shoppingHelpers';
+import { SpaceShoppingPanel } from '../SpaceShoppingPanel';
 
 const COUPLE_NOTICE_DISMISSED_KEY = 'anotai_shopping_couple_notice_dismissed';
 
@@ -1211,6 +1212,14 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
           )}
         </section>
       )}
+
+      {/* Group & Friend Shared Shopping Lists */}
+      <SpaceShoppingPanel
+        uid={currentUid}
+        displayName={user?.displayName || user?.email?.split('@')[0] || 'Você'}
+        isTestMode={isTestMode}
+        onToast={onToast}
+      />
 
       {/* Dismissible Floating Couple Sync Notice */}
       {!isTestMode && !coupleNoticeDismissed && (

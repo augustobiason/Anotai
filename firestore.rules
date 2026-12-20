@@ -904,6 +904,122 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSpaceEnvelope(data, spaceId, docId) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'createdBy', 'deletedAt',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && isValidId(data.id)
+        && data.spaceId == spaceId
+        && isValidId(data.spaceId)
+        && isValidId(data.createdBy)
+        && isOptNumber(data.deletedAt, 0, 9999999999999)
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpaceNamedItem(data, spaceId, docId) {
+      return isValidSpaceEnvelope(data, spaceId, docId)
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'name', 'title', 'sortOrder', 'archived',
+          'listId', 'categoryId', 'categoryName', 'checked',
+          'addedByUid', 'addedByName', 'checkedByUid', 'checkedByName', 'checkedAt',
+          'createdBy', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && (!('name' in data) || (data.name is string && data.name.size() <= 160))
+        && (!('title' in data) || (data.title is string && data.title.size() <= 160))
+        && (!('sortOrder' in data) || isOptNumber(data.sortOrder, 0, 100000))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('listId' in data) || isValidId(data.listId))
+        && (!('categoryId' in data) || isValidId(data.categoryId))
+        && (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 80))
+        && (!('checked' in data) || data.checked is bool)
+        && (!('addedByUid' in data) || isValidId(data.addedByUid))
+        && (!('addedByName' in data) || (data.addedByName is string && data.addedByName.size() <= 120))
+        && (!('checkedByUid' in data) || isOptString(data.checkedByUid, 128))
+        && (!('checkedByName' in data) || isOptString(data.checkedByName, 120))
+        && (!('checkedAt' in data) || isOptString(data.checkedAt, 40));
+    }
+
+    function isValidSpaceProject(data, spaceId, projectId) {
+      return isValidSpaceEnvelope(data, spaceId, projectId)
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'name', 'purpose', 'status', 'nextAction', 'targetDate',
+          'fronts', 'notes', 'tasks', 'createdByName',
+          'createdBy', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && (!('purpose' in data) || (data.purpose is string && data.purpose.size() <= 2000))
+        && (!('status' in data) || (data.status is string && data.status.size() <= 40))
+        && (!('nextAction' in data) || (data.nextAction is string && data.nextAction.size() <= 500))
+        && (!('targetDate' in data) || isOptString(data.targetDate, 20))
+        && (!('fronts' in data) || isStringList(data.fronts, 30))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 10000))
+        && (!('tasks' in data) || isMapList(data.tasks, 100))
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120));
+    }
+
+    function isValidSpaceRecipe(data, spaceId, recipeId) {
+      return isValidSpaceEnvelope(data, spaceId, recipeId)
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'title', 'category', 'prepTime', 'servings',
+          'ingredients', 'steps', 'notes', 'createdByName',
+          'createdBy', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('category' in data) || (data.category is string && data.category.size() <= 80))
+        && (!('prepTime' in data) || (data.prepTime is string && data.prepTime.size() <= 60))
+        && (!('servings' in data) || (data.servings is string && data.servings.size() <= 60))
+        && (!('ingredients' in data) || isMapList(data.ingredients, 100))
+        && (!('steps' in data) || isStringList(data.steps, 100))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120));
+    }
+
+    function isValidSpaceMealPlan(data, spaceId, weekKey) {
+      return isValidSpaceEnvelope(data, spaceId, weekKey)
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'weekKey', 'days',
+          'createdBy', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.weekKey == weekKey
+        && data.days is map && data.days.keys().size() <= 14;
+    }
+
+    function isValidSpaceHabit(data, spaceId, habitId) {
+      return isValidSpaceEnvelope(data, spaceId, habitId)
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'name', 'description', 'cadence', 'targetPerWeek',
+          'daysOfWeek', 'preferredPeriod', 'paused', 'archived', 'createdByName',
+          'createdBy', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && (!('cadence' in data) || (data.cadence is string && data.cadence.size() <= 40))
+        && (!('targetPerWeek' in data) || isOptNumber(data.targetPerWeek, 1, 7))
+        && (!('daysOfWeek' in data) || (data.daysOfWeek is list && data.daysOfWeek.size() <= 7))
+        && (!('preferredPeriod' in data) || data.preferredPeriod in ['manha', 'tarde', 'noite', 'qualquer'])
+        && (!('paused' in data) || data.paused is bool)
+        && (!('archived' in data) || data.archived is bool)
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120));
+    }
+
+    function isValidSpaceHabitLog(data, spaceId, habitId, logId) {
+      return isValidSpaceEnvelope(data, spaceId, logId)
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'habitId', 'date', 'uid', 'displayName', 'completed',
+          'createdBy', 'deletedAt', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.habitId == habitId
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.completed is bool;
+    }
+
     function isValidFinanceLedgerTx(data, userId) {
       return data.keys().hasAll([
           'clientId', 'ownerId', 'date', 'bank', 'desc', 'cat',
@@ -2384,6 +2500,188 @@ service cloud.firestore {
             'deletedAt', 'clientUpdatedAt', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(spaceId) && isValidId(expenseId) && isSpaceMember(spaceId);
+      }
+
+      // Group/Friend-shared Shopping Lists & Items
+      match /shopping_lists/{listId} {
+        allow get: if isValidId(spaceId) && isValidId(listId) && isSpaceMember(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerified() && isValidId(spaceId) && isValidId(listId) && isSpaceMember(spaceId)
+          && isValidSpaceNamedItem(incoming(), spaceId, listId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(spaceId) && isValidId(listId) && isSpaceMember(spaceId)
+          && isValidSpaceNamedItem(incoming(), spaceId, listId)
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'sortOrder', 'archived', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(spaceId) && isValidId(listId) && isSpaceMember(spaceId);
+
+        match /items/{itemId} {
+          allow get: if isValidId(spaceId) && isValidId(listId) && isValidId(itemId) && isSpaceMember(spaceId);
+          allow list: if isValidId(spaceId) && isValidId(listId) && isSpaceMember(spaceId);
+          allow create: if isVerified() && isValidId(spaceId) && isValidId(listId) && isValidId(itemId) && isSpaceMember(spaceId)
+            && isValidSpaceNamedItem(incoming(), spaceId, itemId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isVerified() && isValidId(spaceId) && isValidId(listId) && isValidId(itemId) && isSpaceMember(spaceId)
+            && isValidSpaceNamedItem(incoming(), spaceId, itemId)
+            && incoming().id == existing().id
+            && incoming().spaceId == existing().spaceId
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'categoryId', 'categoryName', 'checked',
+              'checkedByUid', 'checkedByName', 'checkedAt', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+            ]);
+          allow delete: if isVerified() && isValidId(spaceId) && isValidId(listId) && isValidId(itemId) && isSpaceMember(spaceId);
+        }
+      }
+
+      // Group/Friend-shared Shopping Categories
+      match /shopping_categories/{categoryId} {
+        allow get: if isValidId(spaceId) && isValidId(categoryId) && isSpaceMember(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerified() && isValidId(spaceId) && isValidId(categoryId) && isSpaceMember(spaceId)
+          && isValidSpaceNamedItem(incoming(), spaceId, categoryId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(spaceId) && isValidId(categoryId) && isSpaceMember(spaceId)
+          && isValidSpaceNamedItem(incoming(), spaceId, categoryId)
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'sortOrder', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(spaceId) && isValidId(categoryId) && isSpaceMember(spaceId);
+      }
+
+      // Collaborative Projects shared with friends/groups
+      match /projects/{projectId} {
+        allow get: if isValidId(spaceId) && isValidId(projectId) && isSpaceMember(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerified() && isValidId(spaceId) && isValidId(projectId) && isSpaceMember(spaceId)
+          && isValidSpaceProject(incoming(), spaceId, projectId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(spaceId) && isValidId(projectId) && isSpaceMember(spaceId)
+          && isValidSpaceProject(incoming(), spaceId, projectId)
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'purpose', 'status', 'nextAction', 'targetDate',
+            'fronts', 'notes', 'tasks', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(spaceId) && isValidId(projectId) && isSpaceMember(spaceId);
+      }
+
+      // Group/Friend-shared Recipes
+      match /recipes/{recipeId} {
+        allow get: if isValidId(spaceId) && isValidId(recipeId) && isSpaceMember(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerified() && isValidId(spaceId) && isValidId(recipeId) && isSpaceMember(spaceId)
+          && isValidSpaceRecipe(incoming(), spaceId, recipeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(spaceId) && isValidId(recipeId) && isSpaceMember(spaceId)
+          && isValidSpaceRecipe(incoming(), spaceId, recipeId)
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'prepTime', 'servings',
+            'ingredients', 'steps', 'notes', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(spaceId) && isValidId(recipeId) && isSpaceMember(spaceId);
+      }
+
+      // Group/Friend-shared Weekly Meal Plans
+      match /meal_plans/{weekKey} {
+        allow get: if isValidId(spaceId) && isValidId(weekKey) && isSpaceMember(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerified() && isValidId(spaceId) && isValidId(weekKey) && isSpaceMember(spaceId)
+          && isValidSpaceMealPlan(incoming(), spaceId, weekKey)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(spaceId) && isValidId(weekKey) && isSpaceMember(spaceId)
+          && isValidSpaceMealPlan(incoming(), spaceId, weekKey)
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().weekKey == existing().weekKey
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'days', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(spaceId) && isValidId(weekKey) && isSpaceMember(spaceId);
+      }
+
+      // Shared Habits & per-member daily completion logs
+      match /habits/{habitId} {
+        allow get: if isValidId(spaceId) && isValidId(habitId) && isSpaceMember(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceMember(spaceId);
+        allow create: if isVerified() && isValidId(spaceId) && isValidId(habitId) && isSpaceMember(spaceId)
+          && isValidSpaceHabit(incoming(), spaceId, habitId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified() && isValidId(spaceId) && isValidId(habitId) && isSpaceMember(spaceId)
+          && isValidSpaceHabit(incoming(), spaceId, habitId)
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'cadence', 'targetPerWeek', 'daysOfWeek',
+            'preferredPeriod', 'paused', 'archived', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(spaceId) && isValidId(habitId) && isSpaceMember(spaceId);
+
+        match /logs/{logId} {
+          allow get: if isValidId(spaceId) && isValidId(habitId) && isValidId(logId) && isSpaceMember(spaceId);
+          allow list: if isValidId(spaceId) && isValidId(habitId) && isSpaceMember(spaceId);
+          allow create: if isVerified() && isValidId(spaceId) && isValidId(habitId) && isValidId(logId) && isSpaceMember(spaceId)
+            && isValidSpaceHabitLog(incoming(), spaceId, habitId, logId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().uid == request.auth.uid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isVerified() && isValidId(spaceId) && isValidId(habitId) && isValidId(logId) && isSpaceMember(spaceId)
+            && isValidSpaceHabitLog(incoming(), spaceId, habitId, logId)
+            && incoming().id == existing().id
+            && incoming().spaceId == existing().spaceId
+            && incoming().habitId == existing().habitId
+            && incoming().uid == request.auth.uid
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'completed', 'displayName', 'deletedAt', 'clientUpdatedAt', 'updatedAt'
+            ]);
+          allow delete: if isVerified() && isValidId(spaceId) && isValidId(habitId) && isValidId(logId) && isSpaceMember(spaceId);
+        }
       }
     }
   }

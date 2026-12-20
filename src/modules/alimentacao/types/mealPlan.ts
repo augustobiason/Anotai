@@ -46,6 +46,9 @@ export interface MealRecipe {
   ingredients: MealRecipeIngredient[];
   steps: string[];
   notes: string;
+  sharedScope?: 'private' | 'couple' | 'space';
+  sharedSpaceId?: string | null;
+  sharedSpaceName?: string | null;
   clientCreatedAt: string;
   clientUpdatedAt: string;
 }
@@ -66,6 +69,9 @@ export interface WeeklyMealPlan {
   ownerUid: string;
   coupleId: string;
   days: Record<string, MealSlotEntry[]>;
+  sharedScope?: 'private' | 'couple' | 'space';
+  sharedSpaceId?: string | null;
+  sharedSpaceName?: string | null;
   clientCreatedAt: string;
   clientUpdatedAt: string;
 }

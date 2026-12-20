@@ -17,14 +17,22 @@ import {
   RotateCcw,
   Star,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { CitedInSection } from '../CitedInSection';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { MentionAutocompleteField } from '../MentionAutocompleteField';
+import {
+  SharedScopeSelector,
+  type SharedScopeSelection,
+} from '../SharedScopeSelector';
 import { TemporalProximityBadge } from '../TemporalProximityBadge';
 import { scrollToTop } from '../../utils/scrollReset';
 import { useAnotai } from '../../context/AnotaiContext';
+import { useAuth } from '../../context/AuthContext';
+import { upsertSpaceProject } from '../../services/spaceModulesSync';
+import { SANDBOX_TEST_UID } from '../../utils/rbac';
 import type {
   KnowledgeRecord,
   ObjectiveHorizon,
@@ -54,6 +62,9 @@ import { computeBacklinksForProject, extractMentionedRecordIds } from '../../uti
 import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 
 export function ProjectsView() {
+  const { user, isTestMode } = useAuth();
+  const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
+  const currentDisplayName = user?.displayName || user?.email?.split('@')[0] || 'Você';
   const {
     projects,
     areas,
@@ -106,6 +117,12 @@ export function ProjectsView() {
   const [frontsText, setFrontsText] = useState('');
   const [requiresEpistemicTag, setRequiresEpistemicTag] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
+  const [sharedScope, setSharedScope] = useState<SharedScopeSelection>({
+    scope: 'private',
+    spaceId: null,
+    spaceName: null,
+    spaceType: null,
+  });
   const [error, setError] = useState('');
 
   const areaById = useMemo(() => new Map(areas.map((a) => [a.id, a.name])), [areas]);
@@ -185,6 +202,7 @@ export function ProjectsView() {
     setFrontsText('');
     setRequiresEpistemicTag(false);
     setIsFavorite(false);
+    setSharedScope({ scope: 'private', spaceId: null, spaceName: null, spaceType: null });
     setError('');
     setFormOpen(true);
   };
@@ -204,6 +222,12 @@ export function ProjectsView() {
     setFrontsText(proj.fronts.join(', '));
     setRequiresEpistemicTag(proj.requiresEpistemicTag);
     setIsFavorite(Boolean(proj.isFavorite || proj.isFeatured));
+    setSharedScope({
+      scope: proj.sharedScope || 'private',
+      spaceId: proj.sharedSpaceId ?? null,
+      spaceName: proj.sharedSpaceName ?? null,
+      spaceType: proj.sharedSpaceType ?? null,
+    });
     setError('');
     setFormOpen(true);
   };
@@ -236,13 +260,53 @@ export function ProjectsView() {
       requiresEpistemicTag,
       isFeatured: isFavorite,
       isFavorite,
+      sharedScope: sharedScope.scope,
+      sharedSpaceId: sharedScope.spaceId,
+      sharedSpaceName: sharedScope.spaceName,
+      sharedSpaceType: sharedScope.spaceType,
     };
 
+    let saved: Project | null = null;
     if (editingProj) {
       await updateProject(editingProj.id, payload);
+      saved = { ...editingProj, ...payload };
     } else {
-      await createProject(payload);
+      saved = await createProject(payload);
     }
+
+    if (
+      saved &&
+      sharedScope.scope !== 'private' &&
+      sharedScope.spaceId &&
+      currentUid
+    ) {
+      try {
+        await upsertSpaceProject({
+          spaceId: sharedScope.spaceId,
+          uid: currentUid,
+          displayName: currentDisplayName,
+          isTestMode,
+          project: {
+            id: saved.id,
+            name: saved.name,
+            purpose: saved.purpose,
+            status: saved.status,
+            nextAction: saved.nextAction || '',
+            targetDate: saved.targetDate || null,
+            fronts: saved.fronts || [],
+            notes: '',
+            tasks: records
+              .filter((r) => !r.deletedAt && r.projectId === saved!.id && isTaskRecordType(r.recordType))
+              .slice(0, 100)
+              .map((r) => ({ id: r.id, title: r.title, done: r.status === 'concluido' })),
+          },
+        });
+        notify(`Projeto compartilhado com ${sharedScope.spaceName || 'o espaço'}.`, 'ok');
+      } catch {
+        notify('Projeto salvo localmente; erro ao sincronizar com o grupo.', 'alert');
+      }
+    }
+
     setFormOpen(false);
   };
 
@@ -408,9 +472,17 @@ export function ProjectsView() {
                   ''
                 )}
               </p>
-              <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight">
-                {selectedProject.name}
-              </h1>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-3xl font-semibold tracking-tight">
+                  {selectedProject.name}
+                </h1>
+                {(selectedProject.sharedSpaceName || selectedProject.sharedScope === 'couple') && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+                    <Users className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>{selectedProject.sharedSpaceName || 'Casal'}</span>
+                  </span>
+                )}
+              </div>
               {selectedProject.purpose && (
                 <p className="mt-2 text-[15px] leading-relaxed text-[var(--muted)]">
                   {selectedProject.purpose}
@@ -1180,6 +1252,10 @@ export function ProjectsView() {
             frontsText={frontsText}
             requiresEpistemicTag={requiresEpistemicTag}
             isFavorite={isFavorite}
+            uid={currentUid}
+            isTestMode={isTestMode}
+            sharedScope={sharedScope}
+            onSharedScopeChange={setSharedScope}
             error={error}
             onNameChange={(v) => {
               setName(v);
@@ -1384,6 +1460,12 @@ export function ProjectsView() {
                                 />
                               </>
                             )}
+                            {(proj.sharedSpaceName || proj.sharedScope === 'couple') && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                                <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                <span>{proj.sharedSpaceName || 'Casal'}</span>
+                              </span>
+                            )}
                           </div>
                           <h2 className="mt-1 font-display text-xl font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
                             {proj.name}
@@ -1518,6 +1600,10 @@ export function ProjectsView() {
           frontsText={frontsText}
           requiresEpistemicTag={requiresEpistemicTag}
           isFavorite={isFavorite}
+          uid={currentUid}
+          isTestMode={isTestMode}
+          sharedScope={sharedScope}
+          onSharedScopeChange={setSharedScope}
           error={error}
           onNameChange={(v) => {
             setName(v);
@@ -1583,6 +1669,10 @@ interface ProjectFormModalProps {
   frontsText: string;
   requiresEpistemicTag: boolean;
   isFavorite: boolean;
+  uid: string;
+  isTestMode: boolean;
+  sharedScope: SharedScopeSelection;
+  onSharedScopeChange: (next: SharedScopeSelection) => void;
   error: string;
   onNameChange: (v: string) => void;
   onPurposeChange: (v: string) => void;
@@ -1620,6 +1710,10 @@ function ProjectFormModal({
   frontsText,
   requiresEpistemicTag,
   isFavorite,
+  uid,
+  isTestMode,
+  sharedScope,
+  onSharedScopeChange,
   error,
   onNameChange,
   onPurposeChange,
@@ -1862,7 +1956,14 @@ function ProjectFormModal({
             </div>
           </fieldset>
 
-          <div className="space-y-2 border-t border-[var(--border)] pt-3 text-xs">
+          <div className="space-y-3 border-t border-[var(--border)] pt-3 text-xs">
+            <SharedScopeSelector
+              id="proj-shared-scope"
+              uid={uid}
+              isTestMode={isTestMode}
+              value={sharedScope}
+              onChange={onSharedScopeChange}
+            />
             <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"

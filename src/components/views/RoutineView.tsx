@@ -12,9 +12,16 @@ import {
   RotateCcw,
   Star,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { useAnotai } from '../../context/AnotaiContext';
+import { useAuth } from '../../context/AuthContext';
+import {
+  toggleSpaceHabitLog,
+  upsertSpaceHabit,
+} from '../../services/spaceModulesSync';
+import { SANDBOX_TEST_UID } from '../../utils/rbac';
 import type { Habit, HabitCadence, KnowledgeRecord } from '../../types/anotai';
 import { HABIT_PERIOD_LABELS } from '../../types/anotai';
 import {
@@ -38,12 +45,20 @@ import {
 } from '../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { RoutineCalendar } from '../RoutineCalendar';
+import { SharedHabitMemberDots } from '../SharedHabitMemberDots';
+import {
+  SharedScopeSelector,
+  type SharedScopeSelection,
+} from '../SharedScopeSelector';
 import { TemporalProximityBadge } from '../TemporalProximityBadge';
 import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 
 type RoutineTab = 'hoje' | 'calendario' | 'acoes' | 'habitos';
 
 export function RoutineView() {
+  const { user, isTestMode } = useAuth();
+  const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
+  const currentDisplayName = user?.displayName || user?.email?.split('@')[0] || 'Você';
   const {
     records,
     areas,
@@ -106,6 +121,12 @@ export function RoutineView() {
   const [hTarget, setHTarget] = useState(4);
   const [hDaysOfWeek, setHDaysOfWeek] = useState<number[]>([1, 3, 5]);
   const [hPeriod, setHPeriod] = useState<Habit['preferredPeriod']>('manha');
+  const [hSharedScope, setHSharedScope] = useState<SharedScopeSelection>({
+    scope: 'private',
+    spaceId: null,
+    spaceName: null,
+    spaceType: null,
+  });
   const [hError, setHError] = useState('');
   const [confirmDeleteHabitId, setConfirmDeleteHabitId] = useState<string | null>(null);
 
@@ -215,6 +236,7 @@ export function RoutineView() {
     setHTarget(4);
     setHDaysOfWeek([1, 3, 5]);
     setHPeriod('manha');
+    setHSharedScope({ scope: 'private', spaceId: null, spaceName: null, spaceType: null });
     setHError('');
     setHabitModalOpen(true);
   };
@@ -229,6 +251,12 @@ export function RoutineView() {
     const existingDays = normalizeHabitDaysOfWeek(habit.daysOfWeek);
     setHDaysOfWeek(existingDays.length > 0 ? existingDays : [1, 3, 5]);
     setHPeriod(habit.preferredPeriod);
+    setHSharedScope({
+      scope: habit.sharedScope || 'private',
+      spaceId: habit.sharedSpaceId ?? null,
+      spaceName: habit.sharedSpaceName ?? null,
+      spaceType: habit.sharedSpaceType ?? null,
+    });
     setHError('');
     setHabitModalOpen(true);
   };
@@ -268,14 +296,73 @@ export function RoutineView() {
             : hTarget,
       daysOfWeek: hCadence === 'dias_especificos' ? normalizedDays : undefined,
       preferredPeriod: hPeriod,
+      sharedScope: hSharedScope.scope,
+      sharedSpaceId: hSharedScope.spaceId,
+      sharedSpaceName: hSharedScope.spaceName,
+      sharedSpaceType: hSharedScope.spaceType,
     };
+    let savedHabit: Habit | null = null;
     if (editingHabit) {
       await updateHabit(editingHabit.id, payload);
+      savedHabit = { ...editingHabit, ...payload };
       notify('Hábito atualizado.', 'ok');
     } else {
-      await createHabit(payload);
+      savedHabit = await createHabit(payload);
     }
+
+    if (
+      savedHabit &&
+      hSharedScope.scope !== 'private' &&
+      hSharedScope.spaceId &&
+      currentUid
+    ) {
+      try {
+        await upsertSpaceHabit({
+          spaceId: hSharedScope.spaceId,
+          uid: currentUid,
+          displayName: currentDisplayName,
+          isTestMode,
+          habit: {
+            id: savedHabit.id,
+            name: savedHabit.name,
+            description: savedHabit.description,
+            cadence: savedHabit.cadence,
+            targetPerWeek: savedHabit.targetPerWeek,
+            daysOfWeek: savedHabit.daysOfWeek,
+            preferredPeriod: savedHabit.preferredPeriod,
+            paused: savedHabit.paused,
+            archived: savedHabit.archived,
+          },
+        });
+      } catch {
+        notify('Hábito salvo localmente; erro ao sincronizar com o grupo.', 'alert');
+      }
+    }
+
     setHabitModalOpen(false);
+  };
+
+  const handleToggleHabitWithSpace = async (habit: Habit, dateYmd: string) => {
+    const existing = habitLogs.find(
+      (l) => !l.deletedAt && l.habitId === habit.id && l.date === dateYmd
+    );
+    const nextCompleted = !existing;
+    await toggleHabitLog(habit.id, dateYmd);
+    if (habit.sharedSpaceId && habit.sharedScope !== 'private' && currentUid) {
+      try {
+        await toggleSpaceHabitLog({
+          spaceId: habit.sharedSpaceId,
+          habitId: habit.id,
+          date: dateYmd,
+          uid: currentUid,
+          displayName: currentDisplayName,
+          completed: nextCompleted,
+          isTestMode,
+        });
+      } catch {
+        // non-blocking cloud sync fallback
+      }
+    }
   };
 
   const renderMetaLine = (rec: KnowledgeRecord) => {
@@ -936,7 +1023,7 @@ export function RoutineView() {
                           >
                             <button
                               type="button"
-                              onClick={() => void toggleHabitLog(habit.id, todayYmd)}
+                              onClick={() => void handleToggleHabitWithSpace(habit, todayYmd)}
                               aria-pressed={stats.doneToday}
                               className="flex min-w-0 flex-1 items-center gap-3 text-left"
                             >
@@ -960,6 +1047,16 @@ export function RoutineView() {
                               </span>
                             </button>
                             <div className="flex shrink-0 items-center gap-1.5">
+                              {habit.sharedSpaceId && habit.sharedScope !== 'private' && (
+                                <SharedHabitMemberDots
+                                  spaceId={habit.sharedSpaceId}
+                                  spaceName={habit.sharedSpaceName}
+                                  habitId={habit.id}
+                                  dateYmd={todayYmd}
+                                  uid={currentUid}
+                                  isTestMode={isTestMode}
+                                />
+                              )}
                               <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
                                 {stats.last7Count}/{stats.last7Target} sem
                               </span>
@@ -1310,9 +1407,27 @@ export function RoutineView() {
                           {areaName ? ` · ${areaName}` : ''}
                           {habit.paused ? ' · Pausado' : ''}
                         </p>
-                        <h2 className="mt-1 font-display text-xl font-semibold text-[var(--foreground)]">
-                          {habit.name}
-                        </h2>
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <h2 className="font-display text-xl font-semibold text-[var(--foreground)]">
+                            {habit.name}
+                          </h2>
+                          {(habit.sharedSpaceName || habit.sharedScope === 'couple') && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                              <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                              <span>{habit.sharedSpaceName || 'Casal'}</span>
+                            </span>
+                          )}
+                          {habit.sharedSpaceId && habit.sharedScope !== 'private' && (
+                            <SharedHabitMemberDots
+                              spaceId={habit.sharedSpaceId}
+                              spaceName={habit.sharedSpaceName}
+                              habitId={habit.id}
+                              dateYmd={todayYmd}
+                              uid={currentUid}
+                              isTestMode={isTestMode}
+                            />
+                          )}
+                        </div>
                         {habit.description && (
                           <p className="mt-1 text-sm text-[var(--muted)]">{habit.description}</p>
                         )}
@@ -1422,7 +1537,7 @@ export function RoutineView() {
                             <button
                               key={day.ymd}
                               type="button"
-                              onClick={() => void toggleHabitLog(habit.id, day.ymd)}
+                              onClick={() => void handleToggleHabitWithSpace(habit, day.ymd)}
                               aria-pressed={day.completed}
                               aria-label={`${habit.name} em ${formatShortDate(day.ymd)}`}
                               title={
@@ -1673,6 +1788,16 @@ export function RoutineView() {
                     </select>
                   </div>
                 )}
+              </div>
+
+              <div className="border-t border-[var(--border)] pt-3">
+                <SharedScopeSelector
+                  id="hab-shared-scope"
+                  uid={currentUid}
+                  isTestMode={isTestMode}
+                  value={hSharedScope}
+                  onChange={setHSharedScope}
+                />
               </div>
             </div>
 
