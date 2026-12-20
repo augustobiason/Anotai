@@ -65,11 +65,9 @@ import {
   PARTNER_LINK_CHANGED_EVENT,
   clearOrResetFinanceStandalone,
   exportFinanceBackupStandalone,
-  linkPartnerAccountStandalone,
   loadFinanceStoreSummary,
   restoreFinanceBackupStandalone,
   syncFinanceStandalone,
-  unlinkPartnerAccountStandalone,
   type FinanceStoreSummary,
 } from '../../modules/financeiro/services/unifiedFinanceSync';
 import type { PartnerLink } from '../../modules/financeiro/types/finance';
@@ -100,6 +98,7 @@ import { exportRecordsToCsv, exportRecordsToMarkdown } from '../../utils/domain'
 import { downloadTextFile, formatDateTime, formatShortDate } from '../../utils/format';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { PWAInstallButton } from '../PWAInstallButton';
+import { PeopleAndGroupsSection } from '../settings/PeopleAndGroupsSection';
 
 export type SettingsTabId = 'geral' | 'ia' | 'dados' | 'acesso';
 
@@ -111,7 +110,7 @@ const SETTINGS_TABS: Array<{
   { id: 'geral', label: 'Geral & Aparência', icon: SlidersHorizontal },
   { id: 'ia', label: 'Inteligência Artificial', icon: Cpu },
   { id: 'dados', label: 'Sincronização & Dados', icon: Database },
-  { id: 'acesso', label: 'Acesso & Casal', icon: Users },
+  { id: 'acesso', label: 'Pessoas & Grupos', icon: Users },
 ];
 
 const KEYBOARD_SHORTCUTS: Array<{ keys: string; description: string }> = [
@@ -360,11 +359,8 @@ export function SettingsView() {
   const [confirmFinanceResetOpen, setConfirmFinanceResetOpen] = useState(false);
   const financeRestoreInputRef = useRef<HTMLInputElement>(null);
 
-  // --- Tab 4: Casal ---
+  // --- Tab 4: Pessoas & Grupos ---
   const [partnerLink, setPartnerLink] = useState<PartnerLink | null>(null);
-  const [partnerInput, setPartnerInput] = useState('');
-  const [linkingPartner, setLinkingPartner] = useState(false);
-  const [partnerError, setPartnerError] = useState('');
 
   const refreshFinanceSummary = useCallback(async () => {
     if (!effectiveStorageUid) {
@@ -588,42 +584,6 @@ export function SettingsView() {
     }
   };
 
-  const handleSavePartner = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!effectiveStorageUid || !partnerInput.trim() || linkingPartner) return;
-    setLinkingPartner(true);
-    setPartnerError('');
-    try {
-      const resolved = await linkPartnerAccountStandalone(
-        effectiveStorageUid,
-        partnerInput.trim(),
-        isTestMode
-      );
-      setPartnerLink(resolved);
-      setPartnerInput('');
-      await refreshFinanceSummary();
-      notify(`Casal vinculado: ${resolved.partnerName}.`, 'ok');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao vincular Casal.';
-      setPartnerError(msg);
-      notify(msg, 'alert');
-    } finally {
-      setLinkingPartner(false);
-    }
-  };
-
-  const handleUnlinkPartner = async () => {
-    if (!effectiveStorageUid) return;
-    try {
-      await unlinkPartnerAccountStandalone(effectiveStorageUid, isTestMode);
-      setPartnerLink(null);
-      await refreshFinanceSummary();
-      notify('Vínculo do Casal removido.', 'neutral');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Erro ao desvincular Casal.', 'alert');
-    }
-  };
-
   const financePendingCount =
     (financeSummary?.dirtyTxCount ?? 0) +
     (financeSummary?.deletedTxCount ?? 0) +
@@ -634,8 +594,8 @@ export function SettingsView() {
       <header>
         <h1 className="font-display text-3xl font-semibold tracking-tight">Configurações</h1>
         <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
-          Preferências globais do Anotaí, inteligência artificial, sincronização unificada e gestão
-          de acesso do casal.
+          Preferências globais do Anotaí, inteligência artificial, sincronização unificada, pessoas
+          e grupos compartilhados.
         </p>
       </header>
 
@@ -2319,85 +2279,17 @@ export function SettingsView() {
         </div>
       )}
 
-      {/* TAB 4: ACESSO & CASAL */}
+      {/* TAB 4: PESSOAS & GRUPOS */}
       {activeTab === 'acesso' && (
         <div className="space-y-8">
-          {/* Vínculo de Casal (Financeiro, Compras e Alimentação) */}
-          <section className="space-y-4">
-            <div className="flex items-start gap-2.5">
-              <Users className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-              <div>
-                <h2 className="font-display text-lg font-semibold">Vínculo de Casal</h2>
-                <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
-                  Conecte a conta do parceiro por e-mail ou UID para habilitar divisão pontual 50/50
-                  no Financeiro, categorias compartilhadas na Lista de Compras e cardápio/receitas
-                  conjuntos na Alimentação Planejada.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
-              {partnerLink ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-3 text-xs">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-[var(--foreground)]">
-                      {partnerLink.partnerName}
-                    </p>
-                    <p className="font-mono-tabular truncate text-[var(--muted)]">
-                      {partnerLink.partnerEmail || partnerLink.partnerUid}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleUnlinkPartner()}
-                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <Unlink className="h-3.5 w-3.5" />
-                    <span>Desvincular</span>
-                  </button>
-                </div>
-              ) : (
-                <form
-                  onSubmit={(e) => void handleSavePartner(e)}
-                  className="flex flex-col gap-2 sm:flex-row sm:items-end"
-                >
-                  <div className="min-w-0 flex-1">
-                    <label
-                      htmlFor="partner-link-input"
-                      className="mb-1 block text-xs font-medium text-[var(--muted)]"
-                    >
-                      E-mail ou UID do Casal
-                    </label>
-                    <input
-                      id="partner-link-input"
-                      type="text"
-                      value={partnerInput}
-                      onChange={(e) => {
-                        setPartnerInput(e.target.value);
-                        if (partnerError) setPartnerError('');
-                      }}
-                      placeholder="casal@exemplo.com ou UID"
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs text-[var(--foreground)]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={linkingPartner || !partnerInput.trim()}
-                    className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                  >
-                    <Users className="h-3.5 w-3.5" />
-                    <span>{linkingPartner ? 'Vinculando...' : 'Vincular Casal'}</span>
-                  </button>
-                </form>
-              )}
-
-              {partnerError && (
-                <p role="alert" className="text-xs text-[var(--status-alert)]">
-                  {partnerError}
-                </p>
-              )}
-            </div>
-          </section>
+          <PeopleAndGroupsSection
+            uid={effectiveStorageUid || SANDBOX_TEST_UID}
+            displayName={user?.displayName || (isTestMode ? 'Você (Sandbox)' : 'Você')}
+            isTestMode={isTestMode}
+            partnerLink={partnerLink}
+            onPartnerChanged={refreshFinanceSummary}
+            notify={notify}
+          />
 
           {/* Gestão de Permissões do Parceiro */}
           {isAdmin && user && !isTestMode ? (

@@ -380,7 +380,7 @@ export function useShoppingList(onToast?: (message: string) => void) {
       await waitForCoupleResolution();
       if (coupleIdRef.current) return true;
       showToast(
-        'Vincule o parceiro em Configurações > Acesso & Casal antes de alterar a lista compartilhada.'
+        'Vincule o parceiro(a) em Configurações → Pessoas & Grupos antes de alterar a lista compartilhada.'
       );
       return false;
     },

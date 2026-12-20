@@ -467,6 +467,37 @@
       },
       "required": ["id", "coupleId", "createdByUid", "createdByName", "title", "amount", "type", "category", "date", "splitMode", "note", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
+    "SharedSpace": {
+      "title": "SharedSpace",
+      "description": "Generalized shared space (couple, friend, or custom group) controlled by bounded memberIds array.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberIds": { "type": "array", "description": "Bounded list (1-50) of member UIDs with real-time read/write access." },
+        "type": { "type": "string", "enum": ["couple", "friend", "group"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberNames": { "type": "object", "description": "Optional map of member UID to display name (max 50 entries, no email PII)." },
+        "legacyCoupleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "clientCreatedAt": { "type": "string", "maxLength": 40 },
+        "clientUpdatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "memberIds", "type", "name", "createdBy", "clientCreatedAt", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "SpaceInvite": {
+      "title": "SpaceInvite",
+      "description": "Exact-match invite code index mapping ANT-* codes to a user's UID and displayName (no listing).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "updatedAt"]
+    },
     "EmailIndex": {
       "title": "EmailIndex",
       "description": "SHA-256 hashed email lookup index enabling partner discovery by exact hash only (no listing).",
@@ -909,6 +940,14 @@
     "/shared_finances/{coupleId}/bills/{billId}": {
       "schema": { "$ref": "#/entities/FinanceBill" },
       "description": "Couple-shared payable bills synchronized in real time between space members."
+    },
+    "/shared_spaces/{spaceId}": {
+      "schema": { "$ref": "#/entities/SharedSpace" },
+      "description": "Generalized shared spaces (couple, friend, group) with real-time read/write for users listed in memberIds."
+    },
+    "/space_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/SpaceInvite" },
+      "description": "Exact-get invite code lookup index enabling friend discovery without list queries."
     }
   }
 }

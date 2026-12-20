@@ -1614,7 +1614,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const activeCid = await ensureActiveCoupleId();
       if (!activeCid) {
         throw new Error(
-          'Vincule primeiro o e-mail/UID do Casal em Configurações → Acesso & Casal.'
+          'Vincule primeiro o Parceiro(a) em Configurações → Pessoas & Grupos.'
         );
       }
 
@@ -1836,7 +1836,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       if (!partnerLink) {
-        throw new Error('Vincule primeiro o e-mail/UID do Casal em Configurações → Acesso & Casal.');
+        throw new Error('Vincule primeiro o Parceiro(a) em Configurações → Pessoas & Grupos.');
       }
       const tx = txStateRef.current.find((r) => r.id === txId);
       if (!tx) return;

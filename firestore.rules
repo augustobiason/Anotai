@@ -826,6 +826,42 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSpaceInvite(data, inviteCode) {
+      return inviteCode.matches('^ANT-[A-Z0-9]{6,10}$')
+        && data.keys().hasAll(['uid', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedSpace(data, spaceId) {
+      return data.keys().hasAll([
+          'id', 'memberIds', 'type', 'name', 'createdBy',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'memberIds', 'type', 'name', 'createdBy',
+          'memberNames', 'legacyCoupleId', 'inviteCode',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == spaceId
+        && isValidId(data.id)
+        && data.type in ['couple', 'friend', 'group']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidId(data.createdBy)
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 50 && data.memberIds[0] is string
+        && data.createdBy in data.memberIds
+        && (!('memberNames' in data) || (data.memberNames is map && data.memberNames.keys().size() <= 50))
+        && (!('legacyCoupleId' in data) || isValidId(data.legacyCoupleId))
+        && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 32 && data.inviteCode.matches('^[A-Z0-9\\-]+$')))
+        && data.clientCreatedAt is string && data.clientCreatedAt.size() <= 40
+        && data.clientUpdatedAt is string && data.clientUpdatedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidFinanceLedgerTx(data, userId) {
       return data.keys().hasAll([
           'clientId', 'ownerId', 'date', 'bank', 'desc', 'cat',
@@ -1192,6 +1228,24 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
       allow delete: if isVerified() && isValidId(emailHash) && existing().uid == request.auth.uid;
+    }
+
+    // Invite-code lookup index (exact get only, no list queries)
+    match /space_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(inviteCode)
+        && isValidSpaceInvite(incoming(), inviteCode)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(inviteCode)
+        && isValidSpaceInvite(incoming(), inviteCode)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(inviteCode) && existing().uid == request.auth.uid;
     }
 
     // Root user profile (Master Gate & RBAC profile)
@@ -2231,6 +2285,34 @@ service cloud.firestore {
           ]);
         allow delete: if isVerified() && isValidId(coupleId) && isValidId(billId) && isCoupleMember(coupleId);
       }
+    }
+
+    // Generalized Shared Spaces (couple, friend, group) - real-time access for memberIds
+    match /shared_spaces/{spaceId} {
+      allow get: if isSignedIn() && isValidId(spaceId) && (resource == null || request.auth.uid in existing().memberIds);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+      allow create: if isVerified()
+        && isValidId(spaceId)
+        && isValidSharedSpace(incoming(), spaceId)
+        && incoming().createdBy == request.auth.uid
+        && request.auth.uid in incoming().memberIds
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(spaceId)
+        && isValidSharedSpace(incoming(), spaceId)
+        && request.auth.uid in existing().memberIds
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().createdBy in incoming().memberIds
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'memberIds', 'memberNames', 'legacyCoupleId',
+          'inviteCode', 'clientUpdatedAt', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(spaceId) && existing().createdBy == request.auth.uid;
     }
   }
 }

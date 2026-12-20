@@ -390,7 +390,7 @@ const FinanceInboxSection: React.FC<{
                         title={
                           partnerLink
                             ? `Dividir 50/50 com ${partnerLink.partnerName}`
-                            : 'Vincule o Casal em Configurações → Acesso & Casal para dividir'
+                            : 'Vincule o Parceiro(a) em Configurações → Pessoas & Grupos para dividir'
                         }
                         className={`inline-flex min-h-[40px] items-center gap-1.5 border-l border-[var(--border)] px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                           draft.scope === 'compartilhado'
@@ -409,7 +409,7 @@ const FinanceInboxSection: React.FC<{
                     )}
                     {!partnerLink && (
                       <span className="text-[11px] text-[var(--muted)]">
-                        Casal não vinculado em Configurações → Acesso & Casal
+                        Parceiro(a) não vinculado em Configurações → Pessoas & Grupos
                       </span>
                     )}
                   </div>
