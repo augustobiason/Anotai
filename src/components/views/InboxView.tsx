@@ -6,6 +6,7 @@ import {
   CalendarDays,
   Check,
   CheckSquare,
+  ChefHat,
   Clock,
   Compass,
   FileAudio,
@@ -19,16 +20,22 @@ import {
   Paperclip,
   Plus,
   Receipt,
+  ShoppingCart,
   Square,
   Tag,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAnotai } from '../../context/AnotaiContext';
 import { localRepo } from '../../db/indexedDb';
 import { useGeminiKeyStatus } from '../../hooks/useGeminiKeyStatus';
+import { saveInboxItemAsRecipe } from '../../modules/alimentacao/services/mealSync';
+import { useShoppingList } from '../../modules/financeiro/hooks/useShoppingList';
 import { upsertFinanceInboxItemFirestore } from '../../modules/financeiro/services/firestoreSync';
+import type { ShoppingCategory } from '../../modules/financeiro/types/shopping';
+import { cleanDisplayShoppingName } from '../../modules/financeiro/utils/shoppingHelpers';
 import { isGeminiKeyConfigError, requestAiTriage } from '../../services/aiClient';
 import type {
   AiTriageSuggestion,
@@ -123,6 +130,12 @@ export function InboxView() {
   const isFinanceOnly = !isTestMode && userProfile?.role === 'finance_only';
   const todayYmd = useMemo(() => toYmd(), []);
   const tomorrowYmd = useMemo(() => shiftYmd(todayYmd, 1), [todayYmd]);
+
+  const { categories: shoppingCategories, addItem: addShoppingItem } = useShoppingList();
+  const [shoppingPickerItemId, setShoppingPickerItemId] = useState<string | null>(null);
+  const [shoppingItemName, setShoppingItemName] = useState('');
+  const [busyShoppingId, setBusyShoppingId] = useState<string | null>(null);
+  const [busyRecipeId, setBusyRecipeId] = useState<string | null>(null);
 
   const [mode, setMode] = useState<InboxCaptureMode>('entrada');
   const [title, setTitle] = useState('');
@@ -583,6 +596,94 @@ export function InboxView() {
       `Promovido da Entrada para ${RECORD_TYPE_LABELS[nextType]}`
     );
     notify(`Movido para a Biblioteca como ${RECORD_TYPE_LABELS[nextType]}.`, 'ok');
+  };
+
+  const handleToggleShoppingPicker = (item: KnowledgeRecord) => {
+    if (item.isLocked) {
+      notify(
+        'Itens protegidos pelo cofre não podem ser enviados para a Lista de Compras.',
+        'neutral'
+      );
+      return;
+    }
+    if (shoppingPickerItemId === item.id) {
+      setShoppingPickerItemId(null);
+      setShoppingItemName('');
+    } else {
+      setShoppingPickerItemId(item.id);
+      const candidate = (item.title && item.title.trim()) || item.content.split(/\r?\n/)[0] || '';
+      setShoppingItemName(cleanDisplayShoppingName(candidate));
+    }
+  };
+
+  const handleConfirmSendToShopping = async (
+    item: KnowledgeRecord,
+    category: ShoppingCategory
+  ) => {
+    const cleanName = cleanDisplayShoppingName(shoppingItemName);
+    if (!cleanName) {
+      notify('Informe o nome do item para adicionar à lista.', 'neutral');
+      return;
+    }
+    setBusyShoppingId(item.id);
+    try {
+      await addShoppingItem(cleanName, category.id);
+      await updateRecord(
+        item.id,
+        { status: 'arquivado' },
+        `Triagem: Enviado para Lista de Compras (${category.name})`
+      );
+      setShoppingPickerItemId(null);
+      setShoppingItemName('');
+      notify(`"${cleanName}" enviado para ${category.name} na Lista de Compras.`, 'ok');
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível enviar o item para a Lista de Compras.',
+        'neutral'
+      );
+    } finally {
+      setBusyShoppingId(null);
+    }
+  };
+
+  const handleSendItemToRecipe = async (item: KnowledgeRecord) => {
+    if (item.isLocked) {
+      notify('Itens protegidos pelo cofre não podem ser convertidos em receita.', 'neutral');
+      return;
+    }
+    setBusyRecipeId(item.id);
+    try {
+      const displayName =
+        userProfile?.displayName || user?.displayName || user?.email || 'Usuário';
+      const recipe = await saveInboxItemAsRecipe({
+        uid: user?.uid || (isTestMode ? SANDBOX_TEST_UID : ''),
+        displayName,
+        isTestMode,
+        item: {
+          id: item.id,
+          title: item.title,
+          content: item.content,
+          sourceUrl: item.sourceUrl,
+        },
+      });
+      await updateRecord(
+        item.id,
+        { status: 'arquivado' },
+        `Triagem: Salvo como Receita (${recipe.title})`
+      );
+      notify(`Receita "${recipe.title}" salva no módulo de Alimentação.`, 'ok');
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível salvar a receita no módulo de Alimentação.',
+        'neutral'
+      );
+    } finally {
+      setBusyRecipeId(null);
+    }
   };
 
   const executeAiTriage = async (item: KnowledgeRecord) => {
@@ -1688,7 +1789,126 @@ export function InboxView() {
                               {target.label}
                             </button>
                           ))}
+                          <span className="text-[var(--muted-soft)]" aria-hidden="true">
+                            ·
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleShoppingPicker(item)}
+                            disabled={busyShoppingId === item.id || busyRecipeId === item.id}
+                            className={`inline-flex items-center gap-1 font-medium underline-offset-4 transition-colors hover:underline disabled:opacity-50 ${
+                              shoppingPickerItemId === item.id
+                                ? 'text-[var(--accent)] font-semibold'
+                                : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                            }`}
+                            title="Adicionar à Lista de Compras"
+                          >
+                            <ShoppingCart className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            <span>Lista de Compras</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSendItemToRecipe(item)}
+                            disabled={busyShoppingId === item.id || busyRecipeId === item.id}
+                            className="inline-flex items-center gap-1 font-medium text-[var(--muted)] underline-offset-4 transition-colors hover:text-[var(--foreground)] hover:underline disabled:opacity-50"
+                            title="Salvar como Receita no módulo de Alimentação"
+                          >
+                            {busyRecipeId === item.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                            ) : (
+                              <ChefHat className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            )}
+                            <span>Receita</span>
+                          </button>
                         </div>
+
+                        {shoppingPickerItemId === item.id && (
+                          <div
+                            role="region"
+                            aria-label="Adicionar à Lista de Compras"
+                            className="space-y-3 rounded-xl border border-[var(--accent)]/30 bg-[var(--surface-subtle)] p-3.5 text-xs shadow-sm transition-all"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 font-medium text-[var(--foreground)]">
+                                <ShoppingCart
+                                  className="h-4 w-4 text-[var(--accent)]"
+                                  strokeWidth={1.75}
+                                />
+                                <span>Adicionar à Lista de Compras</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShoppingPickerItemId(null);
+                                  setShoppingItemName('');
+                                }}
+                                aria-label="Fechar seletor"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--foreground)]"
+                              >
+                                <X className="h-3.5 w-3.5" strokeWidth={2} />
+                              </button>
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor={`shopping-input-${item.id}`}
+                                className="mb-1 block text-[11px] font-medium text-[var(--muted)]"
+                              >
+                                Nome do item na lista:
+                              </label>
+                              <input
+                                id={`shopping-input-${item.id}`}
+                                type="text"
+                                value={shoppingItemName}
+                                onChange={(e) => setShoppingItemName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    setShoppingPickerItemId(null);
+                                    setShoppingItemName('');
+                                  }
+                                }}
+                                placeholder="Ex.: Leite desnatado 1L"
+                                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:border-[var(--accent)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] sm:text-xs"
+                              />
+                            </div>
+
+                            <div>
+                              <p className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
+                                Toque na lista / categoria de destino:
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {shoppingCategories.map((cat) => {
+                                  const isBusy = busyShoppingId === item.id;
+                                  return (
+                                    <button
+                                      key={cat.id}
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleConfirmSendToShopping(item, cat)}
+                                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-all hover:border-[var(--accent)] hover:bg-[var(--surface-subtle)] active:scale-[0.98] disabled:opacity-50 sm:min-h-[36px]"
+                                    >
+                                      {cat.isShared ? (
+                                        <Users
+                                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                                          strokeWidth={1.75}
+                                        />
+                                      ) : (
+                                        <Lock
+                                          className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]"
+                                          strokeWidth={1.75}
+                                        />
+                                      )}
+                                      <span>{cat.name}</span>
+                                      <span className="font-normal text-[10px] text-[var(--muted-soft)]">
+                                        ({cat.isShared ? 'Casal' : 'Pessoal'})
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         {aiErrors[item.id] &&
                           (aiMissingKeyIds[item.id] ? (

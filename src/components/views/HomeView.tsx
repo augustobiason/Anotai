@@ -246,7 +246,6 @@ export function HomeView() {
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [editingProjectsCard, setEditingProjectsCard] = useState(false);
   const [weekAnchorYmd, setWeekAnchorYmd] = useState<string>(todayYmd);
   const [selectedCalendarYmd, setSelectedCalendarYmd] = useState<string>(todayYmd);
   const [resurfaceTick, setResurfaceTick] = useState(0);
@@ -2019,21 +2018,10 @@ export function HomeView() {
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditingProjectsCard((v) => !v)}
-                  aria-expanded={editingProjectsCard}
-                  aria-label="Editar card Projetos em destaque"
-                  title="Configurar card (largura e quantidade)"
-                  className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
-                    editingProjectsCard
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--border)] text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModule('projetos')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveModule('projetos');
+                  }}
                   className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
                 >
                   Ver projetos
@@ -2041,54 +2029,6 @@ export function HomeView() {
                 </button>
               </div>
             </div>
-
-            {editingProjectsCard && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]/70 px-3 py-2 text-xs">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[var(--muted)]">Projetos exibidos:</span>
-                  <div
-                    role="group"
-                    aria-label="Quantidade de projetos exibidos"
-                    className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5"
-                  >
-                    {([2, 4, 6] as const).map((count) => (
-                      <button
-                        key={count}
-                        type="button"
-                        onClick={() =>
-                          void setDashboardBlockMaxItems('projetos_destaque', count)
-                        }
-                        aria-pressed={maxItems === count}
-                        className={`font-mono-tabular min-h-[26px] min-w-[28px] rounded px-2 text-xs font-medium transition-colors ${
-                          maxItems === count
-                            ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
-                            : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                        }`}
-                      >
-                        {count}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void toggleDashboardBlockColSpan('projetos_destaque')}
-                  className="font-mono-tabular inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                >
-                  {colSpan === 1 ? (
-                    <>
-                      <Columns2 className="h-3.5 w-3.5 text-[var(--muted)]" />
-                      <span>1/2</span>
-                    </>
-                  ) : (
-                    <>
-                      <RectangleHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      <span>1/1</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
 
             {displayedProjects.length === 0 ? (
               <p className="py-8 text-sm text-[var(--muted)]">

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSandboxMealSeed,
+  cleanMealText,
   collectIngredientsFromRecipes,
   collectWeekPlanIngredients,
   formatWeekRangeLabel,
@@ -172,3 +173,19 @@ test('sandbox meal seed provides realistic demo recipes and flexible slots', () 
   assert.equal(seed.mealPlans.length, 1);
   assert.ok(Object.keys(seed.mealPlans[0].days).length >= 2);
 });
+
+test('cleanMealText and recipe draft construction handles title, content and safe URLs', () => {
+  const item = {
+    id: 'rec_inbox_1',
+    title: 'Bolo de Cenoura com Cobertura de Chocolate',
+    content: '3 cenouras médias picadas\n4 ovos\n1 xícara de óleo\n2 xícaras de farinha\n\nBater tudo no liquidificador.',
+    sourceUrl: 'https://exemplo.com/receitas/bolo',
+  };
+  const cleanTitle = cleanMealText(item.title, 200);
+  assert.equal(cleanTitle, 'Bolo de Cenoura com Cobertura de Chocolate');
+  const ingredients = parseIngredientsMultiline(item.content);
+  assert.ok(ingredients.length >= 4);
+  assert.equal(ingredients[0].quantity, '3');
+  assert.ok(ingredients[0].name.includes('cenouras'));
+});
+

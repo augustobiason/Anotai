@@ -38,6 +38,8 @@ import {
   cleanDisplayShoppingName,
   normalizeShoppingName,
 } from '../../financeiro/utils/shoppingHelpers';
+import { isSafeUrl } from '../../../utils/domain';
+import { MealIdbStore } from '../storage/mealIdbStore';
 import type {
   MealRecipe,
   MealRecipeIngredient,
@@ -46,7 +48,12 @@ import type {
   WeeklyMealPlan,
 } from '../types/mealPlan';
 import { MEAL_TYPE_ORDER } from '../types/mealPlan';
-import { cleanMealText, sanitizeMealId } from '../utils/mealHelpers';
+import {
+  buildRecipeId,
+  cleanMealText,
+  parseIngredientsMultiline,
+  sanitizeMealId,
+} from '../utils/mealHelpers';
 
 const MEAL_RECIPES_LIMIT = 200;
 const MEAL_PLANS_LIMIT = 60;
@@ -580,3 +587,107 @@ export async function sendIngredientsToShoppingList(params: {
   await store.savePendingOps(pendingOps);
   return { addedCount, reactivatedCount, skippedCount };
 }
+
+export async function saveInboxItemAsRecipe(params: {
+  uid: string;
+  displayName: string;
+  isTestMode: boolean;
+  item: {
+    id: string;
+    title?: string;
+    content?: string;
+    sourceUrl?: string;
+  };
+  coupleId?: string;
+}): Promise<MealRecipe> {
+  const { uid, displayName, isTestMode, item, coupleId } = params;
+  const rawTitle = cleanMealText(item.title || '', 200);
+  const rawContent = String(item.content || '').trim();
+  const safeUrl = item.sourceUrl && isSafeUrl(item.sourceUrl) ? item.sourceUrl.trim() : '';
+
+  const fallbackTitle =
+    rawTitle ||
+    cleanMealText(rawContent.split(/\r?\n/)[0] || '', 120) ||
+    'Receita da Entrada';
+
+  const notesParts: string[] = [];
+  if (rawContent && rawContent !== fallbackTitle) {
+    notesParts.push(rawContent);
+  }
+  if (safeUrl && !rawContent.includes(safeUrl)) {
+    notesParts.push(`Fonte: ${safeUrl}`);
+  }
+
+  const parsedIngredients = parseIngredientsMultiline(rawContent);
+
+  const nowIso = new Date().toISOString();
+  const store = new MealIdbStore(uid, isTestMode);
+  await store.open();
+
+  try {
+    const loaded = await store.loadAll();
+    const resolvedCid = coupleId || loaded.cachedCoupleId || '';
+    const newRecipe: MealRecipe = {
+      id: buildRecipeId(),
+      ownerUid: uid,
+      coupleId: resolvedCid,
+      createdByName: cleanMealText(displayName, 120) || 'Usuário',
+      title: fallbackTitle,
+      category: 'Almoço / Jantar',
+      prepTime: '',
+      servings: '',
+      ingredients: parsedIngredients.length > 0 ? parsedIngredients : [],
+      steps: [],
+      notes: notesParts.join('\n\n').slice(0, 2000),
+      clientCreatedAt: nowIso,
+      clientUpdatedAt: nowIso,
+    };
+
+    await store.saveRecipe(newRecipe);
+
+    const canSyncCloud =
+      !isTestMode &&
+      FIREBASE_CONFIGURED &&
+      Boolean(resolvedCid) &&
+      auth.currentUser?.uid === uid &&
+      Boolean(auth.currentUser.emailVerified) &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false);
+
+    if (canSyncCloud) {
+      try {
+        await upsertRecipeCloud(uid, resolvedCid, newRecipe, isTestMode);
+      } catch {
+        const nextOps = [
+          ...loaded.pendingOps.filter((o) => o.opKey !== `recipe::${newRecipe.id}`),
+          {
+            opKey: `recipe::${newRecipe.id}`,
+            entity: 'recipe' as const,
+            action: 'upsert' as const,
+            docId: newRecipe.id,
+            coupleId: resolvedCid,
+            queuedAt: nowIso,
+          },
+        ];
+        await store.savePendingOps(nextOps);
+      }
+    } else if (!isTestMode && resolvedCid) {
+      const nextOps = [
+        ...loaded.pendingOps.filter((o) => o.opKey !== `recipe::${newRecipe.id}`),
+        {
+          opKey: `recipe::${newRecipe.id}`,
+          entity: 'recipe' as const,
+          action: 'upsert' as const,
+          docId: newRecipe.id,
+          coupleId: resolvedCid,
+          queuedAt: nowIso,
+        },
+      ];
+      await store.savePendingOps(nextOps);
+    }
+
+    return newRecipe;
+  } finally {
+    store.close();
+  }
+}
+

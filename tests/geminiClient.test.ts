@@ -12,18 +12,22 @@ import {
   isMissingGeminiKeyError,
   maskGeminiApiKey,
   MissingGeminiKeyError,
+  normalizeGeminiModelPriority,
+  DEFAULT_GEMINI_MODEL_PRIORITY,
   saveGeminiApiKey,
   setActiveGeminiKeyUid,
 } from '../src/services/geminiKey.ts';
 import {
   containsBlockedRecord,
   requestAiAssist,
+  requestAiParseRecipe,
   requestAiRadarSuggestions,
   requestAiReviewDraft,
   requestAiSemanticSearch,
   requestAiTriage,
   requestFinanceChatAi,
   requestFinanceQuickEntryAi,
+  testGeminiApiKey,
 } from '../src/services/aiClient.ts';
 import type { SanitizedAiRecord } from '../src/utils/aiPrivacy.ts';
 
@@ -117,6 +121,20 @@ describe('geminiKey per-UID local storage management', () => {
 
     assert.equal(isGeminiKeyConfigError(generic), false);
   });
+
+  it('normalizes model priority list preserving current defaults and dropping obsolete IDs', () => {
+    assert.deepEqual(DEFAULT_GEMINI_MODEL_PRIORITY, [
+      'gemini-4-hydrogen',
+      'gemini-helium',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash',
+    ]);
+    assert.deepEqual(
+      normalizeGeminiModelPriority(['gemini-1.5-pro', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite']),
+      ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-helium', 'gemini-2.5-flash']
+    );
+    assert.deepEqual(normalizeGeminiModelPriority(null), DEFAULT_GEMINI_MODEL_PRIORITY);
+  });
 });
 
 describe('aiClient direct Gemini guardrails', () => {
@@ -202,6 +220,14 @@ describe('aiClient direct Gemini guardrails', () => {
         }),
       (err) => isMissingGeminiKeyError(err)
     );
+
+    await assert.rejects(
+      () => requestAiParseRecipe('2 ovos, 1 tomate e azeite. Misture e leve à frigideira.'),
+      (err) => isMissingGeminiKeyError(err)
+    );
+
+    const emptyTestRes = await testGeminiApiKey('   ');
+    assert.equal(emptyTestRes.valid, false);
   });
 
   it('enforces Sensível and locked privacy block before checking key or calling Gemini', async () => {

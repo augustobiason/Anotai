@@ -244,19 +244,19 @@ export const GEMINI_MODEL_CATALOG: GeminiModelInfo[] = [
     description: 'Modelo principal do Anotaí para triagem editorial, finanças e receitas.',
   },
   {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    description: 'Respostas rápidas e equilibradas para assistente, extratos e receitas.',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
+    description: 'Alternativa leve e econômica de reserva para economia de cota.',
+  },
+  {
     id: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash',
-    description: 'Respostas rápidas e equilibradas para assistente e extratos.',
-  },
-  {
-    id: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro',
-    description: 'Raciocínio aprofundado para revisões longas e conexões complexas.',
-  },
-  {
-    id: 'gemini-2.5-flash-lite',
-    label: 'Gemini 2.5 Flash-Lite',
-    description: 'Alternativa leve de reserva para economia de cota.',
+    label: 'Gemini 2.5 Flash (Compatibilidade)',
+    description: 'Reserva de compatibilidade para chaves externas sem acesso aos modelos mais recentes.',
   },
 ];
 

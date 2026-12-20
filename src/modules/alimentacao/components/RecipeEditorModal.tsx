@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ClipboardPaste, Loader2, Sparkles, X } from 'lucide-react';
 import { MissingGeminiKeyNotice } from '../../../components/MissingGeminiKeyNotice';
+import { useAuth } from '../../../context/AuthContext';
+import { useGeminiKeyStatus } from '../../../hooks/useGeminiKeyStatus';
 import { isGeminiKeyConfigError, requestAiParseRecipe } from '../../../services/aiClient';
 import type { SaveRecipeInput } from '../hooks/useMealPlanner';
 import { RECIPE_CATEGORIES, type MealRecipe } from '../types/mealPlan';
@@ -23,6 +25,10 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
   onSave,
   onOpenAiSettings,
 }) => {
+  const { user } = useAuth();
+  const keyStatus = useGeminiKeyStatus(user?.uid);
+  const hasByokKey =
+    keyStatus.source === 'device' || (keyStatus.source === 'env' && Boolean(keyStatus.maskedKey));
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>(RECIPE_CATEGORIES[1]);
   const [prepTime, setPrepTime] = useState('');
@@ -189,7 +195,18 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
                   className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none sm:text-sm"
                 />
 
-                {aiError &&
+                {!hasByokKey ? (
+                  <MissingGeminiKeyNotice
+                    title="Chave Gemini não configurada"
+                    message="Cadastre sua chave da API Gemini em Configurações → Inteligência Artificial para organizar receitas automaticamente a partir do texto colado."
+                    onConfigure={() => {
+                      onClose();
+                      onOpenAiSettings();
+                    }}
+                    compact
+                  />
+                ) : (
+                  aiError &&
                   (aiMissingKey ? (
                     <MissingGeminiKeyNotice
                       message={aiError}
@@ -203,21 +220,22 @@ export const RecipeEditorModal: React.FC<RecipeEditorModalProps> = ({
                     <div className="rounded-lg border border-[var(--status-alert)] bg-[var(--status-alert-soft)] px-3 py-2 text-xs text-[var(--status-alert)]">
                       {aiError}
                     </div>
-                  ))}
+                  ))
+                )}
 
                 <div className="flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowAiPaste(false)}
-                    className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)]"
+                    className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)]"
                   >
                     Fechar painel
                   </button>
                   <button
                     type="button"
                     onClick={handleExtractAi}
-                    disabled={aiLoading || rawPasteText.trim().length < 8}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                    disabled={aiLoading || !hasByokKey || rawPasteText.trim().length < 8}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                   >
                     {aiLoading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />

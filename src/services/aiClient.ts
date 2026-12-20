@@ -248,7 +248,16 @@ function parseGeminiJson<T>(rawText: string | undefined): T {
   const unwrapped = trimmed.startsWith('```')
     ? trimmed.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim()
     : trimmed;
-  return JSON.parse(unwrapped) as T;
+  try {
+    return JSON.parse(unwrapped) as T;
+  } catch {
+    const startIdx = unwrapped.indexOf('{');
+    const endIdx = unwrapped.lastIndexOf('}');
+    if (startIdx >= 0 && endIdx > startIdx) {
+      return JSON.parse(unwrapped.slice(startIdx, endIdx + 1)) as T;
+    }
+    throw new Error('A resposta da IA veio em formato inesperado. Tente novamente.');
+  }
 }
 
 async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
@@ -272,6 +281,40 @@ type GenerateContentParamsWithoutModel = Omit<
   'model'
 >;
 
+function modelSupportsThinkingLevel(modelId: string): boolean {
+  const normalized = modelId.trim().toLowerCase();
+  if (normalized.startsWith('gemini-2.5-') || normalized.startsWith('gemini-2.0-') || normalized.startsWith('gemini-1.')) {
+    return false;
+  }
+  return true;
+}
+
+function buildParamsForModel(
+  params: GenerateContentParamsWithoutModel,
+  modelId: string,
+  stripThinking = false
+): Parameters<GoogleGenAI['models']['generateContent']>[0] {
+  const rawConfig = params.config;
+  if (!rawConfig || typeof rawConfig !== 'object') {
+    return { ...params, model: modelId };
+  }
+  const hasThinking = 'thinkingConfig' in rawConfig && Boolean(rawConfig.thinkingConfig);
+  if (!hasThinking) {
+    return { ...params, model: modelId };
+  }
+  if (stripThinking || !modelSupportsThinkingLevel(modelId)) {
+    const restConfig = { ...rawConfig };
+    delete (restConfig as { thinkingConfig?: unknown }).thinkingConfig;
+    return { ...params, model: modelId, config: restConfig };
+  }
+  return { ...params, model: modelId };
+}
+
+function isThinkingConfigError(err: unknown): boolean {
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  return /thinking|thinking_?level|thinking_?budget|unknown name/i.test(rawMessage);
+}
+
 function shouldFallbackToNextModel(err: unknown): boolean {
   const statusRaw =
     err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
@@ -287,11 +330,12 @@ function shouldFallbackToNextModel(err: unknown): boolean {
   }
   return (
     statusRaw === 404 ||
+    statusRaw === 400 ||
     statusRaw === 429 ||
     statusRaw === 500 ||
     statusRaw === 502 ||
     statusRaw === 503 ||
-    /not found|not supported|quota|rate|resource_exhausted|unavailable|overloaded|thinking/i.test(
+    /not found|not supported|unsupported|invalid argument|quota|rate|resource_exhausted|unavailable|overloaded|thinking/i.test(
       rawMessage
     )
   );
@@ -308,12 +352,22 @@ async function generateTextWithModelPriority(
     const modelId = candidates[i];
     try {
       return await withTransientRetry(() =>
-        ai.models.generateContent({
-          ...params,
-          model: modelId,
-        })
+        ai.models.generateContent(buildParamsForModel(params, modelId, false))
       );
     } catch (err) {
+      if (isThinkingConfigError(err) && modelSupportsThinkingLevel(modelId)) {
+        try {
+          return await withTransientRetry(() =>
+            ai.models.generateContent(buildParamsForModel(params, modelId, true))
+          );
+        } catch (retryErr) {
+          lastError = retryErr;
+          if (i < candidates.length - 1 && shouldFallbackToNextModel(retryErr)) {
+            continue;
+          }
+          throw retryErr;
+        }
+      }
       lastError = err;
       if (i < candidates.length - 1 && shouldFallbackToNextModel(err)) {
         continue;
@@ -347,10 +401,30 @@ function mapGeminiClientError(err: unknown): Error {
     return new InvalidGeminiKeyError();
   }
 
+  if (statusRaw === 404 || /not found|models\//i.test(rawMessage)) {
+    return new Error(
+      'Nenhum modelo Gemini disponível respondeu para esta chave. Verifique a prioridade de modelos em Configurações → Inteligência Artificial.'
+    );
+  }
+
+  if (statusRaw === 400 || /invalid_argument|invalid argument|unsupported/i.test(rawMessage)) {
+    return new Error(
+      'O modelo Gemini recusou os parâmetros da requisição. Tente novamente ou ajuste a prioridade de modelos em Configurações → Inteligência Artificial.'
+    );
+  }
+
   if (statusRaw === 503 || /unavailable|overloaded/i.test(rawMessage)) {
     return new Error(
       'O serviço Gemini está temporariamente sobrecarregado. Tente novamente em alguns segundos; os recursos locais seguem funcionando.'
     );
+  }
+
+  if (/formato inesperado|json/i.test(rawMessage) && !(err instanceof SyntaxError)) {
+    return err instanceof Error ? err : new Error(rawMessage);
+  }
+
+  if (err instanceof SyntaxError) {
+    return new Error('A resposta da IA veio em formato inesperado. Tente novamente.');
   }
 
   if (/failed to fetch|networkerror|load failed|fetch/i.test(rawMessage)) {
@@ -1629,31 +1703,22 @@ export async function testGeminiApiKey(apiKeyRaw: string): Promise<{ valid: bool
 
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: 'Ping',
+    const response = await generateTextWithModelPriority(ai, {
+      contents: 'Responda apenas: ok',
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
-    const text = response.text || '';
-    if (text !== undefined) {
+    if (typeof response.text === 'string' && response.text.trim().length > 0) {
       return { valid: true, message: 'Chave válida e conectada' };
     }
-    return { valid: false, message: 'Chave inválida ou sem cota' };
+    return { valid: false, message: 'O modelo respondeu vazio. Tente novamente.' };
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : String(err ?? '');
-    const statusRaw =
-      err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
-        ? (err as { status: number }).status
-        : 0;
-    if (statusRaw === 401 || statusRaw === 403 || /api[_\s]?key|permission|unauthenticated|invalid/i.test(rawMsg)) {
-      return { valid: false, message: 'Chave inválida ou sem cota' };
+    const mapped = mapGeminiClientError(err);
+    if (isInvalidGeminiKeyError(mapped)) {
+      return { valid: false, message: 'Chave inválida ou sem permissão.' };
     }
-    if (statusRaw === 429 || /quota|rate|resource_exhausted/i.test(rawMsg)) {
-      return { valid: false, message: 'Chave válida, mas com cota esgotada (429)' };
-    }
-    return { valid: true, message: 'Chave válida e conectada' };
+    return { valid: false, message: mapped.message };
   }
 }
 

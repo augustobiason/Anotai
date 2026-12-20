@@ -15,7 +15,6 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  Scale,
   Star,
   Trash2,
   X,
@@ -27,7 +26,6 @@ import { TemporalProximityBadge } from '../TemporalProximityBadge';
 import { scrollToTop } from '../../utils/scrollReset';
 import { useAnotai } from '../../context/AnotaiContext';
 import type {
-  EpistemicType,
   KnowledgeRecord,
   ObjectiveHorizon,
   Project,
@@ -35,7 +33,6 @@ import type {
   ProjectStatus,
 } from '../../types/anotai';
 import {
-  EPISTEMIC_LABELS,
   EXTERNAL_PROVIDER_LABELS,
   OBJECTIVE_HORIZON_LABELS,
   PRIVACY_LABELS,
@@ -44,7 +41,6 @@ import {
   RECORD_TYPE_LABELS,
 } from '../../types/anotai';
 import {
-  computeEpistemicBreakdown,
   computeProjectOverallProgress,
   isSafeUrl,
   isTaskRecordType,
@@ -85,7 +81,6 @@ export function ProjectsView() {
   const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'todos'>('todos');
   const [areaFilter, setAreaFilter] = useState<string>('todas');
   const [activeFront, setActiveFront] = useState<string>('todas');
-  const [epistemicFilter, setEpistemicFilter] = useState<EpistemicType | 'todos'>('todos');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [completedAndArchivedOpen, setCompletedAndArchivedOpen] = useState(false);
 
@@ -170,7 +165,6 @@ export function ProjectsView() {
 
   const openWorkspace = (id: string) => {
     setActiveFront('todas');
-    setEpistemicFilter('todos');
     setCompletedAndArchivedOpen(false);
     setTaskError('');
     setSelectedProjectId(id);
@@ -292,7 +286,6 @@ export function ProjectsView() {
     );
     const matchesProjectFilters = (rec: (typeof records)[number]) => {
       if (activeFront !== 'todas' && rec.frontName !== activeFront) return false;
-      if (epistemicFilter !== 'todos' && rec.epistemicType !== epistemicFilter) return false;
       return true;
     };
 
@@ -369,7 +362,6 @@ export function ProjectsView() {
     const selectedHorizon = resolveProjectHorizon(selectedProject);
     const selectedIsFav = Boolean(selectedProject.isFavorite || selectedProject.isFeatured);
     const projectRefs = externalRefs.filter((r) => r.projectId === selectedProject.id);
-    const breakdown = computeEpistemicBreakdown(projectRecordsActive);
     const areaNames = selectedProject.areaIds
       .map((id) => areaById.get(id))
       .filter(Boolean)
@@ -385,7 +377,6 @@ export function ProjectsView() {
             onClick={() => {
               setSelectedProjectId(null);
               setActiveFront('todas');
-              setEpistemicFilter('todos');
               setCompletedAndArchivedOpen(false);
             }}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)]"
@@ -493,7 +484,6 @@ export function ProjectsView() {
                       activeFront !== 'todas'
                         ? activeFront
                         : selectedProject.fronts[0] ?? null,
-                    epistemicType: epistemicFilter !== 'todos' ? epistemicFilter : 'nao_definido',
                   })
                 }
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-foreground)] hover:bg-[var(--accent-hover)]"
@@ -505,103 +495,40 @@ export function ProjectsView() {
           </div>
         </div>
 
-        {/* Optional Fronts & Epistemic Filters */}
-        {(selectedProject.requiresEpistemicTag || selectedProject.fronts.length > 0) && (
-          <div className="space-y-4">
-            {selectedProject.requiresEpistemicTag && (
-              <section className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
-                    <Scale className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                    <span>Distinção epistêmica</span>
-                  </div>
-                  {epistemicFilter !== 'todos' && (
-                    <button
-                      type="button"
-                      onClick={() => setEpistemicFilter('todos')}
-                      className="text-xs font-medium text-[var(--accent)] hover:underline"
-                    >
-                      Mostrar todas as naturezas
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] sm:grid-cols-5">
-                  {breakdown.map((item, idx) => {
-                    const active = epistemicFilter === item.type;
-                    return (
-                      <button
-                        key={item.type}
-                        type="button"
-                        onClick={() =>
-                          setEpistemicFilter((prev) => (prev === item.type ? 'todos' : item.type))
-                        }
-                        aria-pressed={active}
-                        className={`border-[var(--border)] px-4 py-2.5 text-left transition-colors ${
-                          idx > 0 ? 'sm:border-l' : ''
-                        } ${idx % 2 === 1 ? 'border-l sm:border-l' : ''} ${
-                          idx >= 2 ? 'border-t sm:border-t-0' : ''
-                        } ${
-                          active
-                            ? 'bg-[var(--accent-soft)]'
-                            : 'hover:bg-[var(--surface-subtle)]'
-                        }`}
-                      >
-                        <p
-                          className={`text-xs ${
-                            active ? 'font-semibold text-[var(--accent)]' : 'text-[var(--muted)]'
-                          }`}
-                        >
-                          {item.label}
-                        </p>
-                        <p
-                          className={`font-mono-tabular mt-0.5 text-lg font-medium tabular-nums ${
-                            active ? 'text-[var(--accent)]' : 'text-[var(--foreground)]'
-                          }`}
-                        >
-                          {item.count}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {selectedProject.fronts.length > 0 && (
-              <div className="overflow-x-auto pb-1">
-                <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
+        {/* Optional Fronts */}
+        {selectedProject.fronts.length > 0 && (
+          <div className="overflow-x-auto pb-1">
+            <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--surface-subtle)] p-1">
+              <button
+                type="button"
+                onClick={() => setActiveFront('todas')}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  activeFront === 'todas'
+                    ? 'bg-[var(--surface)] text-[var(--foreground)]'
+                    : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                Todas as frentes ({projectRecordsActive.length})
+              </button>
+              {selectedProject.fronts.map((front) => {
+                const count = projectRecordsActive.filter((r) => r.frontName === front).length;
+                const active = activeFront === front;
+                return (
                   <button
+                    key={front}
                     type="button"
-                    onClick={() => setActiveFront('todas')}
+                    onClick={() => setActiveFront(front)}
                     className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      activeFront === 'todas'
+                      active
                         ? 'bg-[var(--surface)] text-[var(--foreground)]'
                         : 'text-[var(--muted)] hover:text-[var(--foreground)]'
                     }`}
                   >
-                    Todas as frentes ({projectRecordsActive.length})
+                    {front} ({count})
                   </button>
-                  {selectedProject.fronts.map((front) => {
-                    const count = projectRecordsActive.filter((r) => r.frontName === front).length;
-                    const active = activeFront === front;
-                    return (
-                      <button
-                        key={front}
-                        type="button"
-                        onClick={() => setActiveFront(front)}
-                        className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                          active
-                            ? 'bg-[var(--surface)] text-[var(--foreground)]'
-                            : 'text-[var(--muted)] hover:text-[var(--foreground)]'
-                        }`}
-                      >
-                        {front} ({count})
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -850,7 +777,6 @@ export function ProjectsView() {
                     areaIds: selectedProject.areaIds.slice(0, 1),
                     projectId: selectedProject.id,
                     frontName: activeFront !== 'todas' ? activeFront : null,
-                    epistemicType: epistemicFilter !== 'todos' ? epistemicFilter : 'nao_definido',
                   })
                 }
                 className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
@@ -866,7 +792,6 @@ export function ProjectsView() {
                     areaIds: selectedProject.areaIds.slice(0, 1),
                     projectId: selectedProject.id,
                     frontName: activeFront !== 'todas' ? activeFront : null,
-                    epistemicType: epistemicFilter !== 'todos' ? epistemicFilter : 'nao_definido',
                   })
                 }
                 className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
@@ -898,13 +823,8 @@ export function ProjectsView() {
                       </h3>
                       <p className="mt-1 text-xs text-[var(--muted)]">
                         <strong className="font-medium text-[var(--foreground)]">
-                          {rec.epistemicType !== 'nao_definido'
-                            ? EPISTEMIC_LABELS[rec.epistemicType]
-                            : RECORD_TYPE_LABELS[rec.recordType]}
+                          {RECORD_TYPE_LABELS[rec.recordType]}
                         </strong>
-                        {rec.epistemicType !== 'nao_definido'
-                          ? ` · ${RECORD_TYPE_LABELS[rec.recordType]}`
-                          : ''}
                         {rec.frontName ? ` · ${rec.frontName}` : ''}
                         {rec.privacyLevel !== 'pessoal'
                           ? ` · ${PRIVACY_LABELS[rec.privacyLevel]}`
@@ -1951,17 +1871,6 @@ function ProjectFormModal({
                 className="accent-[var(--accent)]"
               />
               <span>Marcar como favorito (fixar no topo e em Em destaque)</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={requiresEpistemicTag}
-                onChange={(e) => onRequiresEpistemicChange(e.target.checked)}
-                className="accent-[var(--accent)]"
-              />
-              <span>
-                Exibir painel de distinção epistêmica (classificação assistida por IA)
-              </span>
             </label>
           </div>
         </div>
