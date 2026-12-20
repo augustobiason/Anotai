@@ -872,10 +872,16 @@ export function AiAssistantDrawer() {
                 {loading && (
                   <div
                     aria-busy="true"
-                    className="flex items-center gap-2 text-xs text-[var(--muted)]"
+                    className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/70 px-4 py-3"
                   >
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-                    <span>Consultando registros permitidos...</span>
+                    <div className="flex items-center gap-1.5" aria-hidden="true">
+                      <span className="h-2 w-2 rounded-full bg-[var(--accent)] anotai-ai-node-1" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent)] anotai-ai-node-2" />
+                      <span className="h-2 w-2 rounded-full bg-[var(--accent)] anotai-ai-node-3" />
+                    </div>
+                    <span className="font-mono-tabular text-xs font-medium text-[var(--foreground)] tracking-tight">
+                      Gemini pensando e cruzando dados...
+                    </span>
                   </div>
                 )}
                 <div ref={scrollEndRef} />

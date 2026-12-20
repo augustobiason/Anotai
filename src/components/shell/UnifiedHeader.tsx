@@ -48,7 +48,7 @@ export function renderSyncChipIcon(
   }
   if (state === 'syncing') {
     return (
-      <RefreshCw className={`${sizeClass} animate-spin`} strokeWidth={1.85} aria-hidden="true" />
+      <Cloud className={`${sizeClass} text-[var(--accent)] anotai-sync-orbital`} strokeWidth={2} aria-hidden="true" />
     );
   }
   if (state === 'error') {

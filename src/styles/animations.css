@@ -1,0 +1,74 @@
+@keyframes anotai-orbit-pulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.6;
+    box-shadow: 0 0 0 0 rgba(169, 74, 42, 0.35);
+  }
+  70% {
+    transform: scale(1.12);
+    opacity: 1;
+    box-shadow: 0 0 0 8px rgba(169, 74, 42, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    opacity: 0.6;
+    box-shadow: 0 0 0 0 rgba(169, 74, 42, 0);
+  }
+}
+
+@keyframes anotai-ai-neural-wave {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translateY(-5px) scale(1.2);
+    opacity: 1;
+  }
+}
+
+@keyframes anotai-ai-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.anotai-sync-orbital {
+  animation: anotai-orbit-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.anotai-ai-node-1 {
+  animation: anotai-ai-neural-wave 1.4s ease-in-out infinite 0s;
+}
+
+.anotai-ai-node-2 {
+  animation: anotai-ai-neural-wave 1.4s ease-in-out infinite 0.2s;
+}
+
+.anotai-ai-node-3 {
+  animation: anotai-ai-neural-wave 1.4s ease-in-out infinite 0.4s;
+}
+
+.anotai-ai-shimmer-bg {
+  background: linear-gradient(
+    90deg,
+    var(--surface-subtle) 0%,
+    var(--surface-hover) 50%,
+    var(--surface-subtle) 100%
+  );
+  background-size: 200% 100%;
+  animation: anotai-ai-shimmer 2.2s infinite linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anotai-sync-orbital,
+  .anotai-ai-node-1,
+  .anotai-ai-node-2,
+  .anotai-ai-node-3,
+  .anotai-ai-shimmer-bg {
+    animation: none !important;
+  }
+}

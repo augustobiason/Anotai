@@ -1,5 +1,5 @@
 import React from 'react';
-import { FlaskConical, LogOut, RefreshCw } from 'lucide-react';
+import { Cloud, FlaskConical, LogOut, RefreshCw } from 'lucide-react';
 import {
   getSyncChipClass,
   renderSyncChipIcon,
@@ -96,8 +96,8 @@ export const SidebarUserFooter: React.FC<SidebarUserFooterProps> = ({
                 title="Sincronizar agora"
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] disabled:opacity-50"
               >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${syncChip.state === 'syncing' ? 'animate-spin text-[var(--accent)]' : ''}`}
+                <Cloud
+                  className={`h-3.5 w-3.5 ${syncChip.state === 'syncing' ? 'text-[var(--accent)] anotai-sync-orbital' : 'text-[var(--muted)]'}`}
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
