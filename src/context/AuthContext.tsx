@@ -33,6 +33,7 @@ import {
   hasAnotaiCoreAccess,
   isBetaTesterProfile,
   isBootstrapAdminEmail,
+  isLocalPreviewEnvironment,
   isSandboxSessionActive,
   isValidPermissionsObject,
   permissionsToLegacyRoleAndModules,
@@ -47,16 +48,16 @@ const LAST_UID_STORAGE_KEY = 'anotai_last_uid';
 
 const SANDBOX_USER: AuthUserSummary = {
   uid: SANDBOX_TEST_UID,
-  email: 'sandbox@anotai.local',
-  displayName: 'Modo de Teste (Sandbox)',
+  email: 'preview@anotai.local',
+  displayName: 'Preview Local',
   emailVerified: false,
   photoURL: null,
 };
 
 const SANDBOX_PROFILE: UserProfileDoc = {
   ownerUid: SANDBOX_TEST_UID,
-  email: 'sandbox@anotai.local',
-  displayName: 'Modo de Teste (Sandbox)',
+  email: 'preview@anotai.local',
+  displayName: 'Preview Local',
   role: 'admin',
   modules: [...ALL_ANOTAI_MODULES],
   isAdmin: true,
@@ -198,6 +199,7 @@ interface AuthContextValue {
   firebaseConfigured: boolean;
   authReady: boolean;
   isTestMode: boolean;
+  canUseLocalPreview: boolean;
   user: AuthUserSummary | null;
   userProfile: UserProfileDoc | null;
   profileReady: boolean;
@@ -432,7 +434,8 @@ function clearSandboxLocalStorageKeys(): void {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const initialTestMode = isSandboxSessionActive();
+  const canUseLocalPreview = isLocalPreviewEnvironment();
+  const initialTestMode = canUseLocalPreview && isSandboxSessionActive();
   const [isTestMode, setIsTestMode] = useState<boolean>(initialTestMode);
   const [authReady, setAuthReady] = useState(!FIREBASE_CONFIGURED || initialTestMode);
   const [user, setUser] = useState<AuthUserSummary | null>(initialTestMode ? SANDBOX_USER : null);
@@ -519,6 +522,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [isTestMode]);
 
   const enterTestMode = useCallback(() => {
+    if (!isLocalPreviewEnvironment()) return;
     setAuthError('');
     setSandboxSessionActive(true);
     setIsTestMode(true);
@@ -616,6 +620,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         firebaseConfigured: FIREBASE_CONFIGURED,
         authReady,
         isTestMode,
+        canUseLocalPreview,
         user,
         userProfile,
         profileReady,

@@ -204,7 +204,7 @@ function parseBackupFileText(raw: string): AnotaiBackupPayload | null {
 }
 
 export function SettingsView() {
-  const { user, isAdmin, isTestMode, enterTestMode, exitTestMode, refreshUserProfile } = useAuth();
+  const { user, isAdmin, isTestMode, exitTestMode, refreshUserProfile } = useAuth();
   const {
     syncing,
     lastSyncedAt,
@@ -1812,16 +1812,6 @@ export function SettingsView() {
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => enterTestMode()}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                        >
-                          <FlaskConical className="h-3.5 w-3.5" />
-                          <span>Entrar em Sandbox</span>
-                        </button>
-                      )}
                       <button
                         type="button"
                         onClick={() => void signOutSafely()}

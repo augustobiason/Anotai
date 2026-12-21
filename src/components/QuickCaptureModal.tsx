@@ -1143,7 +1143,7 @@ export function QuickCaptureModal() {
                     type="text"
                     value={sourceLabel}
                     onChange={(e) => setSourceLabel(e.target.value)}
-                    placeholder="Ex.: Diário Oficial, livro, entrevista"
+                    placeholder="Ex.: Livro, artigo, site oficial"
                     className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base text-[var(--foreground)] sm:text-sm"
                   />
                 </div>

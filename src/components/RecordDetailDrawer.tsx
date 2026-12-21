@@ -1268,7 +1268,7 @@ export function RecordDetailDrawer() {
                       type="text"
                       value={sourceLabel}
                       onChange={(e) => setSourceLabel(e.target.value)}
-                      placeholder="Ex.: Diário Oficial, ata, entrevista"
+                      placeholder="Ex.: Livro, artigo, site oficial"
                       className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm"
                     />
                   </div>
@@ -1375,7 +1375,7 @@ export function RecordDetailDrawer() {
                 <div>
                   <h3 className="text-sm font-semibold">Registros vinculados</h3>
                   <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    Conecte fontes, pautas, decisões e ideias relacionadas.
+                    Conecte fontes, notas, decisões e ideias relacionadas.
                   </p>
                   {linkedRecords.length === 0 ? (
                     <p className="mt-4 text-sm text-[var(--muted)]">

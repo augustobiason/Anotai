@@ -18,17 +18,17 @@ import type { KnowledgeRecord, LifeArea, Project, RadarItem } from '../types/ano
 const baseRec: KnowledgeRecord = {
   id: 'rec-base',
   recordType: 'nota',
-  title: 'Sessão ordinária da Câmara',
-  content: 'Resumo da audiência sobre mobilidade urbana.',
-  areaIds: ['area-jornalismo'],
-  projectId: 'proj-politica-avare',
-  frontName: 'Observatório municipal',
+  title: 'Reunião de planejamento anual',
+  content: 'Resumo da conversa sobre orçamento doméstico.',
+  areaIds: ['area-casa'],
+  projectId: 'proj-viagem-ferias',
+  frontName: 'Roteiro',
   status: 'ativo',
   epistemicType: 'fato',
   privacyLevel: 'pessoal',
-  tags: [{ label: 'Avaré', dimension: 'assunto' }],
-  sourceUrl: 'https://camaraavare.sp.gov.br/ata',
-  sourceLabel: 'Ata oficial',
+  tags: [{ label: 'Planejamento', dimension: 'assunto' }],
+  sourceUrl: 'https://example.com.br/guia',
+  sourceLabel: 'Guia de referência',
   attachments: [
     {
       id: 'att-1',
@@ -119,15 +119,15 @@ test('cosineSimilarity and scoreToMatchTier compute accurate normalized similari
 test('generateLocalRadarSignals detects signals, skips Sensível records, and deduplicates existing titles', () => {
   const now = new Date('2026-12-08T12:00:00.000Z');
   const proj: Project = {
-    id: 'proj-pa',
-    name: 'Política Avaré',
-    purpose: 'Cobertura',
-    areaIds: ['area-jornalismo'],
+    id: 'proj-plan',
+    name: 'Organização da casa',
+    purpose: 'Planejamento',
+    areaIds: ['area-casa'],
     objectiveId: null,
     mode: 'continuo',
     status: 'em_desenvolvimento',
     nextAction: '',
-    fronts: ['Observatório'],
+    fronts: ['Manutenção'],
     isFeatured: true,
     requiresEpistemicTag: true,
     createdAt: '2026-11-01T10:00:00.000Z',
@@ -137,7 +137,7 @@ test('generateLocalRadarSignals detects signals, skips Sensível records, and de
   const unclassified: KnowledgeRecord = {
     ...baseRec,
     id: 'rec-u1',
-    projectId: 'proj-pa',
+    projectId: 'proj-plan',
     epistemicType: 'nao_definido',
   };
   const sensitiveHyp: KnowledgeRecord = {
@@ -250,8 +250,8 @@ test('multi-scope AI helpers toggle tokens, filter union of projects and areas, 
   const areas: LifeArea[] = [
     {
       id: 'a1',
-      name: 'Jornalismo e Apuração',
-      icon: 'newspaper',
+      name: 'Estudos e Leitura',
+      icon: 'book',
       description: '',
       order: 1,
       archived: false,
@@ -282,7 +282,7 @@ test('multi-scope AI helpers toggle tokens, filter union of projects and areas, 
   const projects: Project[] = [
     {
       id: 'p1',
-      name: 'Política Avaré',
+      name: 'Viagem de férias',
       purpose: '',
       areaIds: ['a1'],
       objectiveId: null,
@@ -313,10 +313,10 @@ test('multi-scope AI helpers toggle tokens, filter union of projects and areas, 
   ];
 
   assert.equal(formatAiScopeLabel([], areas, projects), 'Toda a base permitida');
-  assert.equal(formatAiScopeLabel(['project:p1'], areas, projects), 'Projeto: Política Avaré');
+  assert.equal(formatAiScopeLabel(['project:p1'], areas, projects), 'Projeto: Viagem de férias');
   assert.equal(
     formatAiScopeLabel(['project:p1', 'area:a2'], areas, projects),
-    'Projeto: Política Avaré + Área: Saúde e Bem-estar Integrado'
+    'Projeto: Viagem de férias + Área: Saúde e Bem-estar Integrado'
   );
   assert.equal(resolveAiScopeEntries(['project:p1', 'project:missing'], areas, projects).length, 1);
 

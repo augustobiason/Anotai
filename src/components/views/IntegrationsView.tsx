@@ -85,7 +85,7 @@ const GMAIL_DESTINATION_TYPES: RecordType[] = [
 ];
 
 const GMAIL_QUERY_HINTS = [
-  'audiência pública',
+  'fatura',
   'has:attachment',
   'newer_than:14d',
   'convite',
@@ -1767,7 +1767,7 @@ export function IntegrationsView() {
                   type="text"
                   value={gmailQuery}
                   onChange={(e) => setGmailQuery(e.target.value)}
-                  placeholder='Ex.: from:camaraavare, "audiência pública", newer_than:30d'
+                  placeholder='Ex.: "fatura", "reserva", newer_than:30d'
                   aria-label="Buscar mensagens no Gmail"
                   className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] pl-9 pr-3 text-sm text-[var(--foreground)] placeholder:text-[var(--muted-soft)]"
                 />

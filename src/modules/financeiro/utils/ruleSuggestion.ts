@@ -62,7 +62,6 @@ const NOISE_WORDS = new Set([
   'sp',
   'rj',
   'mg',
-  'avare',
   'paulo',
   'sao',
   'outro',

@@ -11,6 +11,7 @@ import {
   getDefaultPathForRole,
   getRouterBasename,
   isBootstrapAdminEmail,
+  isLocalPreviewEnvironment,
   isSandboxSessionActive,
   moduleToPath,
   normalizePathname,
@@ -133,6 +134,21 @@ test('isSandboxSessionActive defaults to false in non-browser environment and lo
   assert.ok(bundle.sharedSpaces.length > 0);
   assert.ok(bundle.sharedTransactions.length > 0);
   assert.equal(bundle.financeEntries[0]?.ownerUid, SANDBOX_TEST_UID);
+});
+
+test('isLocalPreviewEnvironment allows only localhost and AI Studio preview hosts', () => {
+  assert.equal(isLocalPreviewEnvironment('localhost'), true);
+  assert.equal(isLocalPreviewEnvironment('127.0.0.1'), true);
+  assert.equal(isLocalPreviewEnvironment('0.0.0.0'), true);
+  assert.equal(isLocalPreviewEnvironment('::1'), true);
+  assert.equal(isLocalPreviewEnvironment('[::1]'), true);
+  assert.equal(isLocalPreviewEnvironment('ais-dev-abc123.us-east1.run.app'), true);
+  assert.equal(isLocalPreviewEnvironment('ais-pre-abc123.us-east1.run.app'), true);
+  assert.equal(isLocalPreviewEnvironment('app.aistudio.google.com'), true);
+  assert.equal(isLocalPreviewEnvironment('demo.usercontent.goog'), true);
+  assert.equal(isLocalPreviewEnvironment('usuario.github.io'), false);
+  assert.equal(isLocalPreviewEnvironment('example.com'), false);
+  assert.equal(isLocalPreviewEnvironment(''), false);
 });
 
 test('granular per-module permissions isolate modules independently of isAdmin', async () => {

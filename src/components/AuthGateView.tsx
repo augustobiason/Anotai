@@ -15,7 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAnotai } from '../context/AnotaiContext';
 
 export function AuthGateView() {
-  const { authLoading, authError, signInWithGoogle, enterTestMode } = useAuth();
+  const { authLoading, authError, canUseLocalPreview, signInWithGoogle, enterTestMode } = useAuth();
   const { resolvedTheme, toggleTheme, isOnline } = useAnotai();
 
   return (
@@ -112,20 +112,22 @@ export function AuthGateView() {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={enterTestMode}
-                disabled={authLoading}
-                className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 px-4 py-2 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-60"
-              >
-                <FlaskConical className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
-                Entrar em Modo de Teste
-              </button>
+              {canUseLocalPreview && (
+                <button
+                  type="button"
+                  onClick={enterTestMode}
+                  disabled={authLoading}
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 px-4 py-2 text-xs font-medium text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)] disabled:opacity-60"
+                >
+                  <FlaskConical className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+                  Continuar em Preview Local
+                </button>
+              )}
 
               <p className="border-t border-[var(--border)] pt-4 text-[11px] leading-relaxed text-[var(--muted-soft)]">
-                Por segurança em aparelhos compartilhados, não há acesso anônimo sem login. O Modo
-                de Teste usa apenas dados fictícios temporários no navegador, sem contato com a
-                nuvem.
+                {canUseLocalPreview
+                  ? 'O Preview Local está disponível apenas neste ambiente de desenvolvimento e usa dados fictícios temporários no navegador, sem gravar no Firestore.'
+                  : 'Por segurança em aparelhos compartilhados, cada conta precisa de autenticação Google para acessar seus próprios registros.'}
               </p>
             </div>
           </div>

@@ -113,7 +113,7 @@ function mapItemDoc(
 ): ShoppingItem | null {
   const name = cleanDisplayShoppingName(String(data.name || ''));
   if (!name) return null;
-  const categoryId = sanitizeFirestoreId(String(data.categoryId || 'cat_outros'), 'cat');
+  const categoryId = sanitizeFirestoreId(String(data.categoryId || 'cat_pessoal'), 'cat');
   const rawListId = String(data.listId || fallbackListId || '').trim();
   const listId = rawListId
     ? sanitizeFirestoreId(rawListId, 'lst')
@@ -128,7 +128,7 @@ function mapItemDoc(
     name,
     normalizedName: normalizeShoppingName(String(data.normalizedName || name)),
     categoryId,
-    categoryName: cleanDisplayShoppingName(String(data.categoryName || 'Outros')).slice(0, 80),
+    categoryName: cleanDisplayShoppingName(String(data.categoryName || 'Pessoal')).slice(0, 80),
     isShared: expectShared,
     checked: Boolean(data.checked),
     checkedByUid: String(data.checkedByUid || ''),
@@ -150,7 +150,7 @@ function mapCatalogDoc(
 ): ShoppingCatalogEntry | null {
   const name = cleanDisplayShoppingName(String(data.name || ''));
   if (!name) return null;
-  const categoryId = sanitizeFirestoreId(String(data.categoryId || 'cat_outros'), 'cat');
+  const categoryId = sanitizeFirestoreId(String(data.categoryId || 'cat_pessoal'), 'cat');
   const rawCount = Number(data.usageCount);
   return {
     id: sanitizeFirestoreId(String(data.id || docId), 'scat'),
@@ -159,7 +159,7 @@ function mapCatalogDoc(
     name,
     normalizedName: normalizeShoppingName(String(data.normalizedName || name)),
     categoryId,
-    categoryName: cleanDisplayShoppingName(String(data.categoryName || 'Outros')).slice(0, 80),
+    categoryName: cleanDisplayShoppingName(String(data.categoryName || 'Pessoal')).slice(0, 80),
     isShared: expectShared,
     usageCount: Number.isFinite(rawCount) && rawCount >= 1 ? Math.round(rawCount) : 1,
     lastAddedAt: String(data.lastAddedAt || new Date().toISOString()),

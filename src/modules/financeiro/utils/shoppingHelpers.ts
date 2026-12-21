@@ -23,12 +23,9 @@ export const DEFAULT_SHOPPING_CATEGORIES: ReadonlyArray<{
   isShared: boolean;
   sortOrder: number;
 }> = [
-  { id: 'cat_mercado', name: 'Mercado', isShared: true, sortOrder: 10 },
-  { id: 'cat_casa', name: 'Casa', isShared: true, sortOrder: 20 },
-  { id: 'cat_feira', name: 'Feira / Hortifrúti', isShared: true, sortOrder: 30 },
-  { id: 'cat_pessoal', name: 'Pessoal', isShared: false, sortOrder: 40 },
-  { id: 'cat_farmacia', name: 'Farmácia / Cuidados', isShared: false, sortOrder: 50 },
-  { id: 'cat_outros', name: 'Outros', isShared: false, sortOrder: 60 },
+  { id: 'cat_pessoal', name: 'Pessoal', isShared: false, sortOrder: 10 },
+  { id: 'cat_mercado', name: 'Mercado', isShared: true, sortOrder: 20 },
+  { id: 'cat_casa', name: 'Casa', isShared: true, sortOrder: 30 },
 ];
 
 export const DEFAULT_CATEGORY_ID = 'cat_mercado';
@@ -440,23 +437,20 @@ export function buildSandboxShoppingSeed(uid: string): {
       checkedByUid: checked ? safeUid : '',
       checkedAt: checked ? iso(Math.max(1, minutesAgo - 5)) : '',
       addedByUid: safeUid,
-      addedByName: 'Modo de Teste (Sandbox)',
+      addedByName: 'Preview Local',
       clientCreatedAt: iso(minutesAgo),
       clientUpdatedAt: iso(minutesAgo),
     };
   };
 
   const items: ShoppingItem[] = [
-    mkItem('shp_demo_1', 'Café em grãos', 'cat_mercado', false, 50),
+    mkItem('shp_demo_1', 'Café em pó', 'cat_mercado', false, 50),
     mkItem('shp_demo_2', 'Leite integral', 'cat_mercado', false, 45),
-    mkItem('shp_demo_3', 'Bananas prata', 'cat_feira', false, 35),
-    mkItem('shp_demo_4', 'Tomate italiano', 'cat_feira', false, 30),
-    mkItem('shp_demo_5', 'Detergente neutro', 'cat_casa', false, 25),
-    mkItem('shp_demo_6', 'Protetor solar facial', 'cat_farmacia', false, 20),
-    mkItem('shp_demo_7', 'Pão de fermentação natural', 'cat_mercado', true, 120),
-    mkItem('shp_demo_8', 'Papel toalha', 'cat_casa', true, 90),
-    mkItem('shp_demo_9', 'Carvão vegetal', 'cat_casa', false, 15),
-    mkItem('shp_demo_10', 'Limão tahiti', 'cat_feira', false, 12),
+    mkItem('shp_demo_3', 'Frutas da semana', 'cat_mercado', false, 35),
+    mkItem('shp_demo_4', 'Detergente neutro', 'cat_casa', false, 25),
+    mkItem('shp_demo_5', 'Papel toalha', 'cat_casa', true, 90),
+    mkItem('shp_demo_6', 'Protetor solar', 'cat_pessoal', false, 20),
+    mkItem('shp_demo_7', 'Pão integral', 'cat_mercado', true, 120),
   ];
 
   const mkCatalog = (
@@ -486,16 +480,13 @@ export function buildSandboxShoppingSeed(uid: string): {
   const catalog: ShoppingCatalogEntry[] = [
     mkCatalog('Arroz integral', 'cat_mercado', 9, 180),
     mkCatalog('Azeite extra virgem', 'cat_mercado', 7, 240),
-    mkCatalog('Iogurte natural', 'cat_mercado', 6, 320),
-    mkCatalog('Ovos caipiras', 'cat_feira', 11, 150),
-    mkCatalog('Limão tahiti', 'cat_feira', 8, 210),
-    mkCatalog('Abacate', 'cat_feira', 5, 360),
+    mkCatalog('Ovos', 'cat_mercado', 11, 150),
     mkCatalog('Sabão líquido', 'cat_casa', 6, 400),
     mkCatalog('Saco de lixo 50L', 'cat_casa', 5, 420),
-    mkCatalog('Fio dental', 'cat_farmacia', 7, 290),
-    mkCatalog('Vitamina D', 'cat_farmacia', 4, 500),
+    mkCatalog('Lâmpada LED', 'cat_casa', 3, 700),
+    mkCatalog('Fio dental', 'cat_pessoal', 7, 290),
+    mkCatalog('Shampoo', 'cat_pessoal', 5, 500),
     mkCatalog('Caderno de anotações', 'cat_pessoal', 3, 600),
-    mkCatalog('Pilha AA', 'cat_outros', 3, 700),
   ];
 
   return { lists, categories, items, catalog };

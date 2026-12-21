@@ -115,7 +115,7 @@ export const AREA_ICON_OPTIONS: AreaIconOption[] = [
   // Essenciais (12 originais preservados)
   { key: 'user', label: 'Pessoa', category: 'essenciais', keywords: 'eu pessoal identidade' },
   { key: 'briefcase', label: 'Carreira', category: 'essenciais', keywords: 'trabalho emprego negocio' },
-  { key: 'newspaper', label: 'Jornalismo', category: 'essenciais', keywords: 'noticia pauta imprensa coluna' },
+  { key: 'newspaper', label: 'Notícias', category: 'essenciais', keywords: 'noticia artigo leitura imprensa' },
   { key: 'heart', label: 'Saúde', category: 'essenciais', keywords: 'bem estar amor coracao' },
   { key: 'book', label: 'Estudos', category: 'essenciais', keywords: 'leitura livro aprender' },
   { key: 'wallet', label: 'Finanças', category: 'essenciais', keywords: 'dinheiro carteira gastos' },
@@ -123,7 +123,7 @@ export const AREA_ICON_OPTIONS: AreaIconOption[] = [
   { key: 'landmark', label: 'Cívico', category: 'essenciais', keywords: 'politica cidade governo publico' },
   { key: 'layers', label: 'Sistemas', category: 'essenciais', keywords: 'estrutura processos organizacao' },
   { key: 'target', label: 'Foco', category: 'essenciais', keywords: 'meta objetivo alvo' },
-  { key: 'pen', label: 'Escrita', category: 'essenciais', keywords: 'texto redacao diario autor' },
+  { key: 'pen', label: 'Escrita', category: 'essenciais', keywords: 'texto notas diario autor' },
   { key: 'folder', label: 'Arquivo', category: 'essenciais', keywords: 'pasta documentos referencia' },
 
   // Vida e saúde

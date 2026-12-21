@@ -1675,7 +1675,7 @@ export function ReviewsView({ embedded = false }: { embedded?: boolean } = {}) {
                 type="text"
                 value={newPriorityText}
                 onChange={(e) => setNewPriorityText(e.target.value)}
-                placeholder="Adicionar uma prioridade realista (ex.: concluir pauta sobre orçamento)..."
+                placeholder="Adicionar uma prioridade realista (ex.: organizar contas do mês)..."
                 className="min-h-[42px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none"
               />
               <button

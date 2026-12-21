@@ -158,12 +158,12 @@ test('formatDriveMimeLabel, buildCalendarDateRange and sanitizeExternalUrl handl
 test('resolveSelectedCalendarIds, sortAndUnifyCalendarEvents and formatCalendarAccessRole handle multi-calendar data', () => {
   const calendars: GoogleCalendarListItem[] = [
     { id: 'primary-cal', summary: 'Principal', accessRole: 'owner', primary: true, selected: true },
-    { id: 'spfc-cal', summary: 'Jogos SPFC', accessRole: 'reader', selected: false },
+    { id: 'sports-cal', summary: 'Treinos e Corrida', accessRole: 'reader', selected: false },
     { id: 'work-cal', summary: 'Trabalho', accessRole: 'writer', selected: true },
   ];
 
   assert.deepEqual(resolveSelectedCalendarIds(calendars, null), ['primary-cal', 'work-cal']);
-  assert.deepEqual(resolveSelectedCalendarIds(calendars, ['spfc-cal']), ['spfc-cal']);
+  assert.deepEqual(resolveSelectedCalendarIds(calendars, ['sports-cal']), ['sports-cal']);
   assert.deepEqual(resolveSelectedCalendarIds(calendars, []), []);
 
   assert.equal(formatCalendarAccessRole('owner'), 'Proprietário');
@@ -173,8 +173,8 @@ test('resolveSelectedCalendarIds, sortAndUnifyCalendarEvents and formatCalendarA
   const unified = sortAndUnifyCalendarEvents([
     {
       id: 'b',
-      calendarId: 'spfc-cal',
-      summary: 'Jogo SPFC',
+      calendarId: 'sports-cal',
+      summary: 'Corrida no parque',
       start: { dateTime: '2026-12-20T16:00:00Z' },
       end: { dateTime: '2026-12-20T18:00:00Z' },
     },
@@ -187,8 +187,8 @@ test('resolveSelectedCalendarIds, sortAndUnifyCalendarEvents and formatCalendarA
     },
     {
       id: 'b',
-      calendarId: 'spfc-cal',
-      summary: 'Jogo SPFC',
+      calendarId: 'sports-cal',
+      summary: 'Corrida no parque',
       start: { dateTime: '2026-12-20T16:00:00Z' },
       end: { dateTime: '2026-12-20T18:00:00Z' },
     },

@@ -547,7 +547,7 @@ export async function requestAiTriage(payload: {
             'Você é o motor de triagem editorial do Anotaí (em português do Brasil, tom sóbrio, sem emojis). ' +
             'Analise o registro e sugira classificação sem alterar ou inventar fatos. ' +
             'Use estritamente os IDs de área e projeto fornecidos (ou string vazia se nenhum se aplicar). ' +
-            'Para projetos com requiresEpistemicTag=true (ex.: Política Avaré), diferencie rigorosamente fato, interpretacao, opiniao, hipotese ou proposta. ' +
+            'Para projetos com requiresEpistemicTag=true, diferencie rigorosamente fato, interpretacao, opiniao, hipotese ou proposta. ' +
             'Se não houver evidência documental no texto, nunca marque como fato — prefira interpretacao, hipotese ou nao_definido.',
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
@@ -1070,7 +1070,7 @@ export async function requestAiRadarSuggestions(payload: {
         config: {
           systemInstruction:
             'Você é o módulo Radar do aplicativo pessoal Anotaí (em português do Brasil, tom editorial calmo e sóbrio, ZERO emojis, ZERO pontuações numéricas artificiais). ' +
-            'Gere de 2 a 4 sugestões realmente úteis: conexões não óbvias entre registros, lacunas em projetos ativos, desdobramentos de pautas (ex.: Política Avaré) ou próximos passos. ' +
+            'Gere de 2 a 4 sugestões realmente úteis: conexões não óbvias entre registros, lacunas em projetos ativos, desdobramentos temáticos ou próximos passos. ' +
             'Não repita títulos em sugestoesJaExistentesEvitarRepeticao. ' +
             'Cite apenas sourceRecordIds reais da entrada e classifique cada item rigorosamente em epistemicType (fato, interpretacao, hipotese ou proposta).',
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },

@@ -12,15 +12,15 @@ import type { LifeArea, Project } from '../types/anotai';
 
 const projects: Project[] = [
   {
-    id: 'p-pol',
-    slug: 'politica-avare',
-    name: 'Política Avaré',
+    id: 'p-trip',
+    slug: 'viagem-ferias',
+    name: 'Viagem de férias',
     purpose: '',
     areaIds: ['a-1'],
     mode: 'complexo',
     status: 'em_desenvolvimento',
     nextAction: '',
-    fronts: ['Frente 1', 'Frente 2', 'Frente 3', 'Frente 4'],
+    fronts: ['Roteiro', 'Hospedagem', 'Orçamento', 'Documentos'],
     isFeatured: true,
     requiresEpistemicTag: true,
     createdAt: '2026-01-01T00:00:00Z',
@@ -79,32 +79,32 @@ const areas: LifeArea[] = [
   },
 ];
 
-test('getDefaultFeaturedEntries prioritizes politica-avare when active', () => {
-  assert.deepEqual(getDefaultFeaturedEntries(projects), [{ kind: 'project', id: 'p-pol' }]);
+test('getDefaultFeaturedEntries picks the first featured active project', () => {
+  assert.deepEqual(getDefaultFeaturedEntries(projects), [{ kind: 'project', id: 'p-trip' }]);
   assert.deepEqual(getDefaultFeaturedEntries([projects[1]]), [{ kind: 'project', id: 'p-app' }]);
   assert.deepEqual(getDefaultFeaturedEntries([projects[2]]), []);
 });
 
 test('add, remove, and move featured entries handle duplicates and bounds safely', () => {
-  let list = addFeaturedEntry([], { kind: 'project', id: 'p-pol' });
-  list = addFeaturedEntry(list, { kind: 'project', id: 'p-pol' }); // duplicate ignored
+  let list = addFeaturedEntry([], { kind: 'project', id: 'p-trip' });
+  list = addFeaturedEntry(list, { kind: 'project', id: 'p-trip' }); // duplicate ignored
   list = addFeaturedEntry(list, { kind: 'area', id: 'a-1' });
   assert.equal(list.length, 2);
 
   // Moving first item up does nothing
-  assert.deepEqual(moveFeaturedEntry(list, { kind: 'project', id: 'p-pol' }, -1), list);
+  assert.deepEqual(moveFeaturedEntry(list, { kind: 'project', id: 'p-trip' }, -1), list);
   // Move second item up
   const swapped = moveFeaturedEntry(list, { kind: 'area', id: 'a-1' }, -1);
-  assert.deepEqual(swapped.map((e) => e.id), ['a-1', 'p-pol']);
+  assert.deepEqual(swapped.map((e) => e.id), ['a-1', 'p-trip']);
 
-  const removed = removeFeaturedEntry(swapped, { kind: 'project', id: 'p-pol' });
+  const removed = removeFeaturedEntry(swapped, { kind: 'project', id: 'p-trip' });
   assert.deepEqual(removed, [{ kind: 'area', id: 'a-1' }]);
 });
 
 test('resolveFeaturedEntries filters out archived/deleted items and formats metadata', () => {
   const resolved = resolveFeaturedEntries(
     [
-      { kind: 'project', id: 'p-pol' },
+      { kind: 'project', id: 'p-trip' },
       { kind: 'project', id: 'p-old' },
       { kind: 'area', id: 'a-1' },
       { kind: 'area', id: 'a-arch' },
@@ -114,7 +114,7 @@ test('resolveFeaturedEntries filters out archived/deleted items and formats meta
     areas
   );
   assert.equal(resolved.length, 2);
-  assert.equal(resolved[0].label, 'Política Avaré');
+  assert.equal(resolved[0].label, 'Viagem de férias');
   assert.equal(resolved[0].meta, '4 frentes');
   assert.equal(resolved[1].label, 'Cívico');
   assert.equal(resolved[1].areaIcon, 'landmark');

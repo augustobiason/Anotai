@@ -43,14 +43,14 @@ test('buildRecordInputFromShare targets Entrada directly without prior classific
   const input = buildRecordInputFromShare({
     title: 'Artigo de referência',
     text: 'Trecho salvo pelo celular.',
-    url: 'https://www.nexojornal.com.br/expresso/teste',
+    url: 'https://www.example.com.br/artigos/teste',
   });
 
   assert.equal(input.recordType, 'entrada');
   assert.equal(input.privacyLevel, 'pessoal');
   assert.equal(input.title, 'Artigo de referência');
   assert.equal(input.content, 'Trecho salvo pelo celular.');
-  assert.equal(input.sourceUrl, 'https://www.nexojornal.com.br/expresso/teste');
-  assert.equal(input.sourceLabel, 'nexojornal.com.br');
+  assert.equal(input.sourceUrl, 'https://www.example.com.br/artigos/teste');
+  assert.equal(input.sourceLabel, 'example.com.br');
   assert.deepEqual(input.tags, [{ label: 'compartilhado', dimension: 'origem' }]);
 });

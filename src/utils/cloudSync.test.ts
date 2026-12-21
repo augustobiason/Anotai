@@ -172,7 +172,7 @@ test('serializeReviewForCloud and serializeFinanceSnapshotForCloud produce exact
     blockers: '',
     learnings: '',
     decisions: '',
-    nextPriorities: ['Fechar pauta'],
+    nextPriorities: ['Revisar tarefas da semana'],
     rhythmNote: 'equilibrado',
     linkedFinanceMonth: null,
     completedAt: null,
@@ -264,13 +264,8 @@ test('normalizeDashboardConfig resolves colSpan defaults, splits entrada_projeto
       { id: 'resumo', colSpan: 1, visible: true, maxItems: undefined },
       { id: 'hoje', colSpan: 2, visible: true, maxItems: undefined },
       { id: 'financas', colSpan: 1, visible: true, maxItems: undefined },
-      { id: 'alertas', colSpan: 1, visible: true, maxItems: undefined },
       { id: 'lembrar', colSpan: 1, visible: true, maxItems: undefined },
-      { id: 'entrada', colSpan: 1, visible: true, maxItems: undefined },
       { id: 'projetos_destaque', colSpan: 1, visible: true, maxItems: 4 },
-      { id: 'objetivos', colSpan: 1, visible: true, maxItems: undefined },
-      { id: 'biblioteca', colSpan: 1, visible: true, maxItems: undefined },
-      { id: 'areas', colSpan: 2, visible: true, maxItems: undefined },
     ]
   );
 

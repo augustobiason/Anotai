@@ -27,14 +27,10 @@ export function featuredKey(entry: FeaturedEntryRef): string {
 
 /**
  * Default initial sidebar featured entries when the user has not customized the list yet.
- * Preserves "Política Avaré" if present; otherwise falls back to the first featured active project.
+ * Falls back to the first featured/favorite active project.
  */
 export function getDefaultFeaturedEntries(projects: Project[]): FeaturedEntryRef[] {
   const active = projects.filter((p) => p.status !== 'arquivado');
-  const politica = active.find((p) => p.slug === 'politica-avare');
-  if (politica) {
-    return [{ kind: 'project', id: politica.id }];
-  }
   const firstFeatured = active.find((p) => p.isFavorite || p.isFeatured);
   if (firstFeatured) {
     return [{ kind: 'project', id: firstFeatured.id }];

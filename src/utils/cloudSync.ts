@@ -264,12 +264,7 @@ export function normalizeDashboardConfig(raw: unknown): DashboardBlockConfig[] {
     if (rawId === 'oportunidades') continue;
 
     if (rawId === 'entrada_projetos') {
-      if (hasExplicitEntradaOrProjetos) continue;
       const legacyVisible = Boolean((item as { visible?: unknown }).visible);
-      if (!seen.has('entrada')) {
-        seen.add('entrada');
-        cleaned.push({ id: 'entrada', visible: legacyVisible, colSpan: 1 });
-      }
       if (!seen.has('projetos_destaque')) {
         seen.add('projetos_destaque');
         cleaned.push({

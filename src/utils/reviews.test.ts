@@ -60,12 +60,12 @@ test('computeReviewMetrics consolidates period records, milestones, habits, and 
   const projects: Project[] = [
     {
       id: 'p1',
-      name: 'Política Avaré',
+      name: 'Organização da casa',
       purpose: '',
       areaIds: ['a1'],
       mode: 'continuo',
       status: 'em_desenvolvimento',
-      nextAction: 'Revisar ata',
+      nextAction: 'Revisar orçamento',
       fronts: [],
       isFeatured: true,
       requiresEpistemicTag: true,
@@ -91,7 +91,7 @@ test('computeReviewMetrics consolidates period records, milestones, habits, and 
     {
       id: 'r1',
       recordType: 'acao',
-      title: 'Publicar coluna',
+      title: 'Organizar documentos',
       content: 'Feito',
       areaIds: ['a1'],
       projectId: 'p1',
@@ -243,7 +243,7 @@ test('computeReviewMetrics consolidates period records, milestones, habits, and 
   assert.equal(formatDeltaLabel(3, 3), 'igual ao anterior');
 
   const areas: LifeArea[] = [
-    { id: 'a1', name: 'Jornalismo', description: '', icon: 'newspaper', order: 0, archived: false, createdAt: '', updatedAt: '' },
+    { id: 'a1', name: 'Casa', description: '', icon: 'home', order: 0, archived: false, createdAt: '', updatedAt: '' },
     { id: 'a2', name: 'Saúde', description: '', icon: 'heart', order: 1, archived: false, createdAt: '', updatedAt: '' },
   ];
   const breakdown = computeAreaActivityBreakdown(areas, records, win);
@@ -309,11 +309,11 @@ test('exportReviewToMarkdown masks monetary values unless explicitly enabled', (
       epistemicProposals: 1,
     },
     checklist: buildDefaultReviewChecklist('mensal'),
-    highlights: 'Avanço consistente em Política Avaré.',
-    blockers: 'Falta confirmar data de mesa redonda.',
+    highlights: 'Avanço consistente em Viagem de férias.',
+    blockers: 'Falta confirmar reserva de hospedagem.',
     learnings: 'Separar fato e hipótese acelera revisão.',
     decisions: 'Manter rotina flexível sem atraso automático.',
-    nextPriorities: ['Fechar dossiê de drenagem'],
+    nextPriorities: ['Fechar lista de compras da viagem'],
     rhythmNote: 'equilibrado',
     linkedFinanceMonth: '2026-11',
     completedAt: '2026-12-01T10:00:00Z',

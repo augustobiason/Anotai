@@ -2,7 +2,7 @@ export const POSTGRES_SCHEMA_SQL = `-- =========================================
 -- ANOTAÍ — Esquema Relacional PostgreSQL (Referência Portável v1.1)
 -- Compatível com Cloud SQL for PostgreSQL e Supabase PostgreSQL.
 -- Inclui suporte a histórico de versões, sincronização local-first,
--- classificação epistêmica (Política Avaré) e criptografia cliente-side.
+-- classificação epistêmica e criptografia cliente-side.
 -- =============================================================================
 
 create extension if not exists "pgcrypto";

@@ -99,8 +99,8 @@ test('computeBacklinksForRecord and computeBacklinksForProject find citations ac
   });
   const noteReferencingBoth = makeRecord({
     id: 'rec-1',
-    title: 'Reunião de Câmara',
-    content: 'Pauta ligada a [[Plano Diretor]] e ao projeto @Mobilidade Urbana.',
+    title: 'Reunião de planejamento',
+    content: 'Nota ligada a [[Plano Diretor]] e ao projeto @Mobilidade Urbana.',
     updatedAt: '2026-12-10T10:00:00.000Z',
   });
   const taskReferencingProject = makeRecord({

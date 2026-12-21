@@ -69,7 +69,7 @@ export const SidebarUserFooter: React.FC<SidebarUserFooterProps> = ({
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-semibold text-[var(--foreground)]">{displayName}</p>
         <p className="truncate text-[11px] text-[var(--muted)]">
-          {isTestMode ? 'Sandbox local (sem nuvem)' : email || 'Conta conectada'}
+          {isTestMode ? 'Preview local (sem nuvem)' : email || 'Conta conectada'}
         </p>
       </div>
     </div>
@@ -112,7 +112,7 @@ export const SidebarUserFooter: React.FC<SidebarUserFooterProps> = ({
         {isTestMode ? (
           <span className="syncchip" title={syncChip.title}>
             <FlaskConical className="h-3 w-3 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-            <span className="truncate">Sandbox Local</span>
+            <span className="truncate">Preview Local</span>
           </span>
         ) : (
           <>

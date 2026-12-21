@@ -478,16 +478,11 @@ export interface AutoRule {
 
 export type DashboardBlockId =
   | 'captura'
-  | 'hoje'
   | 'resumo'
-  | 'alertas'
+  | 'hoje'
   | 'financas'
   | 'lembrar'
-  | 'entrada'
-  | 'projetos_destaque'
-  | 'objetivos'
-  | 'biblioteca'
-  | 'areas';
+  | 'projetos_destaque';
 
 export type DashboardBlockColSpan = 1 | 2;
 export type DashboardBlockMaxItems = 2 | 4 | 6;
@@ -630,8 +625,8 @@ export const RADAR_PRIORITY_LABELS: Record<RadarPriority, string> = {
 export const RADAR_CATEGORY_LABELS: Record<RadarCategory, string> = {
   conexao: 'Conexão entre notas',
   lacuna: 'Lacuna em projeto',
-  pauta: 'Pauta editorial',
-  oportunidade: 'Pauta estratégica',
+  pauta: 'Sugestão temática',
+  oportunidade: 'Oportunidade',
   manutencao: 'Manutenção de base',
   proximo_passo: 'Próximo passo',
 };
@@ -916,17 +911,13 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     title: 'Captura rápida',
     description: 'Campo direto para enviar anotações à Entrada.',
   },
-  hoje: {
-    title: 'O seu dia hoje',
-    description: 'Calendário de 7 dias com tarefas e hábitos do dia selecionado.',
-  },
   resumo: {
     title: 'Resumo numérico',
     description: 'Indicadores de pendências, projetos, destaques e hábitos.',
   },
-  alertas: {
-    title: 'Lembretes moderados',
-    description: 'Alertas discretos e configuráveis sem urgência artificial.',
+  hoje: {
+    title: 'O seu dia hoje',
+    description: 'Calendário de 7 dias com tarefas e hábitos do dia selecionado.',
   },
   financas: {
     title: 'Resumo financeiro',
@@ -936,25 +927,9 @@ export const DASHBOARD_BLOCK_LABELS: Record<
     title: 'Lembrar disso',
     description: 'Resgate diário de uma nota ou ideia antiga para manter ativa, virar tarefa ou arquivar.',
   },
-  entrada: {
-    title: 'Entrada recente',
-    description: 'Últimas capturas aguardando triagem ou leitura.',
-  },
   projetos_destaque: {
     title: 'Projetos em destaque',
     description: 'Projetos prioritários com próxima tarefa e andamento.',
-  },
-  objetivos: {
-    title: 'Projetos por horizonte',
-    description: 'Andamento e prazos dos projetos unificados por horizonte.',
-  },
-  biblioteca: {
-    title: 'Atualizados na Biblioteca',
-    description: 'Registros mais recentes com controle de versão.',
-  },
-  areas: {
-    title: 'Áreas da vida',
-    description: 'Índice rápido das suas áreas ativas.',
   },
 };
 
@@ -963,13 +938,8 @@ export const DEFAULT_DASHBOARD_CONFIG: DashboardBlockConfig[] = [
   { id: 'resumo', visible: true, colSpan: 1 },
   { id: 'hoje', visible: true, colSpan: 2 },
   { id: 'financas', visible: true, colSpan: 1 },
-  { id: 'alertas', visible: true, colSpan: 1 },
   { id: 'lembrar', visible: true, colSpan: 1 },
-  { id: 'entrada', visible: true, colSpan: 1 },
   { id: 'projetos_destaque', visible: true, colSpan: 1, maxItems: 4 },
-  { id: 'objetivos', visible: true, colSpan: 1 },
-  { id: 'biblioteca', visible: true, colSpan: 1 },
-  { id: 'areas', visible: true, colSpan: 2 },
 ];
 
 export const DEFAULT_ALERT_PREFERENCES: AlertPreferences = {

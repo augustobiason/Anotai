@@ -5,8 +5,45 @@ export const SANDBOX_TEST_UID = 'sandbox_test_user';
 export const SANDBOX_DB_NAME = 'anotai_sandbox_db';
 export const TEST_MODE_STORAGE_KEY = 'anotai_test_mode_v1';
 
+export function isLocalPreviewEnvironment(hostname?: string): boolean {
+  try {
+    const rawHost =
+      hostname !== undefined
+        ? hostname
+        : typeof window !== 'undefined' && window.location
+          ? window.location.hostname
+          : '';
+    const host = String(rawHost || '').trim().toLowerCase();
+    if (!host) return false;
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]'
+    ) {
+      return true;
+    }
+    if (
+      host.endsWith('.run.app') ||
+      host.endsWith('.aistudio.google.com') ||
+      host.endsWith('.usercontent.goog') ||
+      host.startsWith('ais-dev-') ||
+      host.startsWith('ais-pre-')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function isSandboxSessionActive(): boolean {
   try {
+    if (!isLocalPreviewEnvironment()) {
+      return false;
+    }
     if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') {
       return false;
     }
@@ -21,7 +58,7 @@ export function setSandboxSessionActive(active: boolean): void {
     if (typeof window === 'undefined' || typeof window.sessionStorage === 'undefined') {
       return;
     }
-    if (active) {
+    if (active && isLocalPreviewEnvironment()) {
       window.sessionStorage.setItem(TEST_MODE_STORAGE_KEY, '1');
     } else {
       window.sessionStorage.removeItem(TEST_MODE_STORAGE_KEY);

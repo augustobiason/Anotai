@@ -1230,7 +1230,7 @@ export function InboxView() {
                 <div className="grid grid-cols-1 gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2">
                   <div>
                     <label htmlFor="inbox-url" className="mb-1 block text-xs text-[var(--muted)]">
-                      Link / notícia
+                      Link / referência
                     </label>
                     <input
                       id="inbox-url"
@@ -1258,7 +1258,7 @@ export function InboxView() {
                       type="text"
                       value={sourceLabel}
                       onChange={(e) => setSourceLabel(e.target.value)}
-                      placeholder="Ex.: Câmara Municipal, entrevista, livro"
+                      placeholder="Ex.: Artigo, vídeo, livro"
                       className="min-h-[42px] w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-base sm:text-sm"
                     />
                   </div>

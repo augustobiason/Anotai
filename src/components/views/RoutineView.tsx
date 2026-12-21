@@ -586,10 +586,10 @@ export function RoutineView() {
                 }}
                 placeholder={
                   quickKind === 'compromisso'
-                    ? 'Ex.: Consulta médica ou audiência pública...'
+                    ? 'Ex.: Consulta médica ou reunião...'
                     : quickMultiDay
                       ? 'Ex.: Fechar relatório trimestral durante a semana...'
-                      : 'Ex.: Revisar rascunho da coluna...'
+                      : 'Ex.: Revisar planejamento da semana...'
                 }
                 className="min-h-[42px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-base text-[var(--foreground)] sm:text-sm"
               />
@@ -642,13 +642,14 @@ export function RoutineView() {
             )}
           </form>
 
-          {/* 2-column Hoje layout: Horário fixo + Tarefas de hoje */}
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-            <section className="lg:col-span-5">
+          {/* Responsive grid: 1-col linear on mobile, 2-col structured grid on desktop */}
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+            {/* 1. Compromissos de hoje */}
+            <section className="order-1 md:col-start-1 md:row-start-1 md:order-none">
               <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
                 <h2 className="flex items-center gap-2 font-display text-xl font-semibold">
                   <Clock className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
-                  Horário fixo
+                  Compromissos de hoje
                 </h2>
                 <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
                   {partition.fixedToday.length}
@@ -756,159 +757,307 @@ export function RoutineView() {
                   })}
                 </ul>
               )}
+            </section>
 
-              {/* Upcoming preview */}
-              {partition.upcoming.length > 0 && (
-                <div className="mt-8">
-                  <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-2.5">
-                    <h3 className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
-                      <Calendar className="h-3.5 w-3.5 text-[var(--muted)]" strokeWidth={1.75} aria-hidden="true" />
-                      Próximos dias
-                    </h3>
-                    <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
-                      {partition.upcoming.length}
-                    </span>
-                  </div>
-                  <ul className="divide-y divide-[var(--border)]">
-                    {partition.upcoming.slice(0, 5).map((rec) => {
-                      const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
-                      return (
-                        <li key={rec.id} className="py-3">
+            {/* 2. Tarefas de hoje */}
+            <section className="order-2 md:col-start-2 md:row-start-1 md:order-none">
+              <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
+                <h2 className="font-display text-xl font-semibold">Tarefas de hoje</h2>
+                <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                  {partition.flexibleToday.length}
+                </span>
+              </div>
+              {partition.flexibleToday.length === 0 ? (
+                <p className="py-6 text-sm text-[var(--muted)]">
+                  Dia leve. Puxe uma tarefa abaixo ou adicione algo no campo acima quando fizer
+                  sentido.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[var(--border)]">
+                  {partition.flexibleToday.map((rec, idx) => {
+                    const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                    const flexIds = partition.flexibleToday.map((item) => item.id);
+                    return (
+                      <li
+                        key={rec.id}
+                        className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-start"
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
                           <button
                             type="button"
-                            onClick={() => setOpenRecordId(rec.id)}
-                            className="group flex w-full items-center justify-between gap-3 text-left"
-                          >
-                            <span className="truncate text-sm text-[var(--foreground)] group-hover:text-[var(--accent)]">
+                            onClick={() => void handleToggleDone(rec)}
+                            aria-label={`Concluir "${rec.title}"`}
+                            className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
+                          />
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setOpenRecordId(rec.id)}
+                              className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                            >
                               {rec.title}
-                            </span>
-                            <span className="inline-flex shrink-0 items-center gap-1.5">
+                            </button>
+                            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
                               <TemporalProximityBadge
                                 targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
                                 todayYmd={todayYmd}
-                                time={rec.scheduledTime}
                               />
+                              <span>· {renderMetaLine(rec)}</span>
                               {periodBadge && (
-                                <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
-                                  ({periodBadge})
+                                <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
+                                  {periodBadge}
                                 </span>
                               )}
-                              {calendarLinkedRecordIds.has(rec.id) && (
-                                <span className="text-[11px] text-[var(--accent)]">· Calendar</span>
-                              )}
-                            </span>
+                              {rec.tags.map((t) => (
+                                <span
+                                  key={t.label}
+                                  className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
+                                >
+                                  #{t.label}
+                                </span>
+                              ))}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="ml-8 flex shrink-0 items-center gap-1.5 sm:ml-0">
+                          {!periodBadge && (
+                            <button
+                              type="button"
+                              onClick={() => void handleMoveToDate(rec, tomorrowYmd, 'amanhã')}
+                              className="mr-0.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                            >
+                              Passar para amanhã
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void toggleFavoriteRecord(rec.id)}
+                            aria-label={
+                              rec.isFavorite
+                                ? `Remover "${rec.title}" dos favoritos`
+                                : `Favoritar "${rec.title}"`
+                            }
+                            aria-pressed={Boolean(rec.isFavorite)}
+                            className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+                              rec.isFavorite
+                                ? 'text-[var(--accent)]'
+                                : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
+                            }`}
+                          >
+                            <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
                           </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
+                          {partition.flexibleToday.length > 1 && (
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => void reorderRoutineTask(rec.id, 'up', flexIds)}
+                                aria-label={`Mover "${rec.title}" para cima`}
+                                className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === partition.flexibleToday.length - 1}
+                                onClick={() => void reorderRoutineTask(rec.id, 'down', flexIds)}
+                                aria-label={`Mover "${rec.title}" para baixo`}
+                                className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </section>
 
-            <section className="space-y-8 lg:col-span-7">
-              <div>
-                <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
-                  <h2 className="font-display text-xl font-semibold">Tarefas de hoje</h2>
+            {/* 3. Em aberto de dias anteriores */}
+            {partition.carryoverFlexible.length > 0 && (
+              <section className="order-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-4 sm:p-5 md:col-start-2 md:row-start-2 md:order-none">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                      Em aberto de dias anteriores
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">
+                      Decida com calma o que trazer para hoje, reagendar ou deixar na lista geral.
+                    </p>
+                  </div>
                   <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
-                    {partition.flexibleToday.length}
+                    {partition.carryoverFlexible.length}
                   </span>
                 </div>
-                {partition.flexibleToday.length === 0 ? (
-                  <p className="py-6 text-sm text-[var(--muted)]">
-                    Dia leve. Puxe uma tarefa abaixo ou adicione algo no campo acima quando fizer
-                    sentido.
+                <ul className="divide-y divide-[var(--border)]">
+                  {partition.carryoverFlexible.map((rec) => (
+                    <li
+                      key={rec.id}
+                      className="flex flex-col justify-between gap-2 py-3 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setOpenRecordId(rec.id)}
+                          className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
+                        >
+                          {rec.title}
+                        </button>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--muted)]">
+                          <TemporalProximityBadge
+                            targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
+                            todayYmd={todayYmd}
+                            emptyLabel="Sem data"
+                          />
+                          {rec.projectId && projectById.get(rec.projectId) && (
+                            <span>· {projectById.get(rec.projectId)}</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => void handleMoveToDate(rec, todayYmd, 'hoje')}
+                          className="font-medium text-[var(--accent)] hover:underline"
+                        >
+                          Trazer para hoje
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMoveToDate(rec, null, 'sem data')}
+                          className="text-[var(--muted)] hover:text-[var(--foreground)]"
+                        >
+                          Deixar sem data
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleDone(rec)}
+                          className="text-[var(--muted)] hover:text-[var(--status-ok)]"
+                        >
+                          Concluir
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {/* 4. Hábitos e rotina */}
+            {nonPausedHabitCount > 0 && (
+              <section className="order-4 md:col-span-2 md:row-start-3 md:order-none">
+                <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-2.5">
+                  <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                    Hábitos e rotina
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setTab('habitos')}
+                    className="text-xs font-medium text-[var(--accent)] hover:underline"
+                  >
+                    Ver evolução ({doneHabitsToday}/{scheduledHabitsToday.length})
+                  </button>
+                </div>
+                {scheduledHabitsToday.length === 0 ? (
+                  <p className="py-3 text-xs text-[var(--muted)]">
+                    Nenhum hábito programado para hoje.
                   </p>
                 ) : (
                   <ul className="divide-y divide-[var(--border)]">
-                    {partition.flexibleToday.map((rec, idx) => {
-                      const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
-                      const flexIds = partition.flexibleToday.map((item) => item.id);
+                    {scheduledHabitsToday.map((habit, idx) => {
+                      const stats = computeHabitStats(habit, habitLogs, todayYmd);
                       return (
                         <li
-                          key={rec.id}
-                          className="flex flex-col justify-between gap-2 py-3.5 sm:flex-row sm:items-start"
+                          key={habit.id}
+                          className="flex items-center justify-between gap-3 py-3"
                         >
-                          <div className="flex min-w-0 flex-1 items-start gap-3">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleDone(rec)}
-                              aria-label={`Concluir "${rec.title}"`}
-                              className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[var(--border-strong)] hover:border-[var(--accent)]"
-                            />
-                            <div className="min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => setOpenRecordId(rec.id)}
-                                className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
-                              >
-                                {rec.title}
-                              </button>
-                              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
-                                <TemporalProximityBadge
-                                  targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
-                                  todayYmd={todayYmd}
-                                />
-                                <span>· {renderMetaLine(rec)}</span>
-                                {periodBadge && (
-                                  <span className="font-mono-tabular rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--foreground)]">
-                                    {periodBadge}
-                                  </span>
-                                )}
-                                {rec.tags.map((t) => (
-                                  <span
-                                    key={t.label}
-                                    className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]"
-                                  >
-                                    #{t.label}
-                                  </span>
-                                ))}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="ml-8 flex shrink-0 items-center gap-1.5 sm:ml-0">
-                            {!periodBadge && (
-                              <button
-                                type="button"
-                                onClick={() => void handleMoveToDate(rec, tomorrowYmd, 'amanhã')}
-                                className="mr-0.5 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
-                              >
-                                Passar para amanhã
-                              </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleHabitWithSpace(habit, todayYmd)}
+                            aria-pressed={stats.doneToday}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                                stats.doneToday
+                                  ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
+                                  : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
+                              }`}
+                            >
+                              {stats.doneToday && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
+                            </span>
+                            <span
+                              className={`truncate text-sm ${
+                                stats.doneToday
+                                  ? 'text-[var(--muted)]'
+                                  : 'font-medium text-[var(--foreground)]'
+                              }`}
+                            >
+                              {habit.name}
+                            </span>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {habit.sharedSpaceId && habit.sharedScope !== 'private' && (
+                              <SharedHabitMemberDots
+                                spaceId={habit.sharedSpaceId}
+                                spaceName={habit.sharedSpaceName}
+                                habitId={habit.id}
+                                dateYmd={todayYmd}
+                                uid={currentUid}
+                                isTestMode={isTestMode}
+                              />
                             )}
+                            <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                              {stats.last7Count}/{stats.last7Target} sem
+                            </span>
                             <button
                               type="button"
-                              onClick={() => void toggleFavoriteRecord(rec.id)}
+                              onClick={() => void toggleFavoriteHabit(habit.id)}
                               aria-label={
-                                rec.isFavorite
-                                  ? `Remover "${rec.title}" dos favoritos`
-                                  : `Favoritar "${rec.title}"`
+                                habit.isFavorite
+                                  ? `Remover hábito "${habit.name}" dos favoritos`
+                                  : `Favoritar hábito "${habit.name}"`
                               }
-                              aria-pressed={Boolean(rec.isFavorite)}
+                              aria-pressed={Boolean(habit.isFavorite)}
                               className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-                                rec.isFavorite
+                                habit.isFavorite
                                   ? 'text-[var(--accent)]'
                                   : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
                               }`}
                             >
-                              <Star className={`h-3.5 w-3.5 ${rec.isFavorite ? 'fill-current' : ''}`} />
+                              <Star className={`h-3.5 w-3.5 ${habit.isFavorite ? 'fill-current' : ''}`} />
                             </button>
-                            {partition.flexibleToday.length > 1 && (
+                            {scheduledHabitsToday.length > 1 && (
                               <div className="flex items-center gap-0.5">
                                 <button
                                   type="button"
                                   disabled={idx === 0}
-                                  onClick={() => void reorderRoutineTask(rec.id, 'up', flexIds)}
-                                  aria-label={`Mover "${rec.title}" para cima`}
+                                  onClick={() =>
+                                    void reorderHabit(
+                                      habit.id,
+                                      'up',
+                                      scheduledHabitsToday.map((h) => h.id)
+                                    )
+                                  }
+                                  aria-label={`Mover hábito "${habit.name}" para cima`}
                                   className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
                                 >
                                   <ArrowUp className="h-3.5 w-3.5" />
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={idx === partition.flexibleToday.length - 1}
-                                  onClick={() => void reorderRoutineTask(rec.id, 'down', flexIds)}
-                                  aria-label={`Mover "${rec.title}" para baixo`}
+                                  disabled={idx === scheduledHabitsToday.length - 1}
+                                  onClick={() =>
+                                    void reorderHabit(
+                                      habit.id,
+                                      'down',
+                                      scheduledHabitsToday.map((h) => h.id)
+                                    )
+                                  }
+                                  aria-label={`Mover hábito "${habit.name}" para baixo`}
                                   className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
                                 >
                                   <ArrowDown className="h-3.5 w-3.5" />
@@ -921,233 +1070,84 @@ export function RoutineView() {
                     })}
                   </ul>
                 )}
-              </div>
+              </section>
+            )}
 
-              {/* Carryover from previous days — explicitly non-punitive */}
-              {partition.carryoverFlexible.length > 0 && (
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 p-4 sm:p-5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border)] pb-2.5">
-                    <div>
-                      <h3 className="text-sm font-semibold text-[var(--foreground)]">
-                        Em aberto de dias anteriores
-                      </h3>
-                      <p className="mt-0.5 text-xs text-[var(--muted)]">
-                        Decida com calma o que trazer para hoje, reagendar ou deixar na lista geral.
-                      </p>
-                    </div>
-                    <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
-                      {partition.carryoverFlexible.length}
-                    </span>
-                  </div>
-                  <ul className="divide-y divide-[var(--border)]">
-                    {partition.carryoverFlexible.map((rec) => (
-                      <li
-                        key={rec.id}
-                        className="flex flex-col justify-between gap-2 py-3 sm:flex-row sm:items-center"
-                      >
-                        <div className="min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => setOpenRecordId(rec.id)}
-                            className="text-left text-sm font-medium text-[var(--foreground)] hover:text-[var(--accent)]"
-                          >
+            {/* 5. Próximos dias (Radar futuro) */}
+            {partition.upcoming.length > 0 && (
+              <section className="order-5 md:col-start-1 md:row-start-2 md:order-none">
+                <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-2.5">
+                  <h3 className="flex items-center gap-2 text-xs font-semibold text-[var(--foreground)]">
+                    <Calendar className="h-3.5 w-3.5 text-[var(--muted)]" strokeWidth={1.75} aria-hidden="true" />
+                    Próximos dias
+                  </h3>
+                  <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
+                    {partition.upcoming.length}
+                  </span>
+                </div>
+                <ul className="divide-y divide-[var(--border)]">
+                  {partition.upcoming.slice(0, 5).map((rec) => {
+                    const periodBadge = formatTaskPeriodBadge(rec, todayYmd);
+                    return (
+                      <li key={rec.id} className="py-3">
+                        <button
+                          type="button"
+                          onClick={() => setOpenRecordId(rec.id)}
+                          className="group flex w-full items-center justify-between gap-3 text-left"
+                        >
+                          <span className="truncate text-sm text-[var(--foreground)] group-hover:text-[var(--accent)]">
                             {rec.title}
-                          </button>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--muted)]">
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1.5">
                             <TemporalProximityBadge
                               targetYmd={resolveTaskProximityYmd(rec, todayYmd)}
                               todayYmd={todayYmd}
-                              emptyLabel="Sem data"
+                              time={rec.scheduledTime}
                             />
-                            {rec.projectId && projectById.get(rec.projectId) && (
-                              <span>· {projectById.get(rec.projectId)}</span>
+                            {periodBadge && (
+                              <span className="font-mono-tabular text-[11px] text-[var(--muted-soft)]">
+                                ({periodBadge})
+                              </span>
                             )}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-3 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => void handleMoveToDate(rec, todayYmd, 'hoje')}
-                            className="font-medium text-[var(--accent)] hover:underline"
-                          >
-                            Trazer para hoje
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleMoveToDate(rec, null, 'sem data')}
-                            className="text-[var(--muted)] hover:text-[var(--foreground)]"
-                          >
-                            Deixar sem data
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleDone(rec)}
-                            className="text-[var(--muted)] hover:text-[var(--status-ok)]"
-                          >
-                            Concluir
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* Quick habits check-in bar inside Hoje */}
-              {nonPausedHabitCount > 0 && (
-                <div>
-                  <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-2.5">
-                    <h3 className="text-sm font-semibold text-[var(--foreground)]">
-                      Hábitos e rotina
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setTab('habitos')}
-                      className="text-xs font-medium text-[var(--accent)] hover:underline"
-                    >
-                      Ver evolução ({doneHabitsToday}/{scheduledHabitsToday.length})
-                    </button>
-                  </div>
-                  {scheduledHabitsToday.length === 0 ? (
-                    <p className="py-3 text-xs text-[var(--muted)]">
-                      Nenhum hábito programado para hoje.
-                    </p>
-                  ) : (
-                    <ul className="divide-y divide-[var(--border)]">
-                      {scheduledHabitsToday.map((habit, idx) => {
-                        const stats = computeHabitStats(habit, habitLogs, todayYmd);
-                        return (
-                          <li
-                            key={habit.id}
-                            className="flex items-center justify-between gap-3 py-3"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleHabitWithSpace(habit, todayYmd)}
-                              aria-pressed={stats.doneToday}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                            >
-                              <span
-                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                                  stats.doneToday
-                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white'
-                                    : 'border-[var(--border-strong)] hover:border-[var(--accent)]'
-                                }`}
-                              >
-                                {stats.doneToday && <Check className="h-3.5 w-3.5" strokeWidth={2.4} />}
-                              </span>
-                              <span
-                                className={`truncate text-sm ${
-                                  stats.doneToday
-                                    ? 'text-[var(--muted)]'
-                                    : 'font-medium text-[var(--foreground)]'
-                                }`}
-                              >
-                                {habit.name}
-                              </span>
-                            </button>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {habit.sharedSpaceId && habit.sharedScope !== 'private' && (
-                                <SharedHabitMemberDots
-                                  spaceId={habit.sharedSpaceId}
-                                  spaceName={habit.sharedSpaceName}
-                                  habitId={habit.id}
-                                  dateYmd={todayYmd}
-                                  uid={currentUid}
-                                  isTestMode={isTestMode}
-                                />
-                              )}
-                              <span className="font-mono-tabular text-xs text-[var(--muted-soft)]">
-                                {stats.last7Count}/{stats.last7Target} sem
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void toggleFavoriteHabit(habit.id)}
-                                aria-label={
-                                  habit.isFavorite
-                                    ? `Remover hábito "${habit.name}" dos favoritos`
-                                    : `Favoritar hábito "${habit.name}"`
-                                }
-                                aria-pressed={Boolean(habit.isFavorite)}
-                                className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-                                  habit.isFavorite
-                                    ? 'text-[var(--accent)]'
-                                    : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)]'
-                                }`}
-                              >
-                                <Star className={`h-3.5 w-3.5 ${habit.isFavorite ? 'fill-current' : ''}`} />
-                              </button>
-                              {scheduledHabitsToday.length > 1 && (
-                                <div className="flex items-center gap-0.5">
-                                  <button
-                                    type="button"
-                                    disabled={idx === 0}
-                                    onClick={() =>
-                                      void reorderHabit(
-                                        habit.id,
-                                        'up',
-                                        scheduledHabitsToday.map((h) => h.id)
-                                      )
-                                    }
-                                    aria-label={`Mover hábito "${habit.name}" para cima`}
-                                    className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                                  >
-                                    <ArrowUp className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={idx === scheduledHabitsToday.length - 1}
-                                    onClick={() =>
-                                      void reorderHabit(
-                                        habit.id,
-                                        'down',
-                                        scheduledHabitsToday.map((h) => h.id)
-                                      )
-                                    }
-                                    aria-label={`Mover hábito "${habit.name}" para baixo`}
-                                    className="flex h-7 w-7 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:opacity-30"
-                                  >
-                                    <ArrowDown className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              {/* Completed today */}
-              {partition.completedToday.length > 0 && (
-                <div>
-                  <p className="border-b border-[var(--border)] pb-2 text-xs text-[var(--muted)]">
-                    Concluídas hoje ({partition.completedToday.length})
-                  </p>
-                  <ul className="divide-y divide-[var(--border)]">
-                    {partition.completedToday.map((rec) => (
-                      <li key={rec.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                        <span className="flex min-w-0 items-center gap-2.5 text-[var(--muted)] line-through">
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" strokeWidth={2} />
-                          <span className="truncate">{rec.title}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleDone(rec)}
-                          aria-label={`Reabrir "${rec.title}"`}
-                          className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          Reabrir
+                            {calendarLinkedRecordIds.has(rec.id) && (
+                              <span className="text-[11px] text-[var(--accent)]">· Calendar</span>
+                            )}
+                          </span>
                         </button>
                       </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </section>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
+            {/* Completed today */}
+            {partition.completedToday.length > 0 && (
+              <section className="order-6 md:col-span-2 md:row-start-4 md:order-none">
+                <p className="border-b border-[var(--border)] pb-2 text-xs text-[var(--muted)]">
+                  Concluídas hoje ({partition.completedToday.length})
+                </p>
+                <ul className="divide-y divide-[var(--border)]">
+                  {partition.completedToday.map((rec) => (
+                    <li key={rec.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                      <span className="flex min-w-0 items-center gap-2.5 text-[var(--muted)] line-through">
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" strokeWidth={2} />
+                        <span className="truncate">{rec.title}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleDone(rec)}
+                        aria-label={`Reabrir "${rec.title}"`}
+                        className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--muted)] hover:text-[var(--foreground)]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Reabrir
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
         </div>
       )}

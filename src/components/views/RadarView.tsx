@@ -303,7 +303,7 @@ export function RadarView({ embedded = false }: { embedded?: boolean } = {}) {
           <div>
             <h1 className="font-display text-3xl font-semibold tracking-tight">Radar</h1>
             <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-              Sinais locais e sugestões de conexões, lacunas e pautas com justificativa
+              Sinais locais e sugestões de conexões, lacunas e próximos passos com justificativa
               rastreável. Nenhuma sugestão altera sua base sem sua aprovação.
             </p>
           </div>

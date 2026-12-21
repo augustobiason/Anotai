@@ -367,7 +367,7 @@ export function parseBB(f: BankFormat, text: string): { rows: ParsedRow[]; skipp
       const type = (BBT.find(([, rx]) => rx.test(nr)) || [])[0] || '';
       let v = Math.abs(n) * (neg ? -1 : 1);
       let cat = '';
-      if (/comgas|condominio edificio manaca|enel|grpqa/.test(nr)) {
+      if (/comgas|condominio|enel|sabesp|agua/.test(nr)) {
         v /= 2;
         cat = 'Moradia e Contas';
       }

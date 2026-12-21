@@ -94,13 +94,13 @@ test('simplifyDebts minimizes cross-payments and ignores soft-deleted expenses',
       note: '',
       recurrence: 'none',
       splitMode: 'equal',
-      payers: [{ uid: 'augusto', amount: 300 }],
+      payers: [{ uid: 'ana', amount: 300 }],
       participants: [
-        { uid: 'augusto', shareValue: 1, owedAmount: 100 },
+        { uid: 'ana', shareValue: 1, owedAmount: 100 },
         { uid: 'joao', shareValue: 1, owedAmount: 100 },
         { uid: 'maria', shareValue: 1, owedAmount: 100 },
       ],
-      createdBy: 'augusto',
+      createdBy: 'ana',
       deletedAt: null,
       clientCreatedAt: '2026-12-10T10:00:00.000Z',
       clientUpdatedAt: '2026-12-10T10:00:00.000Z',
@@ -119,7 +119,7 @@ test('simplifyDebts minimizes cross-payments and ignores soft-deleted expenses',
       splitMode: 'equal',
       payers: [{ uid: 'maria', amount: 60 }],
       participants: [
-        { uid: 'augusto', shareValue: 1, owedAmount: 20 },
+        { uid: 'ana', shareValue: 1, owedAmount: 20 },
         { uid: 'joao', shareValue: 1, owedAmount: 20 },
         { uid: 'maria', shareValue: 1, owedAmount: 20 },
       ],
@@ -141,14 +141,14 @@ test('simplifyDebts minimizes cross-payments and ignores soft-deleted expenses',
       recurrence: 'none',
       splitMode: 'equal',
       payers: [{ uid: 'joao', amount: 500 }],
-      participants: [{ uid: 'augusto', shareValue: 1, owedAmount: 500 }],
+      participants: [{ uid: 'ana', shareValue: 1, owedAmount: 500 }],
       createdBy: 'joao',
       deletedAt: 1700000000000,
       clientCreatedAt: '2026-12-12T10:00:00.000Z',
       clientUpdatedAt: '2026-12-12T10:00:00.000Z',
       updatedAt: '2026-12-12T10:00:00.000Z',
     },
-    // Partial settlement: João pays R$ 35 to Augusto
+    // Partial settlement: João pays R$ 35 to Ana
     {
       id: 's1',
       spaceId: 'grp_trip',
@@ -161,7 +161,7 @@ test('simplifyDebts minimizes cross-payments and ignores soft-deleted expenses',
       recurrence: 'none',
       splitMode: 'exact',
       payers: [{ uid: 'joao', amount: 35 }],
-      participants: [{ uid: 'augusto', shareValue: 35, owedAmount: 35 }],
+      participants: [{ uid: 'ana', shareValue: 35, owedAmount: 35 }],
       createdBy: 'joao',
       deletedAt: null,
       clientCreatedAt: '2026-12-13T10:00:00.000Z',
@@ -172,12 +172,12 @@ test('simplifyDebts minimizes cross-payments and ignores soft-deleted expenses',
 
   const balances = computeSpaceBalances(
     expenses,
-    ['augusto', 'joao', 'maria'],
-    { augusto: 'Augusto', joao: 'João', maria: 'Maria' },
-    'augusto'
+    ['ana', 'joao', 'maria'],
+    { ana: 'Ana', joao: 'João', maria: 'Maria' },
+    'ana'
   );
 
-  // Augusto: paid 300, owed 120, settled received 35 => +145
+  // Ana: paid 300, owed 120, settled received 35 => +145
   // João: paid 0, owed 120, settled paid 35 => -85
   // Maria: paid 60, owed 120 => -60
   const transfers = simplifyDebts(balances);
@@ -185,19 +185,19 @@ test('simplifyDebts minimizes cross-payments and ignores soft-deleted expenses',
   assert.deepEqual(transfers[0], {
     fromUid: 'joao',
     fromName: 'João',
-    toUid: 'augusto',
-    toName: 'Augusto',
+    toUid: 'ana',
+    toName: 'Ana',
     amount: 85,
   });
   assert.deepEqual(transfers[1], {
     fromUid: 'maria',
     fromName: 'Maria',
-    toUid: 'augusto',
-    toName: 'Augusto',
+    toUid: 'ana',
+    toName: 'Ana',
     amount: 60,
   });
 
-  const impact = computeUserPersonalImpact(expenses, 'augusto');
+  const impact = computeUserPersonalImpact(expenses, 'ana');
   assert.equal(impact.myTotalPaid, 300);
   assert.equal(impact.myTotalShare, 120);
   assert.equal(impact.mySettlementsReceived, 35);

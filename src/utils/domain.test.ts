@@ -58,21 +58,21 @@ import type {
 const sampleRules: AutoRule[] = [
   {
     id: 'r1',
-    name: 'Política Avaré',
-    keywords: ['avaré', 'câmara', 'vereador', 'plano diretor'],
+    name: 'Organização da casa',
+    keywords: ['manutenção', 'reforma', 'orçamento', 'plano anual'],
     enabled: true,
-    suggestAreaId: 'area-jornalismo',
-    suggestProjectId: 'proj-politica-avare',
-    suggestFrontName: 'Observatório municipal',
+    suggestAreaId: 'area-casa',
+    suggestProjectId: 'proj-organizacao-casa',
+    suggestFrontName: 'Planejamento',
     suggestRecordType: 'referencia',
     suggestEpistemicType: 'fato',
-    suggestTags: ['Avaré', 'Legislação'],
+    suggestTags: ['Casa', 'Orçamento'],
     createdAt: '2026-12-01T10:00:00.000Z',
   },
   {
     id: 'r2',
     name: 'Regra desativada',
-    keywords: ['avaré'],
+    keywords: ['reforma'],
     enabled: false,
     suggestAreaId: 'area-pessoal',
     suggestProjectId: null,
@@ -87,17 +87,17 @@ const sampleRules: AutoRule[] = [
 const baseRecord: KnowledgeRecord = {
   id: 'rec-1',
   recordType: 'referencia',
-  title: 'Revisão do Plano Diretor de Avaré',
-  content: 'Audiência pública realizada na Câmara Municipal.',
-  areaIds: ['area-jornalismo'],
-  projectId: 'proj-politica-avare',
-  frontName: 'Observatório municipal',
+  title: 'Revisão do orçamento da reforma',
+  content: 'Comparativo de fornecedores e prazos de entrega.',
+  areaIds: ['area-casa'],
+  projectId: 'proj-organizacao-casa',
+  frontName: 'Planejamento',
   status: 'ativo',
   epistemicType: 'fato',
   privacyLevel: 'pessoal',
-  tags: [{ label: 'Urbanismo', dimension: 'assunto' }],
-  sourceUrl: 'https://camaraavare.sp.gov.br/diario',
-  sourceLabel: 'Diário Oficial',
+  tags: [{ label: 'Casa', dimension: 'assunto' }],
+  sourceUrl: 'https://example.com.br/guia',
+  sourceLabel: 'Guia oficial',
   attachments: [],
   linkedRecordIds: [],
   isFlexible: true,
@@ -119,13 +119,13 @@ test('isSafeUrl allows http/https and empty, blocks javascript/data schemes', ()
 
 test('matchAutoRules performs accent-insensitive matching and ignores disabled rules', () => {
   const res = matchAutoRules(
-    'Projeto na Camara de Avare sobre o Plano Diretor',
+    'Projeto de manutencao e orcamento no Plano Anual',
     sampleRules
   );
   assert.equal(res.length, 1);
   assert.equal(res[0].ruleId, 'r1');
   assert.equal(res[0].matchedKeywords.length, 3);
-  assert.equal(res[0].projectId, 'proj-politica-avare');
+  assert.equal(res[0].projectId, 'proj-organizacao-casa');
 });
 
 test('validateCaptureInput rejects empty submissions and invalid URLs', () => {
@@ -151,12 +151,12 @@ test('validateCaptureInput rejects empty submissions and invalid URLs', () => {
 
 test('deriveTitleFromCapture extracts clean headline from content or URL hostname', () => {
   assert.equal(
-    deriveTitleFromCapture('', 'Primeira linha da pauta\nSegunda linha', ''),
-    'Primeira linha da pauta'
+    deriveTitleFromCapture('', 'Primeira linha da nota\nSegunda linha', ''),
+    'Primeira linha da nota'
   );
   assert.equal(
-    deriveTitleFromCapture('', '', 'https://www.camaraavare.sp.gov.br/noticias'),
-    'Link salvo — camaraavare.sp.gov.br'
+    deriveTitleFromCapture('', '', 'https://www.example.com.br/guias'),
+    'Link salvo — example.com.br'
   );
 });
 
@@ -178,13 +178,13 @@ test('filterRecords filters by accent-insensitive query, epistemic type, archive
   const archivedItem: KnowledgeRecord = {
     ...baseRecord,
     id: 'rec-3',
-    title: 'Rascunho antigo do Plano Diretor',
+    title: 'Rascunho antigo do orçamento da reforma',
     status: 'arquivado',
     archivedAt: '2026-12-03T10:00:00.000Z',
   };
 
   const found = filterRecords([baseRecord, inboxItem, archivedItem], {
-    query: 'revisao avare',
+    query: 'revisao reforma',
     areaId: 'todas',
     projectId: 'todos',
     frontName: 'todas',
@@ -200,7 +200,7 @@ test('filterRecords filters by accent-insensitive query, epistemic type, archive
   assert.equal(found[0].id, 'rec-1');
 
   const withArchived = filterRecords([baseRecord, archivedItem], {
-    query: 'plano diretor',
+    query: 'orcamento',
     areaId: 'todas',
     projectId: 'todos',
     frontName: 'todas',
@@ -257,10 +257,10 @@ test('exportRecordsToMarkdown includes title, metadata, and source link', () => 
     [baseRecord],
     [
       {
-        id: 'area-jornalismo',
-        name: 'Jornalismo e Política Avaré',
+        id: 'area-casa',
+        name: 'Casa e Organização',
         description: '',
-        icon: 'newspaper',
+        icon: 'home',
         order: 3,
         archived: false,
         createdAt: '',
@@ -270,9 +270,9 @@ test('exportRecordsToMarkdown includes title, metadata, and source link', () => 
     [],
     '2026-12-07'
   );
-  assert.ok(md.includes('## Revisão do Plano Diretor de Avaré'));
+  assert.ok(md.includes('## Revisão do orçamento da reforma'));
   assert.ok(md.includes('Natureza: Fato comprovado'));
-  assert.ok(md.includes('https://camaraavare.sp.gov.br/diario'));
+  assert.ok(md.includes('https://example.com.br/guia'));
 });
 
 test('formatShortDate uses dd/mmm within 3 calendar months and dd/mm/aa beyond 3 months', () => {
@@ -602,7 +602,7 @@ test('computeModerateAlerts respects enabled flag, thresholds, dismissedIds, and
       ...baseRecord,
       id: 'com-1',
       recordType: 'compromisso',
-      title: 'Sessão na Câmara',
+      title: 'Consulta médica',
       scheduledDate: '2026-12-08',
       scheduledTime: '18:00',
     },
@@ -610,7 +610,7 @@ test('computeModerateAlerts respects enabled flag, thresholds, dismissedIds, and
       ...baseRecord,
       id: 'opp-1',
       recordType: 'oportunidade',
-      title: 'Bolsa de jornalismo',
+      title: 'Curso de extensão',
       status: 'aguardando',
       updatedAt: '2026-11-20T10:00:00.000Z',
     },
@@ -687,7 +687,7 @@ test('detectRecordConflicts separates new, unchanged, and divergent records with
   const brandNew: KnowledgeRecord = {
     ...baseRecord,
     id: 'rec-new-ios',
-    title: 'Pauta capturada no iPhone',
+    title: 'Nota capturada no iPhone',
   };
 
   const report = detectRecordConflicts(
@@ -817,20 +817,20 @@ test('escapeCsvCell and exportRecordsToCsv neutralize formulas, include BOM, red
 
 test('extractFirstSafeUrl detects valid http/https links cleanly and trims trailing punctuation', () => {
   assert.equal(
-    extractFirstSafeUrl('Ler pauta em https://camaraavare.sp.gov.br/pauta. Depois revisar.'),
-    'https://camaraavare.sp.gov.br/pauta'
+    extractFirstSafeUrl('Ler guia em https://example.com.br/guia. Depois revisar.'),
+    'https://example.com.br/guia'
   );
   assert.equal(
     extractFirstSafeUrl('Veja (https://exemplo.com.br/relatorio?id=42), urgente!'),
     'https://exemplo.com.br/relatorio?id=42'
   );
   assert.equal(
-    extractFirstSafeUrl('Wiki https://pt.wikipedia.org/wiki/Avaré_(São_Paulo).'),
-    'https://pt.wikipedia.org/wiki/Avar%C3%A9_(S%C3%A3o_Paulo)'
+    extractFirstSafeUrl('Wiki https://pt.wikipedia.org/wiki/São_Paulo_(estado).'),
+    'https://pt.wikipedia.org/wiki/S%C3%A3o_Paulo_(estado)'
   );
   assert.equal(extractFirstSafeUrl('Ignorar javascript:alert(1) e texto comum'), '');
   assert.equal(extractFirstSafeUrl('Sem ponto https://localhost/teste'), '');
-  assert.equal(extractUrlHostname('https://www.camaraavare.sp.gov.br/pauta'), 'camaraavare.sp.gov.br');
+  assert.equal(extractUrlHostname('https://www.example.com.br/guia'), 'example.com.br');
 });
 
 test('normalizeRecordType maps legacy types to 4 canonical types and preserves task checks', () => {
@@ -961,7 +961,7 @@ test('migrateLegacyOpportunityRecord converts legacy opportunity to nota with #o
       benefits: 'Alcance regional',
       conditions: 'Entrega até sexta',
       risks: 'Pouco tempo de revisão',
-      decision: 'Aceitar se houver pauta livre',
+      decision: 'Aceitar se houver agenda livre',
       nextStep: 'Confirmar por e-mail',
       deadline: '2027-02-10',
     },
@@ -977,7 +977,7 @@ test('migrateLegacyOpportunityRecord converts legacy opportunity to nota with #o
   assert.ok(first.record.content.includes('Benefícios: Alcance regional'));
   assert.ok(first.record.content.includes('Condições: Entrega até sexta'));
   assert.ok(first.record.content.includes('Riscos: Pouco tempo de revisão'));
-  assert.ok(first.record.content.includes('Decisão: Aceitar se houver pauta livre'));
+  assert.ok(first.record.content.includes('Decisão: Aceitar se houver agenda livre'));
   assert.ok(first.record.content.includes('Próximo passo: Confirmar por e-mail'));
   assert.ok(first.record.content.includes('Prazo: 2027-02-10'));
 

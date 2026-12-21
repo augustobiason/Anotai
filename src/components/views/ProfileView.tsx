@@ -402,7 +402,7 @@ export function ProfileView() {
                     if (usernameError) setUsernameError('');
                     if (usernameSuccess) setUsernameSuccess('');
                   }}
-                  placeholder="augusto.b"
+                  placeholder="seu.nome"
                   className="min-h-[44px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] pl-9 pr-3 font-mono-tabular text-[16px] text-[var(--foreground)] sm:text-xs"
                 />
               </div>

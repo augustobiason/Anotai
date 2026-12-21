@@ -255,7 +255,7 @@ export function GlobalSearchModal() {
               placeholder={
                 mode === 'contextual'
                   ? 'Descreva a ideia ou contexto e pressione Enter...'
-                  : 'Buscar em notas, pautas, projetos, fontes ou etiquetas...'
+                  : 'Buscar em notas, tarefas, projetos, fontes ou etiquetas...'
               }
               className="w-full bg-transparent text-sm text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none"
             />

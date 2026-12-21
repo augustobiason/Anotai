@@ -1869,8 +1869,8 @@ export function useShoppingList(onToast?: (message: string) => void) {
       setDeletedCategoryIds(nextDeleted);
       await storeRef.current?.saveDeletedCategoryIds(nextDeleted);
 
-      const nextCatId = fallbackCat ? fallbackCat.id : 'cat_outros';
-      const nextCatName = fallbackCat ? fallbackCat.name : 'Outros';
+      const nextCatId = fallbackCat ? fallbackCat.id : 'cat_pessoal';
+      const nextCatName = fallbackCat ? fallbackCat.name : 'Pessoal';
       const scopeChanged = nextIsShared !== target.isShared;
 
       const affectedItems = itemsRef.current.filter(

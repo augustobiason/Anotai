@@ -266,7 +266,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               title="Conectado ao banco anotai_sandbox_db sem gravação no Firestore"
             >
               <FlaskConical size={13} />
-              <span>Modo Sandbox</span>
+              <span>Preview Local</span>
             </div>
           )}
 
@@ -376,7 +376,7 @@ export const Shell: React.FC<ShellProps> = ({ onOpenEntryModal }) => {
               {isTestMode && (
                 <span className="bdg warn shrink-0">
                   <FlaskConical size={12} />
-                  Modo Sandbox
+                  Preview Local
                 </span>
               )}
             </div>

@@ -365,11 +365,7 @@ export function HomeView() {
     () =>
       sortWithFavoritesAndOrder(
         projects.filter((p) => Boolean(p.isFavorite || p.isFeatured) && p.status !== 'arquivado'),
-        (a, b) => {
-          if (a.slug === 'politica-avare') return -1;
-          if (b.slug === 'politica-avare') return 1;
-          return a.createdAt.localeCompare(b.createdAt);
-        }
+        (a, b) => a.createdAt.localeCompare(b.createdAt)
       ),
     [projects]
   );
@@ -685,7 +681,7 @@ export function HomeView() {
                   void handleQuickSubmit(undefined, false);
                 }
               }}
-              placeholder="Escreva uma pauta, ideia, lembrete, use @ ou [[ para vincular..."
+              placeholder="Escreva uma tarefa, ideia, lembrete, use @ ou [[ para vincular..."
               className="min-h-[68px] w-full resize-y bg-transparent text-[15px] leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-soft)] focus:outline-none"
             />
 
@@ -1072,91 +1068,7 @@ export function HomeView() {
           </section>
         );
 
-      case 'alertas': {
-        const firstPendingConflict = conflicts.find((c) => c.status === 'pendente') ?? null;
-        if (moderateAlerts.length === 0 && !firstPendingConflict) return null;
-        return (
-          <section
-            key={id}
-            aria-label="Lembretes moderados"
-            className={`${spanClass} flex h-full flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5`}
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5 text-xs text-[var(--muted)]">
-              <span className="flex items-center gap-2 font-display text-base font-semibold text-[var(--foreground)]">
-                <Bell className="h-4 w-4 text-[var(--status-warn)]" strokeWidth={1.75} aria-hidden="true" />
-                Lembretes moderados
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveModule('configuracoes')}
-                className="shrink-0 whitespace-nowrap text-xs text-[var(--muted)] hover:text-[var(--foreground)] hover:underline"
-              >
-                Ajustar limites
-              </button>
-            </div>
-            <ul className="mt-1 divide-y divide-[var(--border)]">
-              {firstPendingConflict && (
-                <li className="flex flex-col justify-between gap-2 py-3 text-xs sm:flex-row sm:items-center">
-                  <div className="min-w-0">
-                    <p className="font-medium text-[var(--foreground)]">
-                      {pendingConflictsCount === 1
-                        ? '1 conflito de versão aguardando comparação'
-                        : `${pendingConflictsCount} conflitos de versão aguardando comparação`}
-                    </p>
-                    <p className="mt-0.5 text-[var(--muted)]">
-                      &ldquo;{firstPendingConflict.localSnapshot.title}&rdquo; · origem:{' '}
-                      {firstPendingConflict.sourceLabel}. Nenhuma alteração foi sobrescrita.
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setActiveConflictId(firstPendingConflict.id)}
-                      className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline"
-                    >
-                      Resolver conflito
-                    </button>
-                  </div>
-                </li>
-              )}
-              {moderateAlerts.map((alert) => (
-                <li
-                  key={alert.id}
-                  className="flex flex-col justify-between gap-2 py-3 text-xs sm:flex-row sm:items-center"
-                >
-                  <div className="min-w-0">
-                    <p className="font-medium text-[var(--foreground)]">{alert.title}</p>
-                    <p className="mt-0.5 text-[var(--muted)]">{alert.detail}</p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (alert.targetModule === 'projetos' && alert.targetId) {
-                          openProjectWorkspace(alert.targetId);
-                        } else {
-                          setActiveModule(alert.targetModule);
-                        }
-                      }}
-                      className="whitespace-nowrap font-medium text-[var(--accent)] hover:underline"
-                    >
-                      {alert.actionLabel}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void dismissAlert(alert.id)}
-                      aria-label={`Dispensar lembrete: ${alert.title}`}
-                      className="text-[var(--muted-soft)] hover:text-[var(--foreground)]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      }
+
 
       case 'financas': {
         if (!isAdmin || !currentFinanceSummary || currentFinanceSummary.txCount === 0) {
@@ -1939,384 +1851,6 @@ export function HomeView() {
         );
       }
 
-      case 'entrada':
-        return (
-          <section
-            key={id}
-            {...getCardNavProps(
-              () => setActiveModule('entrada'),
-              'Entrada recente — abrir Entrada'
-            )}
-            className={`${spanClass} ${CLICKABLE_SECTION_CLASS} flex h-full flex-col`}
-          >
-            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Entrada recente</h2>
-              <button
-                type="button"
-                onClick={() => setActiveModule('entrada')}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Abrir tudo
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {inboxItems.length === 0 ? (
-              <p className="py-8 text-sm text-[var(--muted)]">
-                Caixa de entrada limpa. Use o campo de captura sempre que surgir uma nova ideia ou
-                referência.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[var(--border)]">
-                {inboxItems.slice(0, 5).map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      onClick={() => setOpenRecordId(item.id)}
-                      className="group flex w-full flex-col gap-1 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/60 sm:-mx-2 sm:rounded-lg sm:px-2"
-                    >
-                      <div className="flex items-baseline justify-between gap-3">
-                        <span className="text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                          {item.title}
-                        </span>
-                        <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                          {item.attachments.length > 0
-                            ? `${item.attachments.length} anexo${item.attachments.length > 1 ? 's' : ''} · `
-                            : ''}
-                          {formatShortDate(item.createdAt)}
-                        </span>
-                      </div>
-                      {item.content && item.content !== item.title && (
-                        <p className="line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
-                          {item.content}
-                        </p>
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-
-      case 'projetos_destaque': {
-        const maxItems: DashboardBlockMaxItems =
-          block.maxItems === 2 || block.maxItems === 4 || block.maxItems === 6
-            ? block.maxItems
-            : 4;
-        const displayedProjects = featuredProjects.slice(0, maxItems);
-        return (
-          <section
-            key={id}
-            {...getCardNavProps(
-              () => setActiveModule('projetos'),
-              'Projetos em destaque — abrir Projetos'
-            )}
-            className={`${spanClass} ${CLICKABLE_SECTION_CLASS} flex h-full flex-col`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Projetos em destaque</h2>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveModule('projetos');
-                  }}
-                  className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  Ver projetos
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {displayedProjects.length === 0 ? (
-              <p className="py-8 text-sm text-[var(--muted)]">
-                Nenhum projeto em destaque ainda. Crie um projeto em Projetos para acompanhar sua
-                próxima tarefa aqui.
-              </p>
-            ) : (
-              <div
-                className={`mt-4 grid grid-cols-1 gap-3 ${
-                  colSpan === 2 ? 'md:grid-cols-2' : ''
-                }`}
-              >
-                {displayedProjects.map((proj) => {
-                  const count = records.filter(
-                    (r) =>
-                      r.projectId === proj.id &&
-                      r.status !== 'arquivado' &&
-                      r.archivedAt === null
-                  ).length;
-                  const taskProg = computeProjectTaskProgress(proj.id, records);
-                  const overallProg = computeProjectOverallProgress(proj, records, milestones);
-                  const nextTask = getNextPendingProjectTask(proj.id, records);
-                  const horizon = resolveProjectHorizon(proj);
-                  return (
-                    <button
-                      key={proj.id}
-                      type="button"
-                      onClick={() => openProjectWorkspace(proj.id)}
-                      className="group flex w-full flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] sm:p-5"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <span className="inline-flex min-w-0 items-center gap-1.5">
-                            {proj.isFavorite && (
-                              <Star
-                                className="h-3.5 w-3.5 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
-                                strokeWidth={1.75}
-                                aria-hidden="true"
-                              />
-                            )}
-                            <h3 className="truncate font-display text-lg font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                              {proj.name}
-                            </h3>
-                          </span>
-                          <span className="text-xs text-[var(--muted)]">
-                            {OBJECTIVE_HORIZON_LABELS[horizon]} · {PROJECT_MODE_LABELS[proj.mode]} ·{' '}
-                            {PROJECT_STATUS_LABELS[proj.status]}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">
-                          {proj.purpose}
-                        </p>
-                      </div>
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
-                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                          <span className="truncate">
-                            <strong className="font-medium text-[var(--foreground)]">
-                              Próxima tarefa:
-                            </strong>{' '}
-                            {nextTask ? nextTask.title : 'Nenhuma tarefa pendente'}
-                          </span>
-                          {nextTask && resolveTaskProximityYmd(nextTask, todayYmd) && (
-                            <TemporalProximityBadge
-                              targetYmd={resolveTaskProximityYmd(nextTask, todayYmd)}
-                              todayYmd={todayYmd}
-                            />
-                          )}
-                        </span>
-                        <span className="font-mono-tabular shrink-0 whitespace-nowrap text-[var(--muted-soft)]">
-                          {overallProg.percent}% ·{' '}
-                          {taskProg.total > 0 ? `${taskProg.completed}/${taskProg.total} tarefas · ` : ''}
-                          {count} {count === 1 ? 'registro' : 'registros'}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        );
-      }
-
-      case 'objetivos':
-        return (
-          <section
-            key={id}
-            {...getCardNavProps(
-              () => setActiveModule('projetos'),
-              'Projetos por horizonte — abrir Projetos'
-            )}
-            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
-          >
-            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Projetos por horizonte</h2>
-              <button
-                type="button"
-                onClick={() => setActiveModule('projetos')}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Ver projetos
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {activeProjectsList.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--muted)]">Nenhum projeto ativo no momento.</p>
-            ) : (
-              <div
-                className={`mt-4 grid grid-cols-1 gap-3 ${
-                  colSpan === 2 ? 'sm:grid-cols-2' : ''
-                }`}
-              >
-                {activeProjectsList.slice(0, 4).map((proj) => {
-                  const prog = computeProjectOverallProgress(proj, records, milestones);
-                  const horizon = resolveProjectHorizon(proj);
-                  return (
-                    <button
-                      key={proj.id}
-                      type="button"
-                      onClick={() => openProjectWorkspace(proj.id)}
-                      className="group rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)]"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                        <span>{OBJECTIVE_HORIZON_LABELS[horizon]}</span>
-                        <TemporalProximityBadge
-                          targetYmd={proj.targetDate}
-                          todayYmd={todayYmd}
-                          emptyLabel="Contínuo"
-                          mutedOnly={proj.status === 'concluido' || proj.status === 'arquivado'}
-                        />
-                      </div>
-                      <p className="mt-1 flex items-center gap-1.5 font-display text-base font-semibold text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                        {proj.isFavorite && (
-                          <Star
-                            className="h-3.5 w-3.5 shrink-0 fill-[var(--accent)] text-[var(--accent)]"
-                            strokeWidth={1.75}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="truncate">{proj.name}</span>
-                      </p>
-                      <div className="mt-3 flex items-center gap-3">
-                        <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)]"
-                            style={{ width: `${prog.percent}%` }}
-                          />
-                        </div>
-                        <span className="font-mono-tabular text-xs font-medium text-[var(--foreground)]">
-                          {prog.percent}%
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        );
-
-      case 'biblioteca':
-        return (
-          <section
-            key={id}
-            {...getCardNavProps(
-              () => setActiveModule('biblioteca'),
-              'Atualizados na Biblioteca — abrir Biblioteca'
-            )}
-            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
-          >
-            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Atualizados na Biblioteca</h2>
-              <button
-                type="button"
-                onClick={() => setActiveModule('biblioteca')}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Explorar biblioteca
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {libraryItems.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--muted)]">
-                Sua biblioteca ainda está vazia. Registros classificados na Entrada aparecerão
-                aqui.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[var(--border)]">
-                {libraryItems.slice(0, 5).map((rec) => {
-                  const firstArea = rec.areaIds[0] ? areaById.get(rec.areaIds[0]) : null;
-                  return (
-                    <li key={rec.id}>
-                      <button
-                        type="button"
-                        onClick={() => setOpenRecordId(rec.id)}
-                        className="group flex w-full flex-col justify-between gap-1.5 py-3.5 text-left sm:flex-row sm:items-baseline sm:gap-6"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-[var(--foreground)] group-hover:text-[var(--accent)]">
-                            {rec.title}
-                          </p>
-                          <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
-                            {RECORD_TYPE_LABELS[rec.recordType]}
-                            {rec.epistemicType !== 'nao_definido'
-                              ? ` · ${EPISTEMIC_LABELS[rec.epistemicType]}`
-                              : ''}
-                            {firstArea ? ` · ${firstArea.name}` : ''}
-                            {rec.frontName ? ` · ${rec.frontName}` : ''}
-                          </p>
-                        </div>
-                        <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                          v{rec.version} · {formatShortDate(rec.updatedAt)}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-        );
-
-      case 'areas':
-        return (
-          <section
-            key={id}
-            {...getCardNavProps(
-              () => setActiveModule('areas'),
-              'Áreas da vida — abrir Áreas da vida'
-            )}
-            className={`${spanClass} ${CLICKABLE_SECTION_CLASS}`}
-          >
-            <div className="flex items-baseline justify-between gap-4 border-b border-[var(--border)] pb-3">
-              <h2 className="font-display text-xl font-semibold">Áreas da vida</h2>
-              <button
-                type="button"
-                onClick={() => setActiveModule('areas')}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--accent)] hover:underline"
-              >
-                Gerenciar áreas
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {activeAreas.length === 0 ? (
-              <p className="py-6 text-sm text-[var(--muted)]">
-                Nenhuma área cadastrada ainda. Crie suas áreas em Áreas da vida para organizar
-                projetos e anotações.
-              </p>
-            ) : (
-              <div
-                className={`mt-4 grid grid-cols-1 gap-x-8 divide-y divide-[var(--border)] sm:grid-cols-2 lg:gap-y-3 lg:divide-y-0 ${
-                  colSpan === 2 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
-                }`}
-              >
-                {activeAreas.map((area) => {
-                  const recCount = records.filter(
-                    (r) =>
-                      r.areaIds.includes(area.id) &&
-                      r.status !== 'arquivado' &&
-                      r.archivedAt === null
-                  ).length;
-                  return (
-                    <button
-                      key={area.id}
-                      type="button"
-                      onClick={() => openAreaDetail(area.id)}
-                      className="group flex items-center justify-between gap-3 py-3 text-left transition-colors lg:rounded-lg lg:border lg:border-[var(--border)] lg:bg-[var(--surface)] lg:px-4 lg:py-3.5 lg:hover:border-[var(--border-strong)]"
-                    >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <AreaIcon
-                          icon={area.icon}
-                          className="h-4 w-4 shrink-0 text-[var(--muted)] group-hover:text-[var(--accent)]"
-                        />
-                        <span className="truncate text-sm font-medium text-[var(--foreground)]">
-                          {area.name}
-                        </span>
-                      </span>
-                      <span className="font-mono-tabular shrink-0 text-xs text-[var(--muted-soft)]">
-                        {recCount}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        );
-
       default:
         return null;
     }
@@ -2411,119 +1945,6 @@ export function HomeView() {
             </div>
           )}
 
-          {isAdmin && urgentBills.length > 0 && (
-            <section
-              aria-label="Contas Próximas"
-              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
-                <div className="flex min-w-0 items-center gap-2">
-                  <CalendarClock
-                    className="h-4 w-4 shrink-0 text-[var(--accent)]"
-                    strokeWidth={1.85}
-                    aria-hidden="true"
-                  />
-                  <h2 className="font-display text-base font-semibold text-[var(--foreground)]">
-                    Contas Próximas
-                  </h2>
-                  <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
-                    · {urgentBills.length} {urgentBills.length === 1 ? 'pendente' : 'pendentes'} ·{' '}
-                    {fmtBrlFull(urgentBillsTotal)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveModule('financeiro')}
-                  className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  <span>Abrir Financeiro</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-
-              <ul className="mt-1 divide-y divide-[var(--border)]">
-                {urgentBills.map(({ bill }) => {
-                  const busy = payingBillId === bill.id;
-                  return (
-                    <li
-                      key={bill.id}
-                      className="flex flex-col gap-2.5 py-3 first:pt-3 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-medium text-[var(--foreground)]">
-                            {bill.description}
-                          </span>
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
-                            {bill.isShared ? (
-                              <>
-                                <Users className="h-2.5 w-2.5" aria-hidden="true" />
-                                <span>Casal</span>
-                              </>
-                            ) : (
-                              <>
-                                <User className="h-2.5 w-2.5" aria-hidden="true" />
-                                <span>Pessoal</span>
-                              </>
-                            )}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                          <TemporalProximityBadge
-                            targetYmd={bill.dueDate}
-                            todayYmd={todayYmd}
-                            billMode
-                          />
-                          {(bill.bank || bill.cat) && (
-                            <span className="truncate text-[11px] text-[var(--muted)]">
-                              {[bill.cat, bill.bank].filter(Boolean).join(' · ')}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 sm:shrink-0 sm:justify-end">
-                        <span className="font-mono-tabular text-sm font-semibold text-[var(--foreground)] tabular-nums">
-                          {fmtBrlFull(bill.amount)}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            setPayingBillId(bill.id);
-                            void markBillAsPaid(bill)
-                              .then(() => {
-                                notify('Conta marcada como paga.', 'ok');
-                              })
-                              .catch((err) => {
-                                notify(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Não foi possível marcar a conta como paga.',
-                                  'alert'
-                                );
-                              })
-                              .finally(() => {
-                                setPayingBillId(null);
-                              });
-                          }}
-                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-50 [@media(hover:hover)]:hover:border-[var(--accent)] [@media(hover:hover)]:hover:text-[var(--accent)]"
-                        >
-                          {busy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                          )}
-                          <span>Marcar como Pago</span>
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-
           {visibleBlocks.length === 0 ? (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-12 text-center">
               <p className="text-sm text-[var(--muted)]">Todos os blocos do painel estão ocultos.</p>
@@ -2537,7 +1958,127 @@ export function HomeView() {
             </div>
           ) : (
             <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
-              {visibleBlocks.map((b) => renderBlock(b))}
+              {visibleBlocks.map((b) => {
+                const node = renderBlock(b);
+                const isHoje = b.id === 'hoje';
+                return (
+                  <React.Fragment key={b.id}>
+                    {node}
+                    {isHoje && isAdmin && urgentBills.length > 0 && (
+                      <section
+                        aria-label="Contas Próximas"
+                        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 lg:col-span-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <CalendarClock
+                              className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                              strokeWidth={1.85}
+                              aria-hidden="true"
+                            />
+                            <h2 className="font-display text-base font-semibold text-[var(--foreground)]">
+                              Contas Próximas
+                            </h2>
+                            <span className="font-mono-tabular text-xs text-[var(--muted)] tabular-nums">
+                              · {urgentBills.length} {urgentBills.length === 1 ? 'pendente' : 'pendentes'} ·{' '}
+                              {fmtBrlFull(urgentBillsTotal)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveModule('financeiro')}
+                            className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+                          >
+                            <span>Abrir Financeiro</span>
+                            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <ul className="mt-1 divide-y divide-[var(--border)]">
+                          {urgentBills.map(({ bill }) => {
+                            const busy = payingBillId === bill.id;
+                            return (
+                              <li
+                                key={bill.id}
+                                className="flex flex-col gap-2.5 py-3 first:pt-3 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                              >
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="truncate text-sm font-medium text-[var(--foreground)]">
+                                      {bill.description}
+                                    </span>
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                      {bill.isShared ? (
+                                        <>
+                                          <Users className="h-2.5 w-2.5" aria-hidden="true" />
+                                          <span>Casal</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <User className="h-2.5 w-2.5" aria-hidden="true" />
+                                          <span>Pessoal</span>
+                                        </>
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                    <TemporalProximityBadge
+                                      targetYmd={bill.dueDate}
+                                      todayYmd={todayYmd}
+                                      billMode
+                                    />
+                                    {(bill.bank || bill.cat) && (
+                                      <span className="truncate text-[11px] text-[var(--muted)]">
+                                        {[bill.cat, bill.bank].filter(Boolean).join(' · ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-3 sm:shrink-0 sm:justify-end">
+                                  <span className="font-mono-tabular text-sm font-semibold text-[var(--foreground)] tabular-nums">
+                                    {fmtBrlFull(bill.amount)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setPayingBillId(bill.id);
+                                      void markBillAsPaid(bill)
+                                        .then(() => {
+                                          notify('Conta marcada como paga.', 'ok');
+                                        })
+                                        .catch((err) => {
+                                          notify(
+                                            err instanceof Error
+                                              ? err.message
+                                              : 'Não foi possível marcar a conta como paga.',
+                                            'alert'
+                                          );
+                                        })
+                                        .finally(() => {
+                                          setPayingBillId(null);
+                                        });
+                                    }}
+                                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 py-2 text-xs font-medium text-[var(--foreground)] transition-colors disabled:opacity-50 [@media(hover:hover)]:hover:border-[var(--accent)] [@media(hover:hover)]:hover:text-[var(--accent)]"
+                                  >
+                                    {busy ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                                    )}
+                                    <span>Marcar como Pago</span>
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    )}
+                  </React.Fragment>
+                );
+              })}
             </div>
           )}
         </>

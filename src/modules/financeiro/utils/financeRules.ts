@@ -227,76 +227,38 @@ export const MAPA: Record<string, string> = {
   'emv metro': 'Transporte Público',
   'metro*': 'Transporte Público',
   'passagem metro': 'Transporte Público',
-  aliansce: 'Transporte',
-  biapark: 'Transporte',
-  'escala stop': 'Transporte',
-  'felix fagundes posto': 'Transporte',
-  'posto pauliceia': 'Transporte',
-  preferencepark: 'Transporte',
   'unidas locadora': 'Transporte',
   uber: 'Transporte',
-  barerestaurante: 'Alimentação (Restaurantes)',
-  'buona fatia': 'Alimentação (Restaurantes)',
-  'chevere cozinha': 'Alimentação (Restaurantes)',
-  jaffa: 'Alimentação (Restaurantes)',
-  keeta: 'Alimentação (Restaurantes)',
-  'zig *tropico': 'Alimentação (Restaurantes)',
-  dieusimenehilaire: 'Alimentação (Mercado)',
-  'estacao das frutas': 'Alimentação (Mercado)',
-  'familia ting': 'Alimentação (Mercado)',
-  meyreyumiushida: 'Alimentação (Mercado)',
-  'mp *60575524claud': 'Alimentação (Mercado)',
-  'mp *eudesdeolivei': 'Alimentação (Mercado)',
-  'mp *frutas': 'Alimentação (Mercado)',
-  'mp *yurianjosdear': 'Alimentação (Mercado)',
-  'sacolao higienopolis': 'Alimentação (Mercado)',
-  'cervejaria 2 irmas': 'Bebidas e Festas',
+  '99app': 'Transporte',
+  '99pop': 'Transporte',
+  ifood: 'Alimentação (Restaurantes)',
+  rappi: 'Alimentação (Restaurantes)',
+  supermercado: 'Alimentação (Mercado)',
+  hortifruti: 'Alimentação (Mercado)',
+  padaria: 'Alimentação (Mercado)',
   oxxo: 'Bebidas e Festas',
-  marcosmariano: 'Bebidas e Festas',
-  lucianoaparecidog: 'Bebidas e Festas',
-  andreaugustode: 'Bebidas e Festas',
-  convenincia: 'Bebidas e Festas',
-  'boteco mondego': 'Bebidas e Festas',
-  'ze bolim': 'Bebidas e Festas',
-  'banca do paulo afonso': 'Educação',
-  bombonier: 'Saúde e Bem-Estar',
-  bordao: 'Saúde e Bem-Estar',
   drogaria: 'Saúde e Bem-Estar',
-  'ferreiro barber': 'Saúde e Bem-Estar',
-  zigpay: 'Saúde e Bem-Estar',
-  'atos departamento': 'Moradia e Contas',
+  farmacia: 'Saúde e Bem-Estar',
+  academia: 'Saúde e Bem-Estar',
   shopee: 'Moradia e Contas',
-  'zw presentes': 'Moradia e Contas',
   comgas: 'Moradia e Contas',
-  'condominio edificio manaca': 'Moradia e Contas',
-  'enel distribuicao': 'Moradia e Contas',
-  grpqa: 'Moradia e Contas',
-  pernambucanas: 'Vestuário',
-  'guarda chuva': 'Vestuário',
+  condominio: 'Moradia e Contas',
+  enel: 'Moradia e Contas',
+  sabesp: 'Moradia e Contas',
+  aluguel: 'Moradia e Contas',
   aliexpress: 'Vestuário',
-  veljstore: 'Vestuário',
-  'loja 31 - sapattu': 'Presentes',
-  'guilherme krainer': 'Presentes',
-  'pix vitoria': 'Presentes',
-  'vans*order': 'Presentes',
+  renner: 'Vestuário',
   'apple.com/bill': 'Serviços e Assinaturas',
   'conta vivo': 'Serviços e Assinaturas',
-  vivoeasy: 'Serviços e Assinaturas',
-  kalunga: 'Serviços e Assinaturas',
-  'ministerio da defesa': 'Impostos e Tarifas',
-  fmu: 'Educação',
+  netflix: 'Lazer e Entretenimento',
+  spotify: 'Lazer e Entretenimento',
   rendimentos: 'Investimentos',
   'transferencia realizada': 'Transferências entre Contas',
-  'enl parafusos': 'Trabalho',
-  spfc: 'Lazer e Entretenimento',
-  'sesc internet': 'Lazer e Entretenimento',
-  'animall vet': 'Outros',
 };
 
 export const MAPA_SORT = Object.entries(MAPA).sort((a, b) => b[0].length - a[0].length);
 
 export const SUB: Record<string, [string[], string][]> = {
-  'banca do paulo afonso': [[['nubank'], 'Lazer e Entretenimento']],
   oxxo: [[['pluxee', 'ticket'], 'Alimentação (Mercado)']],
 };
 
@@ -321,7 +283,7 @@ export const RULES: [RegExp, string][] = [
   [/ifood|restaurante|lanchon|pizz|burger|mc ?donald|outback|rappi|cafe|caf[eé]/i, 'Alimentação (Restaurantes)'],
   [/uber|99 ?pop|99app|posto|shell|ipiranga|sem parar|estaciona/i, 'Transporte'],
   [/drogaria|droga|farm[aá]cia|raia|pacheco|academia|smart ?fit|clinica|dentista|barbear|salao/i, 'Saúde e Bem-Estar'],
-  [/netflix|spotify|cinema|ingresso|steam|playstation|disney|hbo|prime video|youtube|spfc|morumbi/i, 'Lazer e Entretenimento'],
+  [/netflix|spotify|cinema|ingresso|steam|playstation|disney|hbo|prime video|youtube/i, 'Lazer e Entretenimento'],
   [/amazon|google|apple|icloud|openai|anthropic|claude|vivo|claro|tim |internet|microsoft/i, 'Serviços e Assinaturas'],
   [/curso|udemy|faculdade|escola|livraria|alura/i, 'Educação'],
   [/hotel|airbnb|latam|gol linhas|azul linhas|booking|decolar/i, 'Viagens'],
@@ -330,11 +292,11 @@ export const RULES: [RegExp, string][] = [
 ];
 
 export const SEED_RULES: CustomRule[] = [
-  { id: 1, kw: 'netflix', bank: '', cat: 'Lazer e Entretenimento', kind: 'fixa', mod: '', ign: 'nao', simp: 'Netflix', tag: '' },
-  { id: 2, kw: 'spotify', bank: '', cat: 'Lazer e Entretenimento', kind: 'fixa', mod: '', ign: 'nao', simp: 'Spotify', tag: '' },
-  { id: 3, kw: 'enel distribuicao', bank: '', cat: 'Moradia e Contas', kind: 'fixa', mod: '', ign: 'nao', simp: 'Enel', tag: '' },
-  { id: 4, kw: 'comgas', bank: '', cat: 'Moradia e Contas', kind: 'fixa', mod: '', ign: 'nao', simp: 'Comgas', tag: '' },
-  { id: 5, kw: 'uber', bank: '', cat: 'Transporte', kind: 'variavel', mod: '', ign: 'nao', simp: 'Uber', tag: '' },
+  { id: 1, kw: 'netflix', bank: '', cat: 'Lazer e Entretenimento', kind: 'fixa', mod: '', ign: 'nao', simp: 'Streaming de vídeo', tag: '' },
+  { id: 2, kw: 'spotify', bank: '', cat: 'Lazer e Entretenimento', kind: 'fixa', mod: '', ign: 'nao', simp: 'Streaming de música', tag: '' },
+  { id: 3, kw: 'conta de luz', bank: '', cat: 'Moradia e Contas', kind: 'fixa', mod: '', ign: 'nao', simp: 'Conta de luz', tag: '' },
+  { id: 4, kw: 'conta de gas', bank: '', cat: 'Moradia e Contas', kind: 'fixa', mod: '', ign: 'nao', simp: 'Conta de gás', tag: '' },
+  { id: 5, kw: 'uber', bank: '', cat: 'Transporte', kind: 'variavel', mod: '', ign: 'nao', simp: 'Transporte por app', tag: '' },
   { id: 6, kw: 'estorno', bank: '', cat: 'Reembolsos e Estornos', kind: 'variavel', mod: '', ign: 'sim', simp: '', tag: '' },
   { id: 7, kw: 'reembolso', bank: '', cat: 'Reembolsos e Estornos', kind: 'variavel', mod: '', ign: 'sim', simp: '', tag: '' },
 ];
@@ -409,7 +371,6 @@ export function defaultPartnerConfig(): PartnerConfig {
 export function catMap(c: string, ren: Record<string, string> = {}): string {
   if (!c) return '';
   if (LEGACY_CAT_MAP[c]) return LEGACY_CAT_MAP[c];
-  if (c === 'SPFC') return 'Lazer e Entretenimento';
   return ren[c] || c;
 }
 
@@ -430,10 +391,7 @@ export function catMetaOf(c: string, cfg: CategoryConfig): CategoryMetaItem {
 export function migrateRow(r: Transaction, ren: Record<string, string> = {}): Transaction {
   const copy: Transaction = { ...r };
   const c = String(copy.cat || '').trim();
-  if (c === 'SPFC') {
-    copy.cat = 'Lazer e Entretenimento';
-    if (!hasTag(copy.desc, 'spfc')) copy.desc = (String(copy.desc || '') + ' #SPFC').trim();
-  } else if (c === 'Lazer') {
+  if (c === 'Lazer') {
     copy.cat = 'Lazer e Entretenimento';
   } else if (LEGACY_CAT_MAP[c]) {
     copy.cat = LEGACY_CAT_MAP[c];
@@ -634,94 +592,80 @@ export function buildSandboxDemoRows(cfg: CategoryConfig): Transaction[] {
     const day = () => Math.ceil(rnd(1, m === LAST ? 7 : 28));
     const n = (k: number) => Math.max(1, Math.round(k * sc));
 
-    add(5, 'BB', 'Recebimento de Proventos SECRETARIA DE GESTAO', 'Salário', 6850, '');
-    add(1, 'Pluxee', 'Recarga Pluxee Alimentação', 'Benefício', 750);
-    add(1, 'Ticket', 'Crédito Ticket Refeição', 'Benefício', 600);
-    if (mi === 0) add(12, 'Santander', 'Pix recebido - reembolso', 'Reembolsos e Estornos', 120, 'Pix');
-    if (mi === 1) add(18, 'Santander', 'Pix recebido - Freela diagramação', 'Freela / Renda Extra', 1200, 'Pix');
-    if (mi === 2) add(20, 'BB', 'Bônus de desempenho', 'Bônus / 13º', 900, '');
-    if (mi === 3) add(22, 'Santander', 'Pix recebido - Freela identidade visual', 'Freela / Renda Extra', 850, 'Pix');
+    add(5, 'BB', 'Salário mensal', 'Salário', 6500, '');
+    add(1, 'Pluxee', 'Vale alimentação', 'Benefício', 750);
+    add(1, 'Ticket', 'Vale refeição', 'Benefício', 600);
+    if (mi === 0) add(12, 'Santander', 'Reembolso recebido', 'Reembolsos e Estornos', 120, 'Pix');
+    if (mi === 1) add(18, 'Santander', 'Renda extra — projeto pontual', 'Freela / Renda Extra', 950, 'Pix');
+    if (mi === 2) add(20, 'BB', 'Bônus trimestral', 'Bônus / 13º', 800, '');
+    if (mi === 3) add(22, 'Santander', 'Renda extra — consultoria', 'Freela / Renda Extra', 700, 'Pix');
 
-    add(10, 'Santander', 'Boleto Aluguel Imobiliária Paulista', 'Moradia e Contas', -2150, undefined, true);
-    add(10, 'BB', 'CONDOMINIO EDIFICIO MANACA', 'Moradia e Contas', -420, undefined, true);
-    add(12, 'BB', 'ENEL DISTRIBUICAO SAO PAULO', 'Moradia e Contas', -rnd(95, 150), undefined, true);
-    add(15, 'BB', 'COMPANHIA DE GAS DE SP COMGAS', 'Moradia e Contas', -rnd(38, 64), undefined, true);
+    add(10, 'Santander', 'Aluguel', 'Moradia e Contas', -1950, undefined, true);
+    add(10, 'BB', 'Condomínio', 'Moradia e Contas', -420, undefined, true);
+    add(12, 'BB', 'Conta de luz', 'Moradia e Contas', -rnd(95, 160), undefined, true);
+    add(15, 'BB', 'Conta de água e gás', 'Moradia e Contas', -rnd(55, 90), undefined, true);
 
-    add(28, 'Santander', 'Conta Vivo', 'Serviços e Assinaturas', -119.9, 'Crédito');
-    add(14, 'Nubank', 'Netflix', 'Lazer e Entretenimento', -55.9, undefined, true);
-    add(18, 'Nubank', 'Spotify', 'Lazer e Entretenimento', -21.9);
-    add(9, 'Nubank', 'APPLE.COM/BILL SAO PAULO BRA', 'Serviços e Assinaturas', -14.9);
-    add(3, 'Nubank', 'Academia Smart Fit', 'Saúde e Bem-Estar', -119.9);
-    add(22, 'Amazon', 'Amazon Prime', 'Serviços e Assinaturas', -19.9);
-    add(9, 'Santander', 'Spfc Socio Torcedor #SPFC', 'Lazer e Entretenimento', -49, 'Crédito');
-    add(30, 'Santander', 'Boleto FMU (pós-graduação)', 'Educação', -389.9);
-    add(8, 'Nubank', 'Vans*Order11084425 - Parcela ' + (mi + 3) + '/7', 'Presentes', -80);
-    add(5, 'BB', 'Aplicação CDB Liquidez Diária', 'Investimentos', -800);
+    add(28, 'Santander', 'Internet e celular', 'Serviços e Assinaturas', -119.9, 'Crédito');
+    add(14, 'Nubank', 'Streaming de vídeo', 'Lazer e Entretenimento', -55.9, undefined, true);
+    add(18, 'Nubank', 'Streaming de música', 'Lazer e Entretenimento', -21.9);
+    add(9, 'Nubank', 'Armazenamento em nuvem', 'Serviços e Assinaturas', -14.9);
+    add(3, 'Nubank', 'Academia', 'Saúde e Bem-Estar', -119.9);
+    add(22, 'Amazon', 'Assinatura anual — parcela', 'Serviços e Assinaturas', -19.9);
+    add(30, 'Santander', 'Curso online', 'Educação', -189.9);
+    add(5, 'BB', 'Reserva de emergência', 'Investimentos', -800);
 
-    for (let i = 0; i < n(7); i++) {
+    for (let i = 0; i < n(6); i++) {
       const b = pick(['Pluxee', 'Pluxee', 'Nubank', 'Santander']);
       add(
         day(),
         b,
-        pick(['Extra Supermercado', 'Sacolão Higienópolis', 'Atacadão', 'Estação das Frutas', 'Padaria Pão de Açúcar']),
+        pick(['Supermercado', 'Feira semanal', 'Padaria', 'Mercado do bairro']),
         'Alimentação (Mercado)',
-        -rnd(38, 210),
+        -rnd(45, 220),
         undefined,
         b === 'Nubank' && R() < 0.5
       );
     }
-    const ramp = [1, 1, 1, 1.2, 1.3][mi];
-    for (let i = 0; i < n([6, 7, 7, 11, 13][mi]); i++) {
+    const ramp = [1, 1, 1, 1.15, 1.25][mi];
+    for (let i = 0; i < n([5, 6, 6, 8, 9][mi]); i++) {
       add(
         day(),
-        pick(['Ticket', 'Ticket', 'Nubank', 'Nubank', 'Nubank']),
-        pick(['Buona Fatia Pizza Bar', 'Jaffa', 'KeetaBR - NuPay', 'Chevere Cozinha e Bar', 'iFood *Restaurante', 'Barerestaurante']),
+        pick(['Ticket', 'Ticket', 'Nubank', 'Nubank']),
+        pick(['Almoço no trabalho', 'Restaurante', 'Cafeteria', 'Delivery jantar']),
         'Alimentação (Restaurantes)',
-        -rnd(32, 105) * ramp
+        -rnd(28, 95) * ramp
       );
     }
-    for (let i = 0; i < n(3); i++) {
+    for (let i = 0; i < n(2); i++) {
       add(
         day(),
         pick(['Nubank', 'BB']),
-        pick(['Oxxo Palmeiras', 'Boteco Mondego IV', 'Cervejaria 2 Irmãs', 'Conveniência Estação', 'Pdv*Ze Bolim']),
-        'Bebidas e Festas',
-        -rnd(18, 60)
+        pick(['Encontro com amigos', 'Cinema e lanche']),
+        'Lazer e Entretenimento',
+        -rnd(35, 85)
       );
     }
-    if (mi === 2) {
-      add(16, 'Nubank', 'Zig *Festa Rooftop', 'Bebidas e Festas', -230);
-      add(17, 'Nubank', 'Cervejaria 2 Irmãs - rodada', 'Bebidas e Festas', -185);
-    }
-    for (let i = 0; i < n(7); i++) add(day(), 'Nubank', 'Uber *Trip', 'Transporte', -rnd(14, 46));
-    add(day(), 'Santander', 'Posto Pauliceia', 'Transporte', -rnd(180, 230));
-    for (let i = 0; i < n(2); i++) add(day(), 'Nubank', 'Biaparkestacionamento', 'Transporte', -25);
-    for (let i = 0; i < n(2); i++) add(day(), 'BB', 'SPTrans - Bilhete Único', 'Transporte Público', -60);
-    add(day(), 'BB', 'AUTOPASS S.A.', 'Transporte Público', -30);
-    for (let i = 0; i < n(2); i++) add(day(), 'Santander', 'Drogaria SP', 'Saúde e Bem-Estar', -rnd(28, 92));
-    add(day(), 'Nubank', 'Ferreiro Barber Club', 'Saúde e Bem-Estar', -55);
-    add(day(), 'Nubank', 'Shopee*Web Pires Embal', 'Moradia e Contas', -rnd(45, 120));
+    for (let i = 0; i < n(6); i++) add(day(), 'Nubank', 'Transporte por aplicativo', 'Transporte', -rnd(14, 46));
+    add(day(), 'Santander', 'Combustível', 'Transporte', -rnd(160, 220));
+    for (let i = 0; i < n(2); i++) add(day(), 'BB', 'Transporte público', 'Transporte Público', -45);
+    for (let i = 0; i < n(2); i++) add(day(), 'Santander', 'Farmácia', 'Saúde e Bem-Estar', -rnd(28, 92));
+    add(day(), 'Nubank', 'Itens para casa', 'Moradia e Contas', -rnd(45, 120));
 
     if (mi === 1) {
-      add(11, 'Nubank', 'C PERNAMBUCANAS LJ 632', 'Vestuário', -189.9);
-      add(24, 'Santander', 'Kalunga', 'Serviços e Assinaturas', -134);
-      add(6, 'Nubank', 'Animall Vet', 'Outros', -180);
-      add(25, 'Nubank', 'Estorno compra Shopee', 'Reembolsos e Estornos', 89.9);
-      add(12, 'Nubank', 'Uber *Trip', 'Transporte', -37.9);
-      add(12, 'Nubank', 'Uber *Trip', 'Transporte', -37.9);
+      add(11, 'Nubank', 'Vestuário', 'Vestuário', -189.9);
+      add(24, 'Santander', 'Material de escritório', 'Serviços e Assinaturas', -94);
+      add(25, 'Nubank', 'Estorno de compra', 'Reembolsos e Estornos', 89.9);
     }
     if (mi === 2) {
-      add(8, 'Nubank', 'Loja 31 - Sapattu Mani', 'Presentes', -150);
-      add(19, 'Nubank', 'SPFC INGRESSOS #SPFC', 'Lazer e Entretenimento', -120);
-      add(4, 'Nubank', 'LATAM Airlines - voos', 'Viagens', -780, undefined, true);
-      add(4, 'Nubank', 'Booking.com - hotel', 'Viagens', -520, undefined, true);
+      add(8, 'Nubank', 'Presente de aniversário', 'Presentes', -150);
+      add(4, 'Nubank', 'Viagem de férias — passagens', 'Viagens', -780, undefined, true);
+      add(4, 'Nubank', 'Viagem de férias — hospedagem', 'Viagens', -520, undefined, true);
     }
     if (mi === 3) {
-      add(13, 'Nubank', 'Shopee *VELJStore', 'Vestuário', -259);
-      add(20, 'Nubank', 'Banca do Paulo Afonso', 'Lazer e Entretenimento', -42);
-      add(7, 'Nubank', 'Animall Vet', 'Outros', -150);
-      add(21, 'Nubank', 'Estorno Uber *Trip', 'Reembolsos e Estornos', 32.4);
-      add(18, 'Nubank', 'Extra Supermercado', 'Alimentação (Mercado)', -1480);
+      add(13, 'Nubank', 'Calçado esportivo', 'Vestuário', -249);
+      add(20, 'Nubank', 'Livros', 'Educação', -68);
+      add(21, 'Nubank', 'Estorno transporte', 'Reembolsos e Estornos', 32.4);
+      add(18, 'Nubank', 'Supermercado do mês', 'Alimentação (Mercado)', -680);
     }
   });
 

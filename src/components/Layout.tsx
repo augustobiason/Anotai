@@ -605,7 +605,7 @@ export function Layout({ children }: LayoutProps) {
     >
       <span className="flex min-w-0 items-center gap-2 font-medium">
         <FlaskConical className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={1.85} />
-        <span className="truncate">Modo de Teste · Dados fictícios locais</span>
+        <span className="truncate">Preview Local · Dados fictícios sem nuvem</span>
       </span>
       <button
         type="button"
@@ -613,7 +613,7 @@ export function Layout({ children }: LayoutProps) {
         className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--accent)]/35 bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-foreground)]"
       >
         <LogOut className="h-3 w-3" strokeWidth={1.9} />
-        <span>Sair do teste</span>
+        <span>Sair do preview</span>
       </button>
     </div>
   ) : null;
