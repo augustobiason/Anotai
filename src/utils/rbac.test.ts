@@ -244,3 +244,15 @@ test('granular per-module permissions isolate modules independently of isAdmin',
   assert.equal(converted.role, 'finance_only');
   assert.deepEqual(converted.modules, ['compras', 'alimentacao']);
 });
+
+test('resolveCoupleModeEnabled respects explicit flag and defaults from linked coupleId', async () => {
+  const { resolveCoupleModeEnabled } = await import('./rbac');
+
+  assert.equal(resolveCoupleModeEnabled({ coupleModeEnabled: true, coupleId: '' }), true);
+  assert.equal(resolveCoupleModeEnabled({ coupleModeEnabled: false, coupleId: 'couple_123' }), false);
+  assert.equal(resolveCoupleModeEnabled({ coupleId: 'couple_123' }), true);
+  assert.equal(resolveCoupleModeEnabled({ coupleId: '   ' }), false);
+  assert.equal(resolveCoupleModeEnabled({}), false);
+  assert.equal(resolveCoupleModeEnabled(null), false);
+});
+

@@ -9,11 +9,16 @@ export const CoupleSettlementCard: React.FC = () => {
     user,
     coupleId,
     coupleResolved,
+    coupleModeEnabled,
     partnerLink,
     isTestMode,
     sharedCoupleTransactions,
     coupleSettlement,
   } = useFinance();
+
+  if (!coupleModeEnabled) {
+    return null;
+  }
 
   const hasCoupleLink = Boolean(coupleId || partnerLink || isTestMode);
   if (!hasCoupleLink && coupleSettlement.activeCount === 0) {

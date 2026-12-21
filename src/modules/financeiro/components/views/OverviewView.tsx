@@ -203,6 +203,7 @@ const FinanceInboxSection: React.FC<{
   bankOptions: string[];
   categoryOptions: string[];
   partnerLink: PartnerLink | null;
+  coupleModeEnabled: boolean;
   onConfirm: (
     itemId: string,
     options: {
@@ -214,7 +215,7 @@ const FinanceInboxSection: React.FC<{
     }
   ) => Promise<void>;
   onDiscard: (itemId: string) => Promise<void>;
-}> = ({ items, bankOptions, categoryOptions, partnerLink, onConfirm, onDiscard }) => {
+}> = ({ items, bankOptions, categoryOptions, partnerLink, coupleModeEnabled, onConfirm, onDiscard }) => {
   const [expanded, setExpanded] = useState(true);
   const [drafts, setDrafts] = useState<Record<string, InboxItemDraft>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -234,7 +235,10 @@ const FinanceInboxSection: React.FC<{
       cat: item.cat && categoryOptions.includes(item.cat) ? item.cat : defaultCat,
       mod: '',
       txDate: item.txDate,
-      scope: item.sharedChoice === 'compartilhado' && partnerLink ? 'compartilhado' : 'individual',
+      scope:
+        coupleModeEnabled && item.sharedChoice === 'compartilhado' && partnerLink
+          ? 'compartilhado'
+          : 'individual',
     };
   };
 
@@ -366,52 +370,56 @@ const FinanceInboxSection: React.FC<{
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <div
-                      role="group"
-                      aria-label="Escopo do lançamento"
-                      className="inline-flex overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)]"
-                    >
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => patchDraft(item, { scope: 'individual' })}
-                        className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-medium transition-colors ${
-                          draft.scope === 'individual'
-                            ? 'bg-[var(--accent)] text-white'
-                            : 'text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
-                        }`}
-                      >
-                        <User size={13} />
-                        <span>Individual</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy || !partnerLink}
-                        onClick={() => patchDraft(item, { scope: 'compartilhado' })}
-                        title={
-                          partnerLink
-                            ? `Dividir 50/50 com ${partnerLink.partnerName}`
-                            : 'Vincule o Parceiro(a) em Configurações → Pessoas & Grupos para dividir'
-                        }
-                        className={`inline-flex min-h-[40px] items-center gap-1.5 border-l border-[var(--border)] px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                          draft.scope === 'compartilhado'
-                            ? 'bg-[var(--accent)] text-white'
-                            : 'text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
-                        }`}
-                      >
-                        <Users size={13} />
-                        <span>Compartilhado</span>
-                      </button>
-                    </div>
-                    {draft.scope === 'compartilhado' && partnerLink && (
-                      <span className="font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
-                        50/50 · sua parte {brl(item.amount / 2)}
-                      </span>
-                    )}
-                    {!partnerLink && (
-                      <span className="text-[11px] text-[var(--muted)]">
-                        Parceiro(a) não vinculado em Configurações → Pessoas & Grupos
-                      </span>
+                    {coupleModeEnabled && (
+                      <>
+                        <div
+                          role="group"
+                          aria-label="Escopo do lançamento"
+                          className="inline-flex overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)]"
+                        >
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => patchDraft(item, { scope: 'individual' })}
+                            className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-medium transition-colors ${
+                              draft.scope === 'individual'
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                            }`}
+                          >
+                            <User size={13} />
+                            <span>Individual</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy || !partnerLink}
+                            onClick={() => patchDraft(item, { scope: 'compartilhado' })}
+                            title={
+                              partnerLink
+                                ? `Dividir 50/50 com ${partnerLink.partnerName}`
+                                : 'Vincule o Parceiro(a) em Perfil → Casal, Amigos & Grupos para dividir'
+                            }
+                            className={`inline-flex min-h-[40px] items-center gap-1.5 border-l border-[var(--border)] px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                              draft.scope === 'compartilhado'
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'text-[var(--foreground)] hover:bg-[var(--surface-subtle)]'
+                            }`}
+                          >
+                            <Users size={13} />
+                            <span>Compartilhado</span>
+                          </button>
+                        </div>
+                        {draft.scope === 'compartilhado' && partnerLink && (
+                          <span className="font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
+                            50/50 · sua parte {brl(item.amount / 2)}
+                          </span>
+                        )}
+                        {!partnerLink && (
+                          <span className="text-[11px] text-[var(--muted)]">
+                            Parceiro(a) não vinculado em Perfil → Casal, Amigos &amp; Grupos
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -456,6 +464,7 @@ export const OverviewView: React.FC = () => {
     allTransactions,
     configs,
     coupleId,
+    coupleModeEnabled,
     isTestMode,
     incomingShares,
     partnerLink,
@@ -500,8 +509,8 @@ export const OverviewView: React.FC = () => {
 
   const ignoreNeutral = configs.interface.ignoreNeutral !== false;
   const pendingShares = useMemo(
-    () => incomingShares.filter((s) => s.status === 'pending'),
-    [incomingShares]
+    () => (coupleModeEnabled ? incomingShares.filter((s) => s.status === 'pending') : []),
+    [coupleModeEnabled, incomingShares]
   );
 
   const inboxBankOptions = useMemo(() => {
@@ -717,6 +726,7 @@ export const OverviewView: React.FC = () => {
           bankOptions={inboxBankOptions}
           categoryOptions={inboxCategoryOptions}
           partnerLink={partnerLink}
+          coupleModeEnabled={coupleModeEnabled}
           onConfirm={confirmFinanceInboxItem}
           onDiscard={discardFinanceInboxItem}
         />
@@ -832,6 +842,7 @@ export const OverviewView: React.FC = () => {
         bankOptions={inboxBankOptions}
         categoryOptions={inboxCategoryOptions}
         partnerLink={partnerLink}
+        coupleModeEnabled={coupleModeEnabled}
         onConfirm={confirmFinanceInboxItem}
         onDiscard={discardFinanceInboxItem}
       />
@@ -1151,7 +1162,7 @@ export const OverviewView: React.FC = () => {
                           <p className="truncate text-xs font-semibold text-[var(--foreground)]">
                             {bill.label}
                           </p>
-                          {bill.isShared && (
+                          {coupleModeEnabled && bill.isShared && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
                               <Users size={10} aria-hidden="true" />
                               Casal

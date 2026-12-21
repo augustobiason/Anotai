@@ -166,7 +166,7 @@ service cloud.firestore {
           'lastSyncedClientAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerUid', 'email', 'displayName', 'role', 'modules', 'isAdmin', 'permissions', 'coupleId', 'username',
+          'ownerUid', 'email', 'displayName', 'role', 'modules', 'isAdmin', 'permissions', 'coupleId', 'coupleModeEnabled', 'username',
           'lastDeviceId', 'lastDeviceLabel', 'schemaVersion',
           'lastSyncedClientAt', 'createdAt', 'updatedAt'
         ])
@@ -181,6 +181,7 @@ service cloud.firestore {
         && (!('isAdmin' in data) || data.isAdmin is bool)
         && (!('permissions' in data) || isValidPermissionsMap(data.permissions))
         && (!('coupleId' in data) || isOptString(data.coupleId, 128))
+        && (!('coupleModeEnabled' in data) || data.coupleModeEnabled is bool)
         && (!('username' in data) || (data.username is string && (data.username == '' || isValidUsernameId(data.username))))
         && data.lastDeviceId is string && data.lastDeviceId.size() <= 128 && data.lastDeviceId.matches('^[a-zA-Z0-9_\\-]*$')
         && data.lastDeviceLabel is string && data.lastDeviceLabel.size() <= 120
@@ -1517,7 +1518,7 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().modules == existing().modules
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'coupleId', 'username', 'lastDeviceId', 'lastDeviceLabel',
+              'displayName', 'coupleId', 'coupleModeEnabled', 'username', 'lastDeviceId', 'lastDeviceLabel',
               'schemaVersion', 'lastSyncedClientAt', 'updatedAt'
             ])
           )

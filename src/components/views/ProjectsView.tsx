@@ -62,7 +62,7 @@ import { computeBacklinksForProject, extractMentionedRecordIds } from '../../uti
 import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 
 export function ProjectsView() {
-  const { user, isTestMode } = useAuth();
+  const { user, isTestMode, coupleModeEnabled } = useAuth();
   const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const currentDisplayName = user?.displayName || user?.email?.split('@')[0] || 'Você';
   const {
@@ -476,7 +476,9 @@ export function ProjectsView() {
                 <h1 className="font-display text-3xl font-semibold tracking-tight">
                   {selectedProject.name}
                 </h1>
-                {(selectedProject.sharedSpaceName || selectedProject.sharedScope === 'couple') && (
+                {((selectedProject.sharedSpaceName &&
+                  (coupleModeEnabled || selectedProject.sharedSpaceType !== 'couple')) ||
+                  (coupleModeEnabled && selectedProject.sharedScope === 'couple')) && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
                     <Users className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
                     <span>{selectedProject.sharedSpaceName || 'Casal'}</span>
@@ -1469,7 +1471,9 @@ export function ProjectsView() {
                                 />
                               </>
                             )}
-                            {(proj.sharedSpaceName || proj.sharedScope === 'couple') && (
+                            {((proj.sharedSpaceName &&
+                              (coupleModeEnabled || proj.sharedSpaceType !== 'couple')) ||
+                              (coupleModeEnabled && proj.sharedScope === 'couple')) && (
                               <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
                                 <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                                 <span>{proj.sharedSpaceName || 'Casal'}</span>

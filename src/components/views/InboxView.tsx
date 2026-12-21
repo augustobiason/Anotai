@@ -125,7 +125,7 @@ export function InboxView() {
     openAiSettings,
     notify,
   } = useAnotai();
-  const { user, userProfile, isFinanceOnly: authIsFinanceOnly, isTestMode } = useAuth();
+  const { user, userProfile, isFinanceOnly: authIsFinanceOnly, isTestMode, coupleModeEnabled } = useAuth();
   const geminiKey = useGeminiKeyStatus(user?.uid);
   const isFinanceOnly = !isTestMode && authIsFinanceOnly;
   const todayYmd = useMemo(() => toYmd(), []);
@@ -1887,7 +1887,7 @@ export function InboxView() {
                                       onClick={() => void handleConfirmSendToShopping(item, cat)}
                                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--foreground)] transition-all hover:border-[var(--accent)] hover:bg-[var(--surface-subtle)] active:scale-[0.98] disabled:opacity-50 sm:min-h-[36px]"
                                     >
-                                      {cat.isShared ? (
+                                      {coupleModeEnabled && (cat.isShared ? (
                                         <Users
                                           className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
                                           strokeWidth={1.75}
@@ -1897,11 +1897,13 @@ export function InboxView() {
                                           className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]"
                                           strokeWidth={1.75}
                                         />
-                                      )}
+                                      ))}
                                       <span>{cat.name}</span>
-                                      <span className="font-normal text-[10px] text-[var(--muted-soft)]">
-                                        ({cat.isShared ? 'Casal' : 'Pessoal'})
-                                      </span>
+                                      {coupleModeEnabled && (
+                                        <span className="font-normal text-[10px] text-[var(--muted-soft)]">
+                                          ({cat.isShared ? 'Casal' : 'Pessoal'})
+                                        </span>
+                                      )}
                                     </button>
                                   );
                                 })}

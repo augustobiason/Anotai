@@ -56,7 +56,7 @@ import { resolveTaskProximityYmd } from '../../utils/temporalProximity';
 type RoutineTab = 'hoje' | 'calendario' | 'acoes' | 'habitos';
 
 export function RoutineView() {
-  const { user, isTestMode } = useAuth();
+  const { user, isTestMode, coupleModeEnabled } = useAuth();
   const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const currentDisplayName = user?.displayName || user?.email?.split('@')[0] || 'Você';
   const {
@@ -1000,7 +1000,11 @@ export function RoutineView() {
                             </span>
                           </button>
                           <div className="flex shrink-0 items-center gap-1.5">
-                            {habit.sharedSpaceId && habit.sharedScope !== 'private' && (
+                            {habit.sharedSpaceId &&
+                              habit.sharedScope !== 'private' &&
+                              (coupleModeEnabled ||
+                                (habit.sharedScope !== 'couple' &&
+                                  habit.sharedSpaceType !== 'couple')) && (
                               <SharedHabitMemberDots
                                 spaceId={habit.sharedSpaceId}
                                 spaceName={habit.sharedSpaceName}
@@ -1411,13 +1415,19 @@ export function RoutineView() {
                           <h2 className="font-display text-xl font-semibold text-[var(--foreground)]">
                             {habit.name}
                           </h2>
-                          {(habit.sharedSpaceName || habit.sharedScope === 'couple') && (
+                          {((habit.sharedSpaceName &&
+                            (coupleModeEnabled || habit.sharedSpaceType !== 'couple')) ||
+                            (coupleModeEnabled && habit.sharedScope === 'couple')) && (
                             <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                               <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                               <span>{habit.sharedSpaceName || 'Casal'}</span>
                             </span>
                           )}
-                          {habit.sharedSpaceId && habit.sharedScope !== 'private' && (
+                          {habit.sharedSpaceId &&
+                            habit.sharedScope !== 'private' &&
+                            (coupleModeEnabled ||
+                              (habit.sharedScope !== 'couple' &&
+                                habit.sharedSpaceType !== 'couple')) && (
                             <SharedHabitMemberDots
                               spaceId={habit.sharedSpaceId}
                               spaceName={habit.sharedSpaceName}

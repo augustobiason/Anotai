@@ -34,6 +34,7 @@ export const SettingsView: React.FC = () => {
   const {
     role,
     coupleId,
+    coupleModeEnabled,
     isTestMode,
     allTransactions,
     configs,
@@ -647,18 +648,20 @@ export const SettingsView: React.FC = () => {
                   ))}
                 </select>
               </label>
-              <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
-                Compartilhamento
-                <select
-                  value={ruleShare}
-                  onChange={(e) => setRuleShare(e.target.value as '' | 'casal' | 'privado')}
-                  className="pf-select mt-1 w-full"
-                >
-                  <option value="">Manter</option>
-                  <option value="casal">Casal</option>
-                  <option value="privado">Privado</option>
-                </select>
-              </label>
+              {coupleModeEnabled && (
+                <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
+                  Compartilhamento
+                  <select
+                    value={ruleShare}
+                    onChange={(e) => setRuleShare(e.target.value as '' | 'casal' | 'privado')}
+                    className="pf-select mt-1 w-full"
+                  >
+                    <option value="">Manter</option>
+                    <option value="casal">Casal</option>
+                    <option value="privado">Privado</option>
+                  </select>
+                </label>
+              )}
               <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2">
                 Ignorar gráficos
                 <select
@@ -748,7 +751,7 @@ export const SettingsView: React.FC = () => {
                       {r.cat && <span className="bdg on">{r.cat}</span>}
                       {r.kind && <span className="tag">{r.kind}</span>}
                       {r.mod && <span className="tag">{r.mod}</span>}
-                      {r.share === 'casal' && <span className="bdg info">Casal</span>}
+                      {coupleModeEnabled && r.share === 'casal' && <span className="bdg info">Casal</span>}
                       {r.share === 'privado' && <span className="tag">Privado</span>}
                       {r.ign === 'sim' && <span className="bdg warn">Ignorar</span>}
                       {r.simp && <span className="text-[var(--muted)]">-&gt; {r.simp}</span>}

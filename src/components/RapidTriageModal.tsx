@@ -119,7 +119,7 @@ export function RapidTriageModal({ open, onClose }: RapidTriageModalProps) {
     notify,
     openAiSettings,
   } = useAnotai();
-  const { user, userProfile, isTestMode } = useAuth();
+  const { user, userProfile, isTestMode, coupleModeEnabled } = useAuth();
   const keyStatus = useGeminiKeyStatus(user?.uid);
   const hasByokKey =
     keyStatus.source === 'device' || (keyStatus.source === 'env' && Boolean(keyStatus.maskedKey));
@@ -958,19 +958,21 @@ export function RapidTriageModal({ open, onClose }: RapidTriageModalProps) {
                           }`}
                         >
                           <span className="truncate">{cat.name}</span>
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
-                            {cat.isShared ? (
-                              <>
-                                <Users className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                                <span>Casal</span>
-                              </>
-                            ) : (
-                              <>
-                                <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-                                <span>Pessoal</span>
-                              </>
-                            )}
-                          </span>
+                          {coupleModeEnabled && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+                              {cat.isShared ? (
+                                <>
+                                  <Users className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                                  <span>Casal</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                                  <span>Pessoal</span>
+                                </>
+                              )}
+                            </span>
+                          )}
                         </button>
                       );
                     })}

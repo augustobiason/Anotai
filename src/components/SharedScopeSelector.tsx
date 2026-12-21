@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Heart, Layers, Lock, Users } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { subscribeSharedSpaces } from '../services/sharedSpacesService';
 import type { SharedSpace, SharedSpaceType } from '../types/sharedSpaces';
 
@@ -40,7 +41,9 @@ export const SharedScopeSelector: React.FC<SharedScopeSelectorProps> = ({
   id,
   compact = false,
 }) => {
+  const { coupleModeEnabled } = useAuth();
   const [spaces, setSpaces] = useState<SharedSpace[]>([]);
+  const effectiveAllowCouple = allowCouple && coupleModeEnabled;
 
   useEffect(() => {
     if (!uid) {
@@ -58,7 +61,9 @@ export const SharedScopeSelector: React.FC<SharedScopeSelectorProps> = ({
   const friendSpaces = spaces.filter((s) => s.type === 'friend');
   const groupSpaces = spaces.filter((s) => s.type === 'group');
 
-  const selectedKey = buildSharedScopeValueKey(value);
+  const isCoupleValue = value.scope === 'couple' || value.spaceType === 'couple';
+  const selectedKey =
+    !effectiveAllowCouple && isCoupleValue ? 'private' : buildSharedScopeValueKey(value);
 
   const handleChange = (key: string) => {
     if (key === 'private') {
@@ -66,6 +71,7 @@ export const SharedScopeSelector: React.FC<SharedScopeSelectorProps> = ({
       return;
     }
     if (key === 'couple') {
+      if (!effectiveAllowCouple) return;
       onChange({
         scope: 'couple',
         spaceId: coupleSpace?.id || null,
@@ -78,6 +84,7 @@ export const SharedScopeSelector: React.FC<SharedScopeSelectorProps> = ({
       const spId = key.slice(6);
       const found = spaces.find((s) => s.id === spId);
       if (found) {
+        if (found.type === 'couple' && !effectiveAllowCouple) return;
         onChange({
           scope: found.type === 'couple' ? 'couple' : 'space',
           spaceId: found.id,
@@ -89,9 +96,9 @@ export const SharedScopeSelector: React.FC<SharedScopeSelectorProps> = ({
   };
 
   const ActiveIcon =
-    value.scope === 'private'
+    value.scope === 'private' || (!effectiveAllowCouple && isCoupleValue)
       ? Lock
-      : value.spaceType === 'couple' || value.scope === 'couple'
+      : isCoupleValue
         ? Heart
         : value.spaceType === 'group'
           ? Layers
@@ -117,7 +124,7 @@ export const SharedScopeSelector: React.FC<SharedScopeSelectorProps> = ({
         }`}
       >
         <option value="private">Privado (só você)</option>
-        {allowCouple && (
+        {effectiveAllowCouple && (
           <option value={coupleSpace ? `space:${coupleSpace.id}` : 'couple'}>
             {coupleSpace ? `Casal · ${coupleSpace.name.replace(/^Casal\s*·\s*/i, '')}` : 'Casal'}
           </option>

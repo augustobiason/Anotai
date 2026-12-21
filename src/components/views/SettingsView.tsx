@@ -204,7 +204,7 @@ function parseBackupFileText(raw: string): AnotaiBackupPayload | null {
 }
 
 export function SettingsView() {
-  const { user, isAdmin, isTestMode, exitTestMode, refreshUserProfile } = useAuth();
+  const { user, isAdmin, isTestMode, coupleModeEnabled, exitTestMode, refreshUserProfile } = useAuth();
   const {
     syncing,
     lastSyncedAt,
@@ -686,7 +686,9 @@ export function SettingsView() {
               {user?.displayName || (isTestMode ? 'Você (Sandbox)' : 'Minha conta')}
             </p>
             <p className="truncate text-xs text-[var(--muted)]">
-              Abrir Perfil: @username, casal, amigos, grupos e áreas da vida
+              {coupleModeEnabled
+                ? 'Abrir Perfil: @username, casal, amigos, grupos e áreas da vida'
+                : 'Abrir Perfil: @username, amigos, grupos e áreas da vida'}
             </p>
           </div>
         </div>

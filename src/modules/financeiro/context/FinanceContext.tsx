@@ -102,6 +102,7 @@ interface FinanceContextValue {
   dbName: string;
   coupleId: string | null;
   coupleResolved: boolean;
+  coupleModeEnabled: boolean;
 
   // Theme & Tips Mode (unified with host Anotaí)
   theme: ThemePreference;
@@ -221,6 +222,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     authReady,
     profileReady,
     isTestMode,
+    coupleModeEnabled,
     enterTestMode,
     exitTestMode,
     signInWithGoogle,
@@ -2299,6 +2301,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         dbName,
         coupleId,
         coupleResolved,
+        coupleModeEnabled,
         theme,
         isDark,
         setTheme,

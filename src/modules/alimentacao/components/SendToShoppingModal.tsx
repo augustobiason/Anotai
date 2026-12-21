@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Lock, ShoppingCart, Users, X } from 'lucide-react';
 import { SheetDragHandle } from '../../../components/SheetDragHandle';
+import { useAuth } from '../../../context/AuthContext';
 import { useSwipeToDismiss } from '../../../hooks/useSwipeToDismiss';
 import type { ShoppingCategory, ShoppingItem } from '../../financeiro/types/shopping';
 import { normalizeShoppingName } from '../../financeiro/utils/shoppingHelpers';
@@ -25,6 +26,7 @@ export const SendToShoppingModal: React.FC<SendToShoppingModalProps> = ({
   onClose,
   onConfirm,
 }) => {
+  const { coupleModeEnabled } = useAuth();
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
@@ -155,19 +157,21 @@ export const SendToShoppingModal: React.FC<SendToShoppingModalProps> = ({
                       }`}
                     >
                       <span className="truncate">{cat.name}</span>
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
-                        {cat.isShared ? (
-                          <>
-                            <Users className="h-3 w-3" strokeWidth={1.75} />
-                            <span>Casal</span>
-                          </>
-                        ) : (
-                          <>
-                            <Lock className="h-3 w-3" strokeWidth={1.75} />
-                            <span>Privada</span>
-                          </>
-                        )}
-                      </span>
+                      {coupleModeEnabled && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+                          {cat.isShared ? (
+                            <>
+                              <Users className="h-3 w-3" strokeWidth={1.75} />
+                              <span>Casal</span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="h-3 w-3" strokeWidth={1.75} />
+                              <span>Privada</span>
+                            </>
+                          )}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

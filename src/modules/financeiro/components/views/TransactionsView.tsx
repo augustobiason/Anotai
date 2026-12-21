@@ -64,6 +64,7 @@ export const TransactionsView: React.FC = () => {
     partnerLink,
     coupleId,
     coupleResolved,
+    coupleModeEnabled,
     coupleSettlement,
     isTestMode,
     updateTransaction,
@@ -198,6 +199,7 @@ export const TransactionsView: React.FC = () => {
       if (valOp === 'in' && r.val <= 0) return false;
       if (valOp === 'out' && r.val >= 0) return false;
       if (
+        coupleModeEnabled &&
         scopeFilter === 'casal' &&
         !(r.coupleId || r.sharedTxId || r.sharedWith || r.shareRefId)
       ) {
@@ -221,6 +223,7 @@ export const TransactionsView: React.FC = () => {
     tagFilter,
     valOp,
     scopeFilter,
+    coupleModeEnabled,
     searchText,
   ]);
 
@@ -1026,7 +1029,8 @@ export const TransactionsView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {(Boolean(coupleId || partnerLink || isTestMode) || coupleSettlement.activeCount > 0) && (
+            {coupleModeEnabled &&
+              (Boolean(coupleId || partnerLink || isTestMode) || coupleSettlement.activeCount > 0) && (
               <button
                 type="button"
                 onClick={() => setScopeFilter((prev) => (prev === 'casal' ? 'all' : 'casal'))}
@@ -1325,20 +1329,22 @@ export const TransactionsView: React.FC = () => {
           <button type="button" onClick={handleBulkApply} className="btn btn-primary btn--sm">
             Aplicar
           </button>
-          <button
-            type="button"
-            disabled={bulkSharingBusy}
-            onClick={() => void handleBulkToggleCoupleShare()}
-            className="btn btn-secondary btn--sm"
-            title={
-              allSelectedShared
-                ? 'Tornar os lançamentos selecionados privados'
-                : 'Compartilhar lançamentos selecionados com o casal'
-            }
-          >
-            {allSelectedShared ? <Lock size={13} /> : <Users size={13} />}
-            <span>{allSelectedShared ? 'Tornar privado' : 'Compartilhar com casal'}</span>
-          </button>
+          {coupleModeEnabled && (
+            <button
+              type="button"
+              disabled={bulkSharingBusy}
+              onClick={() => void handleBulkToggleCoupleShare()}
+              className="btn btn-secondary btn--sm"
+              title={
+                allSelectedShared
+                  ? 'Tornar os lançamentos selecionados privados'
+                  : 'Compartilhar lançamentos selecionados com o casal'
+              }
+            >
+              {allSelectedShared ? <Lock size={13} /> : <Users size={13} />}
+              <span>{allSelectedShared ? 'Tornar privado' : 'Compartilhar com casal'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleBulkInvertSign}
@@ -1454,20 +1460,22 @@ export const TransactionsView: React.FC = () => {
               />
               <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    disabled={bulkSharingBusy}
-                    onClick={() => void handleBulkToggleCoupleShare()}
-                    className="btn btn-secondary btn--sm"
-                    title={
-                      allSelectedShared
-                        ? 'Tornar os lançamentos selecionados privados'
-                        : 'Compartilhar lançamentos selecionados com o casal'
-                    }
-                  >
-                    {allSelectedShared ? <Lock size={13} /> : <Users size={13} />}
-                    <span>{allSelectedShared ? 'Tornar privado' : 'Compartilhar com casal'}</span>
-                  </button>
+                  {coupleModeEnabled && (
+                    <button
+                      type="button"
+                      disabled={bulkSharingBusy}
+                      onClick={() => void handleBulkToggleCoupleShare()}
+                      className="btn btn-secondary btn--sm"
+                      title={
+                        allSelectedShared
+                          ? 'Tornar os lançamentos selecionados privados'
+                          : 'Compartilhar lançamentos selecionados com o casal'
+                      }
+                    >
+                      {allSelectedShared ? <Lock size={13} /> : <Users size={13} />}
+                      <span>{allSelectedShared ? 'Tornar privado' : 'Compartilhar com casal'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleBulkInvertSign}
@@ -1625,7 +1633,7 @@ export const TransactionsView: React.FC = () => {
                             title="Duplo clique para editar descrição"
                           >
                             <span className="truncate font-medium">{r.desc}</span>
-                            {(r.sharedWith || r.shareRefId || Boolean(r.coupleId) || Boolean(r.sharedTxId)) && (
+                            {coupleModeEnabled && (r.sharedWith || r.shareRefId || Boolean(r.coupleId) || Boolean(r.sharedTxId)) && (
                               <span
                                 className="bdg info shrink-0 !text-[10px] tabular-nums"
                                 title={
@@ -1820,7 +1828,7 @@ export const TransactionsView: React.FC = () => {
                             <CategoryIcon name={cm.icon} size={11} className="shrink-0" style={{ color: cm.color }} />
                             <span className="truncate">{r.cat || 'Sem categoria'}</span>
                           </span>
-                          {(r.sharedWith || r.shareRefId || Boolean(r.coupleId) || Boolean(r.sharedTxId)) && (
+                          {coupleModeEnabled && (r.sharedWith || r.shareRefId || Boolean(r.coupleId) || Boolean(r.sharedTxId)) && (
                             <span
                               className="bdg info shrink-0 !px-1 !py-0 !text-[10px] tabular-nums"
                               title={

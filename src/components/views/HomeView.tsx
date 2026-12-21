@@ -187,7 +187,7 @@ export function HomeView() {
     notify,
     openAiSettings,
   } = useAnotai();
-  const { isAdmin, isTestMode, user, userProfile } = useAuth();
+  const { isAdmin, isTestMode, user, userProfile, coupleModeEnabled } = useAuth();
   const geminiKey = useGeminiKeyStatus(user?.uid);
   const aiBannerDismissKey = user?.uid ? `anotai_dismiss_ai_banner_v1_${user.uid}` : 'anotai_dismiss_ai_banner_v1';
   const [aiBannerDismissed, setAiBannerDismissed] = useState<boolean>(() => {
@@ -2007,19 +2007,17 @@ export function HomeView() {
                                     <span className="truncate text-sm font-medium text-[var(--foreground)]">
                                       {bill.description}
                                     </span>
-                                    <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
-                                      {bill.isShared ? (
-                                        <>
-                                          <Users className="h-2.5 w-2.5" aria-hidden="true" />
-                                          <span>Casal</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <User className="h-2.5 w-2.5" aria-hidden="true" />
-                                          <span>Pessoal</span>
-                                        </>
-                                      )}
-                                    </span>
+                                    {coupleModeEnabled && bill.isShared ? (
+                                      <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                        <Users className="h-2.5 w-2.5" aria-hidden="true" />
+                                        <span>Casal</span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                                        <User className="h-2.5 w-2.5" aria-hidden="true" />
+                                        <span>Pessoal</span>
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                                     <TemporalProximityBadge

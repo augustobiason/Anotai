@@ -515,6 +515,16 @@ export function resolveAuthorizedModule(
   return getDefaultModuleForProfile(profile);
 }
 
+export function resolveCoupleModeEnabled(
+  profile: { coupleModeEnabled?: boolean; coupleId?: string } | null | undefined
+): boolean {
+  if (!profile) return false;
+  if (typeof profile.coupleModeEnabled === 'boolean') {
+    return profile.coupleModeEnabled;
+  }
+  return Boolean(typeof profile.coupleId === 'string' && profile.coupleId.trim().length > 0);
+}
+
 export function buildUserIndexedDbName(uid: string): string {
   const trimmed = String(uid || '').trim();
   if (trimmed === SANDBOX_TEST_UID) {

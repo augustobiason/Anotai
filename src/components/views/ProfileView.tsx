@@ -53,7 +53,15 @@ function getInitials(name: string): string {
 }
 
 export function ProfileView() {
-  const { user, userProfile, isAdmin, hasAnotaiAccess, isTestMode } = useAuth();
+  const {
+    user,
+    userProfile,
+    isAdmin,
+    hasAnotaiAccess,
+    isTestMode,
+    coupleModeEnabled,
+    setCoupleModeEnabled,
+  } = useAuth();
   const {
     openSettingsTab,
     profileFocusSection,
@@ -488,7 +496,9 @@ export function ProfileView() {
           }`}
         >
           <Users className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-          <span className="truncate">Casal, Amigos &amp; Grupos</span>
+          <span className="truncate">
+            {coupleModeEnabled ? 'Casal, Amigos & Grupos' : 'Amigos & Grupos'}
+          </span>
         </button>
 
         {canManageAreas && (
@@ -511,12 +521,25 @@ export function ProfileView() {
 
       {/* Conteúdo das Seções */}
       {activeSection === 'grupos' ? (
-        <section id="perfil-grupos" aria-label="Casal, Amigos e Grupos">
+        <section
+          id="perfil-grupos"
+          aria-label={coupleModeEnabled ? 'Casal, Amigos e Grupos' : 'Amigos e Grupos'}
+        >
           <PeopleAndGroupsSection
             uid={effectiveUid || SANDBOX_TEST_UID}
             displayName={displayName}
             isTestMode={isTestMode}
             partnerLink={partnerLink}
+            coupleModeEnabled={coupleModeEnabled}
+            onToggleCoupleMode={async (enabled) => {
+              await setCoupleModeEnabled(enabled);
+              notify(
+                enabled
+                  ? 'Modo Casal ativado. Opções de casal exibidas no app.'
+                  : 'Modo Casal desativado. Opções de casal ocultadas no app.',
+                'ok'
+              );
+            }}
             onPartnerChanged={refreshPartnerLink}
             notify={notify}
             hideInviteCodeCard

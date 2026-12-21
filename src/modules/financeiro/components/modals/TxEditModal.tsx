@@ -31,6 +31,7 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onCategoryChanged,
     configs,
     partnerLink,
     coupleId,
+    coupleModeEnabled,
     isTestMode,
     updateTransaction,
     deleteTransaction,
@@ -47,7 +48,7 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onCategoryChanged,
   const wasShared = Boolean(
     tx.coupleId || tx.sharedTxId || tx.sharedWith || tx.isRemoteCoupleShare
   );
-  const hasCoupleSpace = Boolean(partnerLink || coupleId || isTestMode || wasShared);
+  const hasCoupleSpace = coupleModeEnabled && Boolean(partnerLink || coupleId || isTestMode || wasShared);
   const partnerLabel = partnerLink?.partnerName || tx.paidByName || 'Parceiro';
 
   const initialFullTotal = restorePrivateAmount(tx);
@@ -375,7 +376,8 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onCategoryChanged,
         </div>
 
         {/* Couple Real-Time Split Section */}
-        <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
+        {coupleModeEnabled && (
+          <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
           {hasCoupleSpace ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -493,6 +495,7 @@ export const TxEditModal: React.FC<TxEditModalProps> = ({ tx, onCategoryChanged,
             </div>
           )}
         </div>
+        )}
 
         <div className="mt-5 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-4">
           <button

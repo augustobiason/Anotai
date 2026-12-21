@@ -69,7 +69,7 @@ function formatBrlPreview(amount: number): string {
 }
 
 export function QuickCaptureModal() {
-  const { user, userProfile, isTestMode } = useAuth();
+  const { user, userProfile, isTestMode, coupleModeEnabled } = useAuth();
   const {
     captureOpen,
     captureDefaults,
@@ -656,7 +656,7 @@ export function QuickCaptureModal() {
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--muted)]">
               <strong className="font-medium text-[var(--foreground)]">Privado até sua revisão:</strong>{' '}
               este valor fica apenas na sua Caixa de Entrada Financeira. Ao abrir o Painel
-              Financeiro, você escolhe o cartão, a categoria e se quer dividir com o casal.
+              Financeiro, você escolhe o cartão{coupleModeEnabled ? ', a categoria e se quer dividir com o casal.' : ' e a categoria.'}
             </div>
           </div>
         ) : (

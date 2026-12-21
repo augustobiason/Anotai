@@ -45,7 +45,7 @@ function spaceTypeLabel(type: SharedSpace['type']): string {
 
 export const SplitwiseView: React.FC = () => {
   const { openProfile } = useAnotai();
-  const { user, isTestMode, addTransactions, showToast } = useFinance();
+  const { user, isTestMode, coupleModeEnabled, addTransactions, showToast } = useFinance();
   const uid = user.uid;
   const displayName = user.displayName || (isTestMode ? 'Você (Sandbox)' : 'Você');
 
@@ -79,17 +79,18 @@ export const SplitwiseView: React.FC = () => {
       uid,
       isTestMode,
       onSpaces: (next) => {
-        setSpaces(next);
+        const filtered = coupleModeEnabled ? next : next.filter((s) => s.type !== 'couple');
+        setSpaces(filtered);
         setLoadingSpaces(false);
         setSelectedSpaceId((prev) => {
-          if (prev && next.some((s) => s.id === prev)) return prev;
-          return next[0]?.id || '';
+          if (prev && filtered.some((s) => s.id === prev)) return prev;
+          return filtered[0]?.id || '';
         });
       },
       onError: () => setLoadingSpaces(false),
     });
     return () => unsub();
-  }, [uid, isTestMode]);
+  }, [uid, isTestMode, coupleModeEnabled]);
 
   // Live subscription to selected space expenses
   useEffect(() => {

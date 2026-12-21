@@ -107,6 +107,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
   const {
     user,
     coupleId,
+    coupleModeEnabled,
     isTestMode,
     allTransactions,
     configs,
@@ -122,7 +123,7 @@ export const EntryModal: React.FC<EntryModalProps> = ({
     handleGoogleAuthExpired,
     showToast,
   } = useFinance();
-  const hasCoupleSpace = Boolean(partnerLink || coupleId || isTestMode);
+  const hasCoupleSpace = coupleModeEnabled && Boolean(partnerLink || coupleId || isTestMode);
   const partnerLabel = partnerLink?.partnerName || 'Parceiro';
   const defaultCoupleId = coupleId || (isTestMode ? 'couple_sandbox_casal' : undefined);
 

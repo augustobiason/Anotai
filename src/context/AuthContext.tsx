@@ -37,6 +37,7 @@ import {
   isSandboxSessionActive,
   isValidPermissionsObject,
   permissionsToLegacyRoleAndModules,
+  resolveCoupleModeEnabled,
   resolvePermissionsForProfile,
   SANDBOX_TEST_UID,
   sanitizeModulesForRole,
@@ -45,6 +46,25 @@ import {
 
 const PROFILE_CACHE_PREFIX = 'anotai_rbac_profile_v1_';
 const LAST_UID_STORAGE_KEY = 'anotai_last_uid';
+const SANDBOX_COUPLE_MODE_KEY = 'anotai_sandbox_couple_mode_v1';
+
+function readSandboxCoupleMode(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(SANDBOX_COUPLE_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSandboxCoupleMode(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(SANDBOX_COUPLE_MODE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const SANDBOX_USER: AuthUserSummary = {
   uid: SANDBOX_TEST_UID,
@@ -62,6 +82,7 @@ const SANDBOX_PROFILE: UserProfileDoc = {
   modules: [...ALL_ANOTAI_MODULES],
   isAdmin: true,
   permissions: { ...DEFAULT_STANDARD_PERMISSIONS, betaTester: true },
+  coupleModeEnabled: false,
   lastDeviceId: '',
   lastDeviceLabel: 'Este dispositivo',
   schemaVersion: 7,
@@ -98,6 +119,11 @@ function readCachedProfile(uid: string): UserProfileDoc | null {
         isAdmin: cachedIsAdmin,
         permissions: cachedPermissions,
         coupleId: typeof parsed.coupleId === 'string' ? parsed.coupleId : '',
+        coupleModeEnabled: resolveCoupleModeEnabled({
+          coupleModeEnabled:
+            typeof parsed.coupleModeEnabled === 'boolean' ? parsed.coupleModeEnabled : undefined,
+          coupleId: typeof parsed.coupleId === 'string' ? parsed.coupleId : '',
+        }),
         username: typeof parsed.username === 'string' ? parsed.username : undefined,
         lastDeviceId: typeof parsed.lastDeviceId === 'string' ? parsed.lastDeviceId : '',
         lastDeviceLabel:
@@ -207,6 +233,8 @@ interface AuthContextValue {
   isBetaTester: boolean;
   hasAnotaiAccess: boolean;
   isFinanceOnly: boolean;
+  coupleModeEnabled: boolean;
+  setCoupleModeEnabled: (enabled: boolean) => Promise<void>;
   authLoading: boolean;
   authError: string;
   clearAuthError: () => void;
@@ -245,6 +273,7 @@ function buildFallbackProfile(user: AuthUserSummary): UserProfileDoc {
     isAdmin: bootstrapAdmin,
     permissions,
     coupleId: '',
+    coupleModeEnabled: false,
     lastDeviceId: '',
     lastDeviceLabel: 'Este dispositivo',
     schemaVersion: 7,
@@ -289,6 +318,7 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
               modules,
               isAdmin: bootstrapAdmin,
               permissions,
+              coupleModeEnabled: false,
               lastDeviceId: '',
               lastDeviceLabel: 'Este dispositivo',
               schemaVersion: 7,
@@ -312,6 +342,7 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
         modules,
         isAdmin: bootstrapAdmin,
         permissions,
+        coupleModeEnabled: false,
         lastDeviceId: '',
         lastDeviceLabel: 'Este dispositivo',
         schemaVersion: 7,
@@ -399,6 +430,11 @@ async function resolveAndSyncUserProfile(userSummary: AuthUserSummary): Promise<
       isAdmin: resolvedIsAdmin,
       permissions: resolvedPermissions,
       coupleId: typeof data.coupleId === 'string' ? data.coupleId : '',
+      coupleModeEnabled: resolveCoupleModeEnabled({
+        coupleModeEnabled:
+          typeof data.coupleModeEnabled === 'boolean' ? data.coupleModeEnabled : undefined,
+        coupleId: typeof data.coupleId === 'string' ? data.coupleId : '',
+      }),
       username: typeof data.username === 'string' ? data.username : undefined,
       lastDeviceId: typeof data.lastDeviceId === 'string' ? data.lastDeviceId : '',
       lastDeviceLabel:
@@ -440,7 +476,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(!FIREBASE_CONFIGURED || initialTestMode);
   const [user, setUser] = useState<AuthUserSummary | null>(initialTestMode ? SANDBOX_USER : null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(
-    initialTestMode ? SANDBOX_PROFILE : null
+    initialTestMode ? { ...SANDBOX_PROFILE, coupleModeEnabled: readSandboxCoupleMode() } : null
   );
   const [profileReady, setProfileReady] = useState(!FIREBASE_CONFIGURED || initialTestMode);
   const [authLoading, setAuthLoading] = useState(false);
@@ -453,7 +489,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isTestMode) {
       setUser(SANDBOX_USER);
-      setUserProfile(SANDBOX_PROFILE);
+      setUserProfile({ ...SANDBOX_PROFILE, coupleModeEnabled: readSandboxCoupleMode() });
       setProfileReady(true);
       setAuthReady(true);
       return;
@@ -528,7 +564,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsTestMode(true);
     setActiveGeminiKeyUid(SANDBOX_USER.uid);
     setUser(SANDBOX_USER);
-    setUserProfile(SANDBOX_PROFILE);
+    setUserProfile({ ...SANDBOX_PROFILE, coupleModeEnabled: readSandboxCoupleMode() });
     setProfileReady(true);
     setAuthReady(true);
   }, []);
@@ -598,7 +634,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUserProfile = useCallback(async (): Promise<UserProfileDoc | null> => {
     if (isTestMode || isSandboxSessionActive()) {
-      return SANDBOX_PROFILE;
+      const next = { ...SANDBOX_PROFILE, coupleModeEnabled: readSandboxCoupleMode() };
+      setUserProfile(next);
+      return next;
     }
     if (!user) return null;
     const resolved = await resolveAndSyncUserProfile(user);
@@ -607,12 +645,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return resolved;
   }, [isTestMode, user]);
 
+  const setCoupleModeEnabled = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      if (isTestMode || isSandboxSessionActive()) {
+        writeSandboxCoupleMode(enabled);
+        setUserProfile((prev) => ({
+          ...(prev ?? SANDBOX_PROFILE),
+          coupleModeEnabled: enabled,
+        }));
+        return;
+      }
+      if (!user) return;
+      setUserProfile((prev) => {
+        if (!prev) return prev;
+        const next: UserProfileDoc = { ...prev, coupleModeEnabled: enabled };
+        writeCachedProfile(next);
+        return next;
+      });
+      if (!FIREBASE_CONFIGURED) return;
+      const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      if (!isOnline) return;
+      try {
+        await withSoftTimeout(
+          updateDoc(doc(db, 'users', user.uid), {
+            coupleModeEnabled: enabled,
+            updatedAt: serverTimestamp(),
+          }),
+          6000
+        );
+      } catch (err) {
+        if (!isOfflineNetworkError(err)) {
+          console.warn('[Anotaí] Falha ao salvar coupleModeEnabled em users/{uid}:', err);
+        }
+      }
+    },
+    [isTestMode, user]
+  );
+
   const clearAuthError = useCallback(() => setAuthError(''), []);
 
   const isAdmin = Boolean(userProfile?.isAdmin === true);
   const isBetaTester = Boolean(userProfile && isBetaTesterProfile(userProfile));
   const hasAnotaiAccess = hasAnotaiCoreAccess(userProfile);
   const isFinanceOnly = Boolean(userProfile) && !hasAnotaiAccess;
+  const coupleModeEnabled = resolveCoupleModeEnabled(userProfile);
 
   return (
     <AuthContext.Provider
@@ -628,6 +704,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isBetaTester,
         hasAnotaiAccess,
         isFinanceOnly,
+        coupleModeEnabled,
+        setCoupleModeEnabled,
         authLoading,
         authError,
         clearAuthError,

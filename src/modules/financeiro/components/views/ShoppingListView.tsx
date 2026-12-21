@@ -33,7 +33,7 @@ interface ShoppingListViewProps {
 }
 
 export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) => {
-  const { user, isTestMode } = useAuth();
+  const { user, isTestMode, coupleModeEnabled } = useAuth();
   const { openProfile } = useAnotai();
   const currentUid = isTestMode ? SANDBOX_TEST_UID : user?.uid || '';
   const {
@@ -243,7 +243,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
     e.preventDefault();
     const trimmed = newCatName.trim();
     if (!trimmed) return;
-    const created = await createCategory(trimmed, newCatShared);
+    const created = await createCategory(trimmed, coupleModeEnabled ? newCatShared : false);
     if (created) {
       setNewCatName('');
       setNewCatOpen(false);
@@ -255,9 +255,10 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
   const handleSaveCategoryEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCatId) return;
+    const preservedShared = categoryById.get(editingCatId)?.isShared ?? false;
     const ok = await updateCategory(editingCatId, {
       name: editCatName,
-      isShared: editCatShared,
+      isShared: coupleModeEnabled ? editCatShared : preservedShared,
     });
     if (ok) {
       setEditingCatId(null);
@@ -295,57 +296,63 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
             Lista de Compras
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
-            Checklist por categorias do casal e individuais, sem impacto no saldo financeiro.
+            {coupleModeEnabled
+              ? 'Checklist por categorias do casal e individuais, sem impacto no saldo financeiro.'
+              : 'Checklist por categorias individuais e de grupos, sem impacto no saldo financeiro.'}
           </p>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            {isTestMode ? (
-              <span className="text-[var(--muted)]">Modo Sandbox local</span>
-            ) : !coupleResolved ? (
-              <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
-                <RefreshCw size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-                <span>Verificando vínculo do casal...</span>
-              </span>
-            ) : syncError ? (
-              <span className="inline-flex items-center gap-1.5 text-[var(--status-alert)]">
-                <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
-                <span>Erro na sincronização: {syncError}</span>
-              </span>
-            ) : hasCoupleSpace ? (
-              <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
-                <CheckCircle2
-                  size={13}
-                  className="shrink-0 text-[var(--status-ok)]"
-                  aria-hidden="true"
-                />
-                <span>
-                  {partnerName ? `Sincronizado com ${partnerName}` : 'Sincronizado com casal'} ·{' '}
-                  <span className="tabular-nums">{sharedCategoryCount}</span>{' '}
-                  {sharedCategoryCount === 1 ? 'lista' : 'listas'}
-                  {formattedSyncTime ? (
-                    <>
-                      {' '}
-                      · <span className="tabular-nums">{formattedSyncTime}</span>
-                    </>
-                  ) : null}
-                </span>
-              </span>
-            ) : (
-              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--status-alert)]">
-                <span className="inline-flex items-center gap-1.5">
+          {(isTestMode || syncError || coupleModeEnabled) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+              {isTestMode ? (
+                <span className="text-[var(--muted)]">Modo Sandbox local</span>
+              ) : syncError ? (
+                <span className="inline-flex items-center gap-1.5 text-[var(--status-alert)]">
                   <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
-                  <span>Casal não vinculado — listas compartilhadas aguardando vínculo</span>
+                  <span>Erro na sincronização: {syncError}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => openProfile('grupos')}
-                  className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline"
-                >
-                  Vincular casal
-                </button>
-              </span>
-            )}
-          </div>
+              ) : coupleModeEnabled ? (
+                !coupleResolved ? (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+                    <RefreshCw size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+                    <span>Verificando vínculo do casal...</span>
+                  </span>
+                ) : hasCoupleSpace ? (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
+                    <CheckCircle2
+                      size={13}
+                      className="shrink-0 text-[var(--status-ok)]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {partnerName ? `Sincronizado com ${partnerName}` : 'Sincronizado com casal'} ·{' '}
+                      <span className="tabular-nums">{sharedCategoryCount}</span>{' '}
+                      {sharedCategoryCount === 1 ? 'lista' : 'listas'}
+                      {formattedSyncTime ? (
+                        <>
+                          {' '}
+                          · <span className="tabular-nums">{formattedSyncTime}</span>
+                        </>
+                      ) : null}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--status-alert)]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />
+                      <span>Casal não vinculado — listas compartilhadas aguardando vínculo</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openProfile('grupos')}
+                      className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline"
+                    >
+                      Vincular casal
+                    </button>
+                  </span>
+                )
+              ) : null}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
@@ -423,14 +430,21 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                     role="tab"
                     aria-selected={true}
                     onClick={() => setSelectedCategoryId(cat.id)}
-                    title={cat.isShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
+                    title={
+                      coupleModeEnabled
+                        ? cat.isShared
+                          ? 'Compartilhada com o casal'
+                          : 'Privada (Só minha)'
+                        : undefined
+                    }
                     className="inline-flex min-h-[44px] sm:min-h-[38px] max-w-[180px] items-center gap-1.5 py-1.5 pl-3 pr-2 text-xs font-semibold text-current"
                   >
-                    {cat.isShared ? (
-                      <Users size={13} className="shrink-0 opacity-90" aria-hidden="true" />
-                    ) : (
-                      <Lock size={12} className="shrink-0 opacity-90" aria-hidden="true" />
-                    )}
+                    {coupleModeEnabled &&
+                      (cat.isShared ? (
+                        <Users size={13} className="shrink-0 opacity-90" aria-hidden="true" />
+                      ) : (
+                        <Lock size={12} className="shrink-0 opacity-90" aria-hidden="true" />
+                      ))}
                     <span className="truncate">{cat.name}</span>
                     {count > 0 && (
                       <span className="shrink-0 rounded-[var(--radius-sm)] bg-black/15 px-1.5 py-0.5 font-mono-tabular text-[11px] text-current tabular-nums">
@@ -482,14 +496,21 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                   setSelectedCategoryId(cat.id);
                   setConfirmDeleteCatId(null);
                 }}
-                title={cat.isShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
+                title={
+                  coupleModeEnabled
+                    ? cat.isShared
+                      ? 'Compartilhada com o casal'
+                      : 'Privada (Só minha)'
+                    : undefined
+                }
                 className="inline-flex min-h-[44px] sm:min-h-[38px] max-w-[200px] shrink-0 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
               >
-                {cat.isShared ? (
-                  <Users size={13} className="shrink-0 opacity-85" aria-hidden="true" />
-                ) : (
-                  <Lock size={12} className="shrink-0 opacity-85" aria-hidden="true" />
-                )}
+                {coupleModeEnabled &&
+                  (cat.isShared ? (
+                    <Users size={13} className="shrink-0 opacity-85" aria-hidden="true" />
+                  ) : (
+                    <Lock size={12} className="shrink-0 opacity-85" aria-hidden="true" />
+                  ))}
                 <span className="truncate">{cat.name}</span>
                 {count > 0 && (
                   <span className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono-tabular text-[11px] text-[var(--muted)] tabular-nums">
@@ -571,42 +592,46 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                 className="pf-input min-h-[44px] w-full min-w-0 flex-1 !text-[16px] sm:!text-sm"
               />
 
-              <button
-                type="button"
-                role="switch"
-                aria-checked={newCatShared}
-                onClick={() => setNewCatShared((v) => !v)}
-                className={`inline-flex min-h-[44px] w-full shrink-0 items-center justify-between gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-xs font-medium transition-colors sm:w-auto ${
-                  newCatShared
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  {newCatShared ? <Users size={14} /> : <Lock size={14} />}
-                  <span>
-                    {newCatShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
-                  </span>
-                </span>
-                <span
-                  className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+              {coupleModeEnabled && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={newCatShared}
+                  onClick={() => setNewCatShared((v) => !v)}
+                  className={`inline-flex min-h-[44px] w-full shrink-0 items-center justify-between gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-xs font-medium transition-colors sm:w-auto ${
                     newCatShared
-                      ? 'bg-[var(--accent)] justify-end'
-                      : 'bg-[var(--border-strong)] justify-start'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
                   }`}
                 >
-                  <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
-                </span>
-              </button>
+                  <span className="inline-flex items-center gap-1.5">
+                    {newCatShared ? <Users size={14} /> : <Lock size={14} />}
+                    <span>
+                      {newCatShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
+                    </span>
+                  </span>
+                  <span
+                    className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                      newCatShared
+                        ? 'bg-[var(--accent)] justify-end'
+                        : 'bg-[var(--border-strong)] justify-start'
+                    }`}
+                  >
+                    <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+                  </span>
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-[var(--muted)]">
-                {newCatShared
-                  ? partnerName
-                    ? `Todos os itens desta categoria sincronizam com ${partnerName}.`
-                    : 'Todos os itens desta categoria sincronizam com o casal.'
-                  : 'Categoria privada: os itens ficam visíveis apenas na sua conta.'}
+                {coupleModeEnabled
+                  ? newCatShared
+                    ? partnerName
+                      ? `Todos os itens desta categoria sincronizam com ${partnerName}.`
+                      : 'Todos os itens desta categoria sincronizam com o casal.'
+                    : 'Categoria privada: os itens ficam visíveis apenas na sua conta.'
+                  : 'Categoria pessoal: os itens ficam visíveis apenas na sua conta.'}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -660,42 +685,46 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                 className="pf-input min-h-[44px] w-full min-w-0 flex-1 !text-[16px] sm:!text-sm"
               />
 
-              <button
-                type="button"
-                role="switch"
-                aria-checked={editCatShared}
-                onClick={() => setEditCatShared((v) => !v)}
-                className={`inline-flex min-h-[44px] w-full shrink-0 items-center justify-between gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-xs font-medium transition-colors sm:w-auto ${
-                  editCatShared
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  {editCatShared ? <Users size={14} /> : <Lock size={14} />}
-                  <span>
-                    {editCatShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
-                  </span>
-                </span>
-                <span
-                  className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+              {coupleModeEnabled && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={editCatShared}
+                  onClick={() => setEditCatShared((v) => !v)}
+                  className={`inline-flex min-h-[44px] w-full shrink-0 items-center justify-between gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-xs font-medium transition-colors sm:w-auto ${
                     editCatShared
-                      ? 'bg-[var(--accent)] justify-end'
-                      : 'bg-[var(--border-strong)] justify-start'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
                   }`}
                 >
-                  <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
-                </span>
-              </button>
+                  <span className="inline-flex items-center gap-1.5">
+                    {editCatShared ? <Users size={14} /> : <Lock size={14} />}
+                    <span>
+                      {editCatShared ? 'Compartilhada com o casal' : 'Privada (Só minha)'}
+                    </span>
+                  </span>
+                  <span
+                    className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                      editCatShared
+                        ? 'bg-[var(--accent)] justify-end'
+                        : 'bg-[var(--border-strong)] justify-start'
+                    }`}
+                  >
+                    <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+                  </span>
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-[var(--muted)]">
-                {categoryById.get(editingCatId)?.isShared !== editCatShared
-                  ? editCatShared
-                    ? 'Ao salvar, todos os itens desta categoria passam a sincronizar com o casal.'
-                    : 'Ao salvar, todos os itens desta categoria passam a ficar visíveis só para você.'
-                  : 'Altere o nome ou defina se a categoria é compartilhada com o casal ou privada.'}
+                {coupleModeEnabled
+                  ? categoryById.get(editingCatId)?.isShared !== editCatShared
+                    ? editCatShared
+                      ? 'Ao salvar, todos os itens desta categoria passam a sincronizar com o casal.'
+                      : 'Ao salvar, todos os itens desta categoria passam a ficar visíveis só para você.'
+                    : 'Altere o nome ou defina se a categoria é compartilhada com o casal ou privada.'
+                  : 'Altere o nome da categoria.'}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -766,7 +795,9 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
             >
               {categories.map((cat) => (
                 <option key={cat.id} value={cat.id}>
-                  {cat.name} ({cat.isShared ? 'Casal' : 'Privada'})
+                  {coupleModeEnabled
+                    ? `${cat.name} (${cat.isShared ? 'Casal' : 'Privada'})`
+                    : cat.name}
                 </option>
               ))}
             </select>
@@ -879,16 +910,18 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                     <h3 className="!m-0 !bg-none !p-0 truncate font-display text-sm font-semibold text-[var(--foreground)]">
                       {category.name}
                     </h3>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[10px] font-medium ${
-                        category.isShared
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
-                      }`}
-                    >
-                      {category.isShared ? <Users size={10} /> : <Lock size={10} />}
-                      <span>{category.isShared ? 'Casal' : 'Privada'}</span>
-                    </span>
+                    {coupleModeEnabled && (
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[10px] font-medium ${
+                          category.isShared
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-[var(--surface-subtle)] text-[var(--muted)]'
+                        }`}
+                      >
+                        {category.isShared ? <Users size={10} /> : <Lock size={10} />}
+                        <span>{category.isShared ? 'Casal' : 'Privada'}</span>
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
@@ -977,7 +1010,9 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                           >
                             {categories.map((cat) => (
                               <option key={cat.id} value={cat.id}>
-                                {cat.name} ({cat.isShared ? 'Casal' : 'Privada'})
+                                {coupleModeEnabled
+                                  ? `${cat.name} (${cat.isShared ? 'Casal' : 'Privada'})`
+                                  : cat.name}
                               </option>
                             ))}
                           </select>
@@ -1125,7 +1160,9 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
                         >
                           {categories.map((c) => (
                             <option key={c.id} value={c.id}>
-                              {c.name} ({c.isShared ? 'Casal' : 'Privada'})
+                              {coupleModeEnabled
+                                ? `${c.name} (${c.isShared ? 'Casal' : 'Privada'})`
+                                : c.name}
                             </option>
                           ))}
                         </select>
@@ -1222,7 +1259,7 @@ export const ShoppingListView: React.FC<ShoppingListViewProps> = ({ onToast }) =
       />
 
       {/* Dismissible Floating Couple Sync Notice */}
-      {!isTestMode && !coupleNoticeDismissed && (
+      {coupleModeEnabled && !isTestMode && !coupleNoticeDismissed && (
         <aside
           role="status"
           aria-live="polite"

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { TemporalProximityBadge } from '../../../components/TemporalProximityBadge';
+import { useAuth } from '../../../context/AuthContext';
 import type {
   FinanceBill,
   FinanceBillInput,
@@ -76,7 +77,8 @@ export const PayableBillsSection: React.FC<PayableBillsSectionProps> = ({
   const [busyBillId, setBusyBillId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
 
-  const canShareWithCouple = Boolean(coupleId || partnerLink);
+  const { coupleModeEnabled } = useAuth();
+  const canShareWithCouple = coupleModeEnabled && Boolean(coupleId || partnerLink);
 
   const pendingBills = useMemo(
     () => bills.filter((b) => !b.deletedAt && b.status === 'pendente'),
@@ -190,7 +192,9 @@ export const PayableBillsSection: React.FC<PayableBillsSectionProps> = ({
               </span>
             </div>
             <p className="text-xs text-[var(--muted)]">
-              Vencimentos pessoais e compartilhados do casal sincronizados em tempo real
+              {coupleModeEnabled
+                ? 'Vencimentos pessoais e compartilhados do casal sincronizados em tempo real'
+                : 'Vencimentos pessoais sincronizados em tempo real'}
             </p>
           </div>
         </div>
@@ -359,7 +363,9 @@ export const PayableBillsSection: React.FC<PayableBillsSectionProps> = ({
               </div>
             ) : (
               <span className="text-xs text-[var(--muted)]">
-                Conta pessoal (vincule o Casal para compartilhar)
+                {coupleModeEnabled
+                  ? 'Conta pessoal (vincule o Casal para compartilhar)'
+                  : 'Conta pessoal'}
               </span>
             )}
 
@@ -407,7 +413,7 @@ export const PayableBillsSection: React.FC<PayableBillsSectionProps> = ({
                       {bill.description}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
-                      {bill.isShared ? (
+                      {coupleModeEnabled && bill.isShared ? (
                         <>
                           <Users size={10} aria-hidden="true" />
                           <span>Casal</span>

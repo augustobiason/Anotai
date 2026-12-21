@@ -23,6 +23,7 @@
           "required": ["anotai", "financeiro", "compras", "alimentacao"]
         },
         "coupleId": { "type": "string", "maxLength": 128 },
+        "coupleModeEnabled": { "type": "boolean" },
         "username": { "type": "string", "maxLength": 30, "pattern": "^[a-z0-9._]{3,30}$" },
         "lastDeviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
         "lastDeviceLabel": { "type": "string", "maxLength": 120 },

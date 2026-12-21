@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { SharedScopeSelector } from '../../components/SharedScopeSelector';
 import { useAnotai } from '../../context/AnotaiContext';
+import { useAuth } from '../../context/AuthContext';
 import type { ShoppingCategory } from '../financeiro/types/shopping';
 import { MealSlotModal } from './components/MealSlotModal';
 import { RecipeDetailModal } from './components/RecipeDetailModal';
@@ -58,6 +59,7 @@ type ActiveTab = 'cardapio' | 'receitas';
 export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
   onToast,
 }) => {
+  const { coupleModeEnabled } = useAuth();
   const { openAiSettings } = useAnotai();
   const {
     ready,
@@ -264,9 +266,9 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
             <span aria-hidden="true">·</span>{' '}
             {isTestMode
               ? 'Modo Sandbox local'
-              : isLinkedCouple
+              : coupleModeEnabled && isLinkedCouple
                 ? 'Sincronizado com o casal'
-                : 'Salvo neste dispositivo'}.
+                : 'Salvo na sua conta'}.
           </p>
         </div>
 
@@ -678,7 +680,9 @@ export const AlimentacaoView: React.FC<AlimentacaoViewProps> = ({
                         <span className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
                           {recipe.category}
                         </span>
-                        {(recipe.sharedSpaceName || recipe.sharedScope === 'couple') && (
+                        {((recipe.sharedSpaceName &&
+                          (coupleModeEnabled || recipe.sharedScope !== 'couple')) ||
+                          (coupleModeEnabled && recipe.sharedScope === 'couple')) && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                             <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                             <span>

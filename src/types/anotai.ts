@@ -54,6 +54,7 @@ export interface UserProfileDoc {
   isAdmin?: boolean;
   permissions?: UserModulePermissions;
   coupleId?: string;
+  coupleModeEnabled?: boolean;
   username?: string;
   lastDeviceId: string;
   lastDeviceLabel: string;

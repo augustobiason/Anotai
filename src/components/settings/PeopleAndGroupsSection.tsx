@@ -32,6 +32,8 @@ interface PeopleAndGroupsSectionProps {
   displayName: string;
   isTestMode: boolean;
   partnerLink: PartnerLink | null;
+  coupleModeEnabled?: boolean;
+  onToggleCoupleMode?: (enabled: boolean) => Promise<void> | void;
   onPartnerChanged: () => Promise<void> | void;
   notify: (text: string, tone?: 'neutral' | 'ok' | 'alert') => void;
   hideInviteCodeCard?: boolean;
@@ -44,12 +46,15 @@ export function PeopleAndGroupsSection({
   displayName,
   isTestMode,
   partnerLink,
+  coupleModeEnabled = false,
+  onToggleCoupleMode,
   onPartnerChanged,
   notify,
   hideInviteCodeCard = false,
   initialEditGroupId = null,
   onInitialEditGroupConsumed,
 }: PeopleAndGroupsSectionProps) {
+  const [togglingCoupleMode, setTogglingCoupleMode] = useState(false);
   const [spaces, setSpaces] = useState<SharedSpace[]>([]);
   const [legacyCoupleId, setLegacyCoupleId] = useState('');
 
@@ -333,87 +338,151 @@ export function PeopleAndGroupsSection({
               <h2 className="font-display text-lg font-semibold">Pessoas &amp; Grupos</h2>
               <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
                 Adicione amigos pelo <strong>@username</strong> único (definido na Página de
-                Perfil), defina quem é o seu <strong>Parceiro(a) (Casal)</strong> e organize grupos
-                personalizados.
+                Perfil)
+                {coupleModeEnabled ? (
+                  <>
+                    , defina quem é o seu <strong>Parceiro(a) (Casal)</strong>
+                  </>
+                ) : null}{' '}
+                e organize grupos personalizados.
               </p>
             </div>
           </div>
         </section>
       )}
 
-      {/* Parceiro(a) (Casal) — retrocompatível com coupleId */}
-      <section className={`space-y-3 ${hideInviteCodeCard ? '' : 'border-t border-[var(--border)] pt-6'}`}>
-        <div className="flex items-start gap-2.5">
-          <Heart className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
-          <div>
-            <h3 className="font-display text-base font-semibold">Parceiro(a) (Casal)</h3>
-            <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
-              Mantém o <span className="font-mono-tabular">coupleId</span> atual e os módulos
-              compartilhados do casal (Financeiro 50/50, Lista de Compras e Alimentação Planejada).
-            </p>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          {partnerLink ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Seletor principal: Ativar Modo Casal */}
+      {onToggleCoupleMode && (
+        <section className={hideInviteCodeCard ? '' : 'border-t border-[var(--border)] pt-6'}>
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <div
+                aria-hidden="true"
+                className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                  coupleModeEnabled
+                    ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--muted)]'
+                }`}
+              >
+                <Heart className="h-4 w-4" strokeWidth={1.75} />
+              </div>
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate text-sm font-semibold text-[var(--foreground)]">
-                    {partnerLink.partnerName}
-                  </p>
-                  <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                    <Heart className="h-3 w-3" strokeWidth={1.75} />
-                    Casal ativo
-                  </span>
-                </div>
-                <p className="font-mono-tabular mt-0.5 truncate text-xs text-[var(--muted)]">
-                  {partnerLink.partnerEmail || partnerLink.partnerUid}
+                <p className="text-sm font-semibold text-[var(--foreground)]">
+                  Ativar Modo Casal
                 </p>
-                {legacyCoupleId && (
-                  <p className="font-mono-tabular mt-1 truncate text-[11px] text-[var(--muted)] tabular-nums">
-                    Espaço do casal: {legacyCoupleId}
+                <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-[var(--muted)]">
+                  {coupleModeEnabled
+                    ? 'Recursos compartilhados de casal visíveis no Financeiro, Compras, Projetos, Alimentação e Hábitos.'
+                    : 'Ative para vincular um(a) parceiro(a) e exibir opções de divisão 50/50 e compartilhamento em casal.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={coupleModeEnabled}
+              aria-label="Ativar Modo Casal"
+              disabled={togglingCoupleMode}
+              onClick={() => {
+                if (togglingCoupleMode) return;
+                setTogglingCoupleMode(true);
+                void Promise.resolve(onToggleCoupleMode(!coupleModeEnabled)).finally(() => {
+                  setTogglingCoupleMode(false);
+                });
+              }}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50 ${
+                coupleModeEnabled
+                  ? 'border-[var(--accent)] bg-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface-subtle)]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                  coupleModeEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Parceiro(a) (Casal) — exibido somente quando Modo Casal está ativo */}
+      {coupleModeEnabled && (
+        <section className="space-y-3 border-t border-[var(--border)] pt-6">
+          <div className="flex items-start gap-2.5">
+            <Heart className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} />
+            <div>
+              <h3 className="font-display text-base font-semibold">Parceiro(a) (Casal)</h3>
+              <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-[var(--muted)]">
+                Mantém o <span className="font-mono-tabular">coupleId</span> atual e os módulos
+                compartilhados do casal (Financeiro 50/50, Lista de Compras e Alimentação Planejada).
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            {partnerLink ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate text-sm font-semibold text-[var(--foreground)]">
+                      {partnerLink.partnerName}
+                    </p>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                      <Heart className="h-3 w-3" strokeWidth={1.75} />
+                      Casal ativo
+                    </span>
+                  </div>
+                  <p className="font-mono-tabular mt-0.5 truncate text-xs text-[var(--muted)]">
+                    {partnerLink.partnerEmail || partnerLink.partnerUid}
                   </p>
+                  {legacyCoupleId && (
+                    <p className="font-mono-tabular mt-1 truncate text-[11px] text-[var(--muted)] tabular-nums">
+                      Espaço do casal: {legacyCoupleId}
+                    </p>
+                  )}
+                </div>
+
+                {confirmUnlinkPartner ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyPartnerUid === 'unlink'}
+                      onClick={() => void handleUnlinkPartner()}
+                      className="inline-flex min-h-[44px] items-center rounded-lg bg-[var(--status-alert)] px-3.5 text-xs font-medium text-white disabled:opacity-50"
+                    >
+                      {busyPartnerUid === 'unlink' ? 'Desvinculando...' : 'Confirmar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnlinkPartner(false)}
+                      className="inline-flex min-h-[44px] items-center rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUnlinkPartner(true)}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
+                  >
+                    <Unlink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Desvincular</span>
+                  </button>
                 )}
               </div>
-
-              {confirmUnlinkPartner ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busyPartnerUid === 'unlink'}
-                    onClick={() => void handleUnlinkPartner()}
-                    className="inline-flex min-h-[44px] items-center rounded-lg bg-[var(--status-alert)] px-3.5 text-xs font-medium text-white disabled:opacity-50"
-                  >
-                    {busyPartnerUid === 'unlink' ? 'Desvinculando...' : 'Confirmar'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmUnlinkPartner(false)}
-                    className="inline-flex min-h-[44px] items-center rounded-lg border border-[var(--border)] px-3 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmUnlinkPartner(true)}
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3.5 text-xs font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-subtle)]"
-                >
-                  <Unlink className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>Desvincular</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs leading-relaxed text-[var(--muted)]">
-              Nenhum parceiro(a) definido ainda. Adicione um amigo abaixo pelo{' '}
-              <strong>@username</strong> e toque em <strong>Definir como Parceiro(a)</strong>.
-            </p>
-          )}
-        </div>
-      </section>
+            ) : (
+              <p className="text-xs leading-relaxed text-[var(--muted)]">
+                Nenhum parceiro(a) definido ainda. Adicione um amigo abaixo pelo{' '}
+                <strong>@username</strong> e toque em <strong>Definir como Parceiro(a)</strong>.
+              </p>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Adicionar Amigo & Lista de Pessoas */}
       <section className="space-y-4 border-t border-[var(--border)] pt-6">
@@ -516,7 +585,7 @@ export function PeopleAndGroupsSection({
                     <div
                       aria-hidden="true"
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
-                        contact.isCouplePartner
+                        coupleModeEnabled && contact.isCouplePartner
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                           : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--foreground)]'
                       }`}
@@ -528,7 +597,7 @@ export function PeopleAndGroupsSection({
                         <span className="truncate text-sm font-medium text-[var(--foreground)]">
                           {contact.displayName}
                         </span>
-                        {contact.isCouplePartner && (
+                        {coupleModeEnabled && contact.isCouplePartner && (
                           <span className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                             <Heart className="h-3 w-3" strokeWidth={1.75} />
                             Parceiro(a) (Casal)
@@ -542,7 +611,7 @@ export function PeopleAndGroupsSection({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {!contact.isCouplePartner && (
+                    {coupleModeEnabled && !contact.isCouplePartner && (
                       <button
                         type="button"
                         disabled={Boolean(busyPartnerUid)}
@@ -713,7 +782,7 @@ export function PeopleAndGroupsSection({
                         <span className="min-w-0 flex-1 truncate font-medium">
                           {contact.displayName}
                         </span>
-                        {contact.isCouplePartner && (
+                        {coupleModeEnabled && contact.isCouplePartner && (
                           <span className="shrink-0 text-[11px] text-[var(--accent)]">Casal</span>
                         )}
                       </label>
